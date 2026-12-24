@@ -8,6 +8,8 @@ import type { OrderStatus } from '../domain/types';
 import { asyncHandler, conflict, forbidden, notFound, unauthorized } from '../errors';
 import { createRazorpayOrder } from '../payments/razorpay';
 import type { Realtime } from '../realtime/socket';
+import { istDateString } from '../domain/daySummary';
+import { ipAndEmail, rateLimit } from '../middleware/rateLimit';
 import type { Store } from '../store/store';
 
 const loginSchema = z.object({
@@ -24,7 +26,15 @@ const menuItemSchema = z.object({
   description: z.string().max(300).nullable().optional(),
   pricePaise: z.number().int().min(0),
   category: z.string().min(1).max(60).default('Main'),
+  isVeg: z.boolean().optional(),
+  spiceLevel: z.number().int().min(0).max(3).nullable().optional(),
+  prepMinutes: z.number().int().min(0).max(240).nullable().optional(),
 });
+
+const menuItemPatchSchema = menuItemSchema.partial().refine(
+  (body) => Object.keys(body).length > 0,
+  { message: 'Nothing to update' },
+);
 
 const tableSchema = z.object({ label: z.string().min(1).max(40) });
 
@@ -35,6 +45,12 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
 
   router.post(
     '/auth/login',
+    rateLimit({
+      windowMs: 15 * 60_000,
+      max: 10,
+      keyFn: ipAndEmail,
+      message: 'Too many login attempts. Please wait 15 minutes and try again.',
+    }),
     asyncHandler(async (req, res) => {
       const body = loginSchema.parse(req.body);
       const user = await store.getStaffByEmail(body.email);
@@ -114,6 +130,20 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
     }),
   );
 
+  // Revoke a table's QR code and issue a fresh one (photo shared, code
+  // leaked, end of day). The old guest link stops working at once.
+  router.post(
+    '/tables/:id/rotate-qr',
+    requireRole('admin'),
+    asyncHandler(async (req, res) => {
+      const tables = await store.listTables(req.staff!.restaurantId);
+      const table = tables.find((t) => t.id === req.params.id);
+      if (!table) throw notFound('Table');
+      const rotated = await store.rotateQrToken(table.id);
+      res.json({ table: rotated });
+    }),
+  );
+
   router.get(
     '/menu',
     asyncHandler(async (req, res) => {
@@ -131,8 +161,27 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
         description: body.description ?? null,
         pricePaise: body.pricePaise,
         category: body.category,
+        isVeg: body.isVeg,
+        spiceLevel: body.spiceLevel ?? null,
+        prepMinutes: body.prepMinutes ?? null,
       });
       res.status(201).json({ item });
+    }),
+  );
+
+  // Edit price/description/badges. Order history keeps its snapshot, so
+  // editing a price never rewrites a placed order or an issued bill.
+  router.patch(
+    '/menu/:id',
+    requireRole('admin'),
+    asyncHandler(async (req, res) => {
+      const body = menuItemPatchSchema.parse(req.body);
+      const existing = await store.getMenuItem(req.params.id);
+      if (!existing || existing.restaurantId !== req.staff!.restaurantId) {
+        throw notFound('Menu item');
+      }
+      const item = await store.updateMenuItem(existing.id, body);
+      res.json({ item });
     }),
   );
 
@@ -272,7 +321,7 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
       const date =
         typeof req.query.date === 'string'
           ? req.query.date
-          : new Date().toISOString().slice(0, 10);
+          : istDateString(new Date());
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw conflict('date must be YYYY-MM-DD');
       res.json({ summary: await store.daySummary(req.staff!.restaurantId, date) });
     }),

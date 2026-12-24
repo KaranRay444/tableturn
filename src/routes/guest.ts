@@ -4,6 +4,7 @@ import { paymentsConfigured, type Config } from '../config';
 import { asyncHandler, badRequest, conflict, notFound } from '../errors';
 import { createRazorpayOrder } from '../payments/razorpay';
 import type { Realtime } from '../realtime/socket';
+import { ipAndParam, rateLimit } from '../middleware/rateLimit';
 import type { Store } from '../store/store';
 
 const placeOrderSchema = z.object({
@@ -36,6 +37,7 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
   // Menu + current session for the scanned table.
   router.get(
     '/:qrToken',
+    rateLimit({ windowMs: 60_000, max: 120, keyFn: ipAndParam('qrToken') }),
     asyncHandler(async (req, res) => {
       const table = await resolveTable(req.params.qrToken);
       const [restaurant, menu, session] = await Promise.all([
@@ -61,6 +63,12 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
 
   router.post(
     '/:qrToken/orders',
+    rateLimit({
+      windowMs: 5 * 60_000,
+      max: 30,
+      keyFn: ipAndParam('qrToken'),
+      message: 'Too many orders from this table. Please wait a moment or ask the staff.',
+    }),
     asyncHandler(async (req, res) => {
       const table = await resolveTable(req.params.qrToken);
       const body = placeOrderSchema.parse(req.body);
@@ -105,6 +113,7 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
    */
   router.post(
     '/:qrToken/bill/payment-order',
+    rateLimit({ windowMs: 5 * 60_000, max: 10, keyFn: ipAndParam('qrToken') }),
     asyncHandler(async (req, res) => {
       const table = await resolveTable(req.params.qrToken);
       const session = await store.getOpenSession(table.id);

@@ -17,6 +17,8 @@ export interface AppHandle {
 
 export function createApp(store: Store, config: Config): AppHandle {
   const app = express();
+  // Behind Render's proxy: req.ip must be the real client for rate limits.
+  app.set('trust proxy', 1);
   const server = createServer(app);
   const realtime = attachRealtime(server, config, store);
 

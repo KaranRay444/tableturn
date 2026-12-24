@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'crypto';
 import { computeBill } from '../domain/billing';
+import { computeDaySummary } from '../domain/daySummary';
 import { KITCHEN_QUEUE_STATUSES } from '../domain/orderState';
 import type {
   Bill,
@@ -13,7 +14,7 @@ import type {
   StaffUser,
   TableSession,
 } from '../domain/types';
-import type { NewOrderItem, Store } from './store';
+import type { MenuItemInput, NewOrderItem, Store } from './store';
 
 /**
  * In-memory store for demo mode and tests. Data resets on restart; the
@@ -80,14 +81,24 @@ export class MemoryStore implements Store {
     return [...this.tables.values()].find((t) => t.qrToken === qrToken) ?? null;
   }
 
-  async createMenuItem(
-    restaurantId: string,
-    input: { name: string; description: string | null; pricePaise: number; category: string },
-  ): Promise<MenuItem> {
+  async rotateQrToken(tableId: string): Promise<DiningTable | null> {
+    const table = this.tables.get(tableId);
+    if (!table) return null;
+    table.qrToken = randomBytes(16).toString('hex');
+    return table;
+  }
+
+  async createMenuItem(restaurantId: string, input: MenuItemInput): Promise<MenuItem> {
     const item: MenuItem = {
       id: randomUUID(),
       restaurantId,
-      ...input,
+      name: input.name,
+      description: input.description,
+      pricePaise: input.pricePaise,
+      category: input.category,
+      isVeg: input.isVeg ?? true,
+      spiceLevel: input.spiceLevel ?? null,
+      prepMinutes: input.prepMinutes ?? null,
       isAvailable: true,
       createdAt: new Date(),
     };
@@ -101,6 +112,13 @@ export class MemoryStore implements Store {
 
   async getMenuItem(id: string): Promise<MenuItem | null> {
     return this.menuItems.get(id) ?? null;
+  }
+
+  async updateMenuItem(id: string, patch: Partial<MenuItemInput>): Promise<MenuItem | null> {
+    const item = this.menuItems.get(id);
+    if (!item) return null;
+    Object.assign(item, patch);
+    return item;
   }
 
   async setMenuItemAvailability(id: string, isAvailable: boolean): Promise<MenuItem | null> {
@@ -291,6 +309,9 @@ export class MemoryStore implements Store {
     if (session) {
       session.status = 'closed';
       session.closedAt = new Date();
+      // Session over: revoke the QR token the guests used so a photo of it
+      // cannot order on this table later. Staff print/show the fresh code.
+      await this.rotateQrToken(session.tableId);
     }
     return { bill, alreadyPaid: false };
   }
@@ -302,43 +323,8 @@ export class MemoryStore implements Store {
   }
 
   async daySummary(restaurantId: string, date: string): Promise<DaySummary> {
-    const sameDay = (d: Date) => d.toISOString().slice(0, 10) === date;
-    const orders = [...this.orders.values()].filter(
-      (o) => o.restaurantId === restaurantId && sameDay(o.createdAt),
-    );
-    const ordersByStatus: Record<string, number> = {};
-    for (const o of orders) ordersByStatus[o.status] = (ordersByStatus[o.status] ?? 0) + 1;
-
-    const paidBills = [...this.bills.values()].filter(
-      (b) =>
-        b.restaurantId === restaurantId &&
-        b.status === 'paid' &&
-        b.paidAt !== null &&
-        sameDay(b.paidAt),
-    );
-
-    const itemTotals = new Map<string, { name: string; quantity: number; revenuePaise: number }>();
-    for (const o of orders) {
-      if (o.status === 'cancelled') continue;
-      for (const item of o.items) {
-        const entry = itemTotals.get(item.name) ?? {
-          name: item.name,
-          quantity: 0,
-          revenuePaise: 0,
-        };
-        entry.quantity += item.quantity;
-        entry.revenuePaise += item.pricePaise * item.quantity;
-        itemTotals.set(item.name, entry);
-      }
-    }
-
-    return {
-      date,
-      ordersPlaced: orders.length,
-      ordersByStatus,
-      billsPaid: paidBills.length,
-      revenuePaise: paidBills.reduce((sum, b) => sum + b.totalPaise, 0),
-      topItems: [...itemTotals.values()].sort((a, b) => b.quantity - a.quantity).slice(0, 5),
-    };
+    const orders = [...this.orders.values()].filter((o) => o.restaurantId === restaurantId);
+    const bills = [...this.bills.values()].filter((b) => b.restaurantId === restaurantId);
+    return computeDaySummary(date, orders, bills);
   }
 }

@@ -37,6 +37,12 @@ export interface MenuItem {
   pricePaise: number;
   category: string;
   isAvailable: boolean;
+  /** Green-dot veg marking; false renders the non-veg mark. */
+  isVeg: boolean;
+  /** 0 = not spicy … 3 = extra hot. Null when not applicable (drinks, desserts). */
+  spiceLevel: number | null;
+  /** Typical kitchen prep time in minutes. Null when unknown. */
+  prepMinutes: number | null;
   createdAt: Date;
 }
 
@@ -97,10 +103,25 @@ export interface Bill {
 }
 
 export interface DaySummary {
+  /** Business date in Asia/Kolkata (IST), YYYY-MM-DD. */
   date: string;
+  timezone: 'Asia/Kolkata';
   ordersPlaced: number;
   ordersByStatus: Record<string, number>;
   billsPaid: number;
+  /** Total collected (incl. GST) from bills paid on this IST date. */
   revenuePaise: number;
+  subtotalPaise: number;
+  cgstPaise: number;
+  sgstPaise: number;
+  cashBills: number;
+  cashPaise: number;
+  onlineBills: number;
+  onlinePaise: number;
+  avgBillPaise: number;
+  /** Every item sold that day (non-cancelled orders), best sellers first. */
+  items: Array<{ name: string; quantity: number; revenuePaise: number }>;
   topItems: Array<{ name: string; quantity: number; revenuePaise: number }>;
+  /** 24 buckets by IST hour: orders placed + revenue collected in that hour. */
+  hourly: Array<{ hour: number; orders: number; revenuePaise: number }>;
 }

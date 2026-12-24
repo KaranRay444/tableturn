@@ -16,7 +16,13 @@
 </header>
 
 <main class="guest-wrap" id="app">
-  <div class="skeleton" id="loading">Loading menu…</div>
+  <div id="loading" aria-label="Loading menu">
+    <div class="skel skel-head"></div>
+    <div class="skel skel-card"></div>
+    <div class="skel skel-card"></div>
+    <div class="skel skel-card"></div>
+    <div class="skel skel-card"></div>
+  </div>
   <div id="content" class="hidden">
     <div class="guest-head">
       <h1 id="restaurant-name">Restaurant</h1>
@@ -27,6 +33,17 @@
     <div id="bill-slot"></div>
     <div id="orders-slot"></div>
 
+    <div class="menu-tools">
+      <input id="menu-search" type="search" placeholder="Search the menu…" autocomplete="off"
+        aria-label="Search the menu" />
+      <label class="veg-toggle" title="Show vegetarian items only">
+        <span class="veg-dot" aria-hidden="true"></span> Veg only
+        <span class="switch">
+          <input type="checkbox" id="veg-only" />
+          <span class="track"></span>
+        </span>
+      </label>
+    </div>
     <nav class="cat-bar" id="cat-bar" aria-label="Menu categories"></nav>
     <div id="menu-slot"></div>
   </div>

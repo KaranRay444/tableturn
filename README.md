@@ -10,6 +10,10 @@ summary reports orders, revenue, and top-selling items.
 
 Built with Node.js, Express, TypeScript, PostgreSQL, and Socket.io.
 
+**Live demo:** https://tableturn.karanrajbhar.in (also
+https://tableturn-9ytc.onrender.com). Demo staff logins:
+`admin|waiter|kitchen|cashier@tableturn.demo` / `demo1234`.
+
 ## Why this exists
 
 Small restaurants and dhabas still run on paper KOTs and waiter memory.
@@ -61,15 +65,18 @@ framework (`public/`, one shared stylesheet). Mobile-first for guests,
 tablet/desktop for staff.
 
 - `/` — landing page with the order flow and demo entry points
-- `/t/:qrToken` — guest page: menu by category, cart with per-item kitchen
-  notes, live order tracking over Socket.io, GST bill, and Razorpay
-  checkout when payments are configured (a clean "pay at the counter"
-  state when they are not)
+- `/t/:qrToken` — guest page: searchable menu by category with veg/non-veg
+  marks, spice and prep-time badges, veg-only filter, cart with per-item
+  kitchen notes (persisted on the phone across refreshes), live order
+  tracking over Socket.io, GST bill, and Razorpay checkout when payments
+  are configured (a clean "pay at the counter" state when they are not)
 - `/staff` — staff app with role-based views and landing: kitchen lands on
   the KOT board (columns by status, one-tap advance, new-order pulse,
   elapsed timers), waiter/cashier on the floor grid (table states, running
   totals, bill generation, cash/online collection), cashier/admin get the
-  day summary, and admin gets printable table QR codes (SVG) plus menu
+  day summary (IST business day, cash/online split, GST totals, hourly
+  revenue chart, item-wise sales), and admin gets printable table QR
+  codes (SVG) with one-tap print and QR rotation, menu price editing and
   availability toggles
 
 <!-- Screenshots: add guest menu, kitchen board and floor grid captures here
@@ -90,7 +97,10 @@ Staff (JWT bearer token from `POST /staff/auth/login`):
 - `GET /staff/tables` — tables with live floor state (session, orders,
   bill, running total), `POST /staff/tables` (admin)
 - `GET /staff/tables/:id/qr.svg` — printable QR code for the guest page
+- `POST /staff/tables/:id/rotate-qr` (admin) — revoke the table's QR
+  token and issue a fresh one; the old guest link dies immediately
 - `GET /staff/menu`, `POST /staff/menu` (admin),
+  `PATCH /staff/menu/:id` (admin — price/description/badges),
   `PATCH /staff/menu/:id/availability` (admin)
 - `GET /staff/kitchen/queue` — orders needing kitchen attention, oldest first
 - `GET /staff/orders/active`
@@ -98,7 +108,9 @@ Staff (JWT bearer token from `POST /staff/auth/login`):
 - `POST /staff/sessions/:id/bill` (cashier/admin) — idempotent per session
 - `POST /staff/bills/:id/payment-order` (cashier/admin) — Razorpay order
 - `POST /staff/bills/:id/pay-cash` (cashier/admin)
-- `GET /staff/reports/day-summary?date=YYYY-MM-DD` (cashier/admin)
+- `GET /staff/reports/day-summary?date=YYYY-MM-DD` (cashier/admin) — IST
+  (Asia/Kolkata) business day: revenue, cash/online split, GST totals,
+  average bill, item-wise sales, 24 hourly buckets
 
 Payments:
 
@@ -131,7 +143,15 @@ boot. See `.env.example` for all settings.
 Online payments need Razorpay **test-mode** keys
 (`RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`).
 Without them, payment endpoints return a clean `503 PAYMENTS_NOT_CONFIGURED`
-and cash billing still works.
+and cash billing still works. To enable them later: create a Razorpay
+account, copy the test-mode Key ID/Secret from Settings → API Keys, add a
+webhook pointing at `https://tableturn.karanrajbhar.in/webhooks/razorpay`
+(event `payment.captured`) and copy its secret, then set all three env
+vars on the host and redeploy. No code change needed.
+
+In production (`NODE_ENV=production`) the server refuses to boot without
+a real `JWT_SECRET` (16+ characters) — staff tokens must never be signed
+with the public dev fallback.
 
 ## Deployment (Render)
 
@@ -158,12 +178,14 @@ takes ~30–60 seconds to wake the service.
 npm test
 ```
 
-35 tests cover the order state machine, GST bill math (including rounding),
+44 tests cover the order state machine, GST bill math (including rounding),
 webhook signature verification and duplicate delivery, role gating, the
-full guest → kitchen → bill → paid flow, and the UI-facing endpoints (floor
-state, availability toggle, QR SVG, guest payment order, page routes)
-against the in-memory store. PostgreSQL integration tests run when
-`DATABASE_URL` is set and skip cleanly otherwise.
+full guest → kitchen → bill → paid flow, the UI-facing endpoints (floor
+state, availability toggle, QR SVG, guest payment order, page routes),
+rate limiting, QR rotation (manual and auto-on-payment), IST day-boundary
+and day-summary math, menu editing, seed backfill, and production
+JWT-secret fail-fast, against the in-memory store. PostgreSQL integration
+tests run when `DATABASE_URL` is set and skip cleanly otherwise.
 
 ## Design decisions
 
@@ -203,11 +225,31 @@ up. Each table has a 128-bit random token; it exposes only that table's
 menu and session. Staff use JWTs with role claims, and every staff query
 is scoped to the staff member's restaurant.
 
+**QR tokens rotate.** A photographed QR code must not order forever. The
+token rotates automatically when a bill is paid and the session closes,
+and an admin can rotate it any time (Admin tab → Rotate QR); the old link
+returns 404 immediately. Staff print/show the fresh code for the table —
+the trade-off is reprinting after each party, which is exactly the point:
+the next party's code is not the previous party's photo.
+
+**Rate limits where abuse is cheap.** Staff login is throttled per
+IP+email (10 tries / 15 min), guest ordering per IP+table token
+(30 / 5 min), menu reads and payment-order creation likewise. Limits
+return `429 RATE_LIMITED` with `Retry-After`. The limiter is in-process,
+which matches the single-instance deployment.
+
+**The business day is IST.** Day-summary dates, hourly buckets, and the
+default report date all use Asia/Kolkata, so a 00:30 IST order lands on
+the right date instead of yesterday-in-UTC. IST has no DST, so the offset
+math is exact; both stores share one pure summary function so they cannot
+disagree.
+
 ## Known limits / next steps
 
-- Menu management is create/list plus availability toggles; no price/name
-  editing or inventory. Deliberately out of scope for the order-flow MVP.
-- Day summary uses UTC dates; a restaurant-local timezone setting is the
-  obvious next refinement.
-- Rate limiting on guest endpoints and QR token rotation are production
-  hardening steps not yet implemented.
+- No inventory/stock tracking; menu items are available or not.
+- Razorpay is wired but unconfigured on the live demo (pay-at-counter);
+  adding test keys + webhook registration turns it on (see above).
+- Rate limiting is in-process; horizontal scaling would move it to a
+  shared store.
+- One restaurant per deployment in practice (data model is multi-tenant,
+  but there is no restaurant signup flow).

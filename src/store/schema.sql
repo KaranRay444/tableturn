@@ -95,3 +95,8 @@ CREATE TABLE IF NOT EXISTS webhook_events (
   event_type TEXT NOT NULL,
   received_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Menu badges (added 24 Dec 2026; idempotent for existing databases).
+ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS is_veg BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS spice_level INTEGER;
+ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS prep_minutes INTEGER;

@@ -11,6 +11,16 @@ import type {
   TableSession,
 } from '../domain/types';
 
+export interface MenuItemInput {
+  name: string;
+  description: string | null;
+  pricePaise: number;
+  category: string;
+  isVeg?: boolean;
+  spiceLevel?: number | null;
+  prepMinutes?: number | null;
+}
+
 export interface NewOrderItem {
   menuItemId: string;
   name: string;
@@ -39,11 +49,17 @@ export interface Store {
   createTable(restaurantId: string, label: string): Promise<DiningTable>;
   listTables(restaurantId: string): Promise<DiningTable[]>;
   getTableByQrToken(qrToken: string): Promise<DiningTable | null>;
+  /**
+   * Replace a table's QR token with a fresh unguessable one. The old token
+   * stops working immediately — this is how a photographed/shared QR code
+   * is revoked. Also called automatically when a bill is paid and the
+   * session closes. Null when the table is unknown.
+   */
+  rotateQrToken(tableId: string): Promise<DiningTable | null>;
 
-  createMenuItem(
-    restaurantId: string,
-    input: { name: string; description: string | null; pricePaise: number; category: string },
-  ): Promise<MenuItem>;
+  createMenuItem(restaurantId: string, input: MenuItemInput): Promise<MenuItem>;
+  /** Patch editable menu fields (price, description, badges…). Null if unknown. */
+  updateMenuItem(id: string, patch: Partial<MenuItemInput>): Promise<MenuItem | null>;
   listMenu(restaurantId: string): Promise<MenuItem[]>;
   getMenuItem(id: string): Promise<MenuItem | null>;
   /** Toggle whether guests can order an item. Null when the item is unknown. */

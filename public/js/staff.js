@@ -474,7 +474,10 @@
 
   /* ---------------- day summary ---------------- */
 
-  let summaryDate = new Date().toISOString().slice(0, 10);
+  // Business date in IST (matches the API), not the browser's UTC date.
+  const istToday = () =>
+    new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  let summaryDate = istToday();
 
   async function renderSummary() {
     $('view-slot').innerHTML = `
@@ -492,24 +495,50 @@
       const { summary } = await staffApi(`/staff/reports/day-summary?date=${summaryDate}`);
       const body = $('summary-body');
       if (!body) return;
+      const maxHourRevenue = Math.max(1, ...summary.hourly.map((h) => h.revenuePaise));
+      const hourLabel = (h) => {
+        const suffix = h < 12 ? 'am' : 'pm';
+        const hr = h % 12 === 0 ? 12 : h % 12;
+        return `${hr}${suffix}`;
+      };
       body.innerHTML = `
         <div class="stat-grid">
           <div class="card stat-card"><div class="value num">${TT.money(summary.revenuePaise)}</div>
-            <div class="label">Revenue collected</div></div>
+            <div class="label">Revenue collected (incl. GST)</div></div>
           <div class="card stat-card"><div class="value num">${summary.billsPaid}</div>
             <div class="label">Bills paid</div></div>
           <div class="card stat-card"><div class="value num">${summary.ordersPlaced}</div>
             <div class="label">Orders placed</div></div>
-          <div class="card stat-card"><div class="value num">${
-            summary.billsPaid ? TT.money(Math.round(summary.revenuePaise / summary.billsPaid)) : '—'
-          }</div><div class="label">Average bill</div></div>
+          <div class="card stat-card"><div class="value num">${TT.money(summary.avgBillPaise)}</div>
+            <div class="label">Average bill</div></div>
+          <div class="card stat-card"><div class="value num">${TT.money(summary.cashPaise)}</div>
+            <div class="label">Cash · ${summary.cashBills} bill${summary.cashBills === 1 ? '' : 's'}</div></div>
+          <div class="card stat-card"><div class="value num">${TT.money(summary.onlinePaise)}</div>
+            <div class="label">Online · ${summary.onlineBills} bill${summary.onlineBills === 1 ? '' : 's'}</div></div>
+          <div class="card stat-card"><div class="value num">${TT.money(summary.cgstPaise + summary.sgstPaise)}</div>
+            <div class="label">GST collected (CGST ${TT.money(summary.cgstPaise)} + SGST ${TT.money(summary.sgstPaise)})</div></div>
+          <div class="card stat-card"><div class="value num">${TT.money(summary.subtotalPaise)}</div>
+            <div class="label">Subtotal before GST</div></div>
         </div>
+        <section class="card" style="padding:18px;margin-bottom:18px">
+          <h3 class="section-title">Revenue by hour (IST)</h3>
+          <div class="hourly-chart" role="img" aria-label="Hourly revenue chart">
+            ${summary.hourly
+              .map(
+                (h) => `<div class="hour-col" title="${hourLabel(h.hour)}: ${TT.money(h.revenuePaise)} · ${h.orders} orders">
+                  <div class="hour-bar" style="height:${Math.max(2, Math.round((h.revenuePaise / maxHourRevenue) * 100))}%"></div>
+                  <div class="hour-label">${h.hour % 3 === 0 ? hourLabel(h.hour) : ''}</div>
+                </div>`,
+              )
+              .join('')}
+          </div>
+        </section>
         <section class="card" style="padding:18px">
-          <h3 class="section-title">Top items</h3>
+          <h3 class="section-title">Item-wise sales</h3>
           ${
-            summary.topItems.length
+            summary.items.length
               ? `<table class="data"><thead><tr><th>Item</th><th class="r">Qty</th><th class="r">Revenue</th></tr></thead>
-                 <tbody>${summary.topItems
+                 <tbody>${summary.items
                    .map(
                      (i) => `<tr><td>${TT.esc(i.name)}</td><td class="r num">${i.quantity}</td>
                        <td class="r num">${TT.money(i.revenuePaise)}</td></tr>`,
@@ -517,6 +546,7 @@
                    .join('')}</tbody></table>`
               : '<div class="empty">No orders on this date yet.</div>'
           }
+          <p class="muted small" style="margin:12px 0 0">Business day runs midnight to midnight IST (Asia/Kolkata).</p>
         </section>`;
     } catch (err) {
       const body = $('summary-body');
@@ -548,10 +578,13 @@
                   <div class="label">Table ${TT.esc(table.label)}</div>
                   <img alt="QR code for table ${TT.esc(table.label)}" data-qr="${table.id}" />
                   <div class="url">${TT.esc(location.origin)}/t/${TT.esc(table.qrToken)}</div>
-                  <div style="display:flex;gap:8px;justify-content:center">
+                  <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
                     <a class="btn secondary small" href="/t/${TT.esc(table.qrToken)}" target="_blank" rel="noopener">Open guest page</a>
                     <button type="button" class="btn secondary small" data-copy="${TT.esc(location.origin)}/t/${TT.esc(table.qrToken)}">Copy link</button>
+                    <button type="button" class="btn secondary small" data-print-qr="${table.id}" data-label="${TT.esc(table.label)}">Print QR</button>
+                    <button type="button" class="btn secondary small danger" data-rotate-qr="${table.id}" data-label="${TT.esc(table.label)}">Rotate QR</button>
                   </div>
+                  <div class="muted small" style="margin-top:8px">QR auto-rotates after every paid bill. Print the fresh code for the table.</div>
                 </div>`,
               )
               .join('')}
@@ -572,8 +605,15 @@
               .map(
                 (item) => `<div class="card menu-admin-row ${item.isAvailable ? '' : 'unavailable'}">
                   <div class="info">
-                    <div class="name">${TT.esc(item.name)}</div>
-                    <div class="muted small">${TT.esc(item.category)} · <span class="num">${TT.money(item.pricePaise)}</span></div>
+                    <div class="name">${item.isVeg ? '<span class="mark veg"><span></span></span>' : '<span class="mark nonveg"><span></span></span>'}${TT.esc(item.name)}</div>
+                    <div class="muted small">${TT.esc(item.category)}${item.prepMinutes ? ` · ${item.prepMinutes} min` : ''}${item.spiceLevel ? ` · spice ${item.spiceLevel}/3` : ''}</div>
+                    ${item.description ? `<div class="muted small">${TT.esc(item.description)}</div>` : ''}
+                  </div>
+                  <div class="price-edit">
+                    <span class="muted">₹</span>
+                    <input type="number" min="0" step="0.01" value="${(item.pricePaise / 100).toFixed(2)}"
+                      data-price-input="${item.id}" aria-label="Price for ${TT.esc(item.name)}" />
+                    <button type="button" class="btn secondary small" data-price-save="${item.id}">Save</button>
                   </div>
                   <label class="switch" title="${item.isAvailable ? 'Available' : 'Unavailable'}">
                     <input type="checkbox" data-availability="${item.id}" ${item.isAvailable ? 'checked' : ''} />
@@ -595,6 +635,14 @@
             </div>
             <div class="field"><label for="item-desc">Description (optional)</label>
               <input id="item-desc" maxlength="300" /></div>
+            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px">
+              <div class="field"><label for="item-veg">Type</label>
+                <select id="item-veg"><option value="veg">Veg</option><option value="nonveg">Non-veg</option></select></div>
+              <div class="field"><label for="item-spice">Spice (0-3)</label>
+                <input id="item-spice" type="number" min="0" max="3" step="1" placeholder="—" /></div>
+              <div class="field"><label for="item-prep">Prep (min)</label>
+                <input id="item-prep" type="number" min="0" max="240" step="1" placeholder="—" /></div>
+            </div>
             <button class="btn block" type="submit">Add item</button>
           </form>
         </section>
@@ -620,6 +668,63 @@
           TT.toast('Guest link copied');
         } catch {
           TT.toast('Copy failed — long-press the link instead', true);
+        }
+      }),
+    );
+
+    $('view-slot').querySelectorAll('[data-rotate-qr]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        if (!confirm(`Rotate QR for Table ${btn.dataset.label}? The current code/link stops working immediately.`)) return;
+        btn.disabled = true;
+        try {
+          await staffApi(`/staff/tables/${btn.dataset.rotateQr}/rotate-qr`, { method: 'POST', body: '{}' });
+          TT.toast(`Table ${btn.dataset.label} QR rotated — print the fresh code`);
+          await refresh();
+        } catch (err) {
+          TT.toast(err.message, true);
+          btn.disabled = false;
+        }
+      }),
+    );
+
+    $('view-slot').querySelectorAll('[data-print-qr]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        try {
+          const res = await fetch(`/staff/tables/${btn.dataset.printQr}/qr.svg`, { headers: authHeaders() });
+          if (!res.ok) throw new Error('QR failed');
+          const svg = await res.text();
+          const win = window.open('', '_blank');
+          if (!win) throw new Error('Popup blocked — allow popups to print');
+          win.document.write(`<!doctype html><title>Table ${TT.esc(btn.dataset.label)} QR</title>
+            <style>body{font-family:sans-serif;text-align:center;padding:40px}
+            h1{font-size:28px;margin:0 0 6px}p{color:#555;margin:0 0 20px}
+            svg{width:320px;height:320px}</style>
+            <h1>Table ${TT.esc(btn.dataset.label)}</h1>
+            <p>Scan to see the menu and order</p>${svg}
+            <script>window.onload=()=>window.print()<\/script>`);
+          win.document.close();
+        } catch (err) {
+          TT.toast(err.message, true);
+        }
+      }),
+    );
+
+    $('view-slot').querySelectorAll('[data-price-save]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        const input = $('view-slot').querySelector(`[data-price-input="${btn.dataset.priceSave}"]`);
+        const rupees = Number(input.value);
+        if (!Number.isFinite(rupees) || rupees < 0) return TT.toast('Enter a valid price', true);
+        btn.disabled = true;
+        try {
+          await staffApi(`/staff/menu/${btn.dataset.priceSave}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ pricePaise: Math.round(rupees * 100) }),
+          });
+          TT.toast('Price updated');
+          renderAdmin();
+        } catch (err) {
+          TT.toast(err.message, true);
+          btn.disabled = false;
         }
       }),
     );
@@ -666,6 +771,9 @@
             category: $('item-category').value.trim(),
             pricePaise: Math.round(Number($('item-price').value) * 100),
             description: $('item-desc').value.trim() || null,
+            isVeg: $('item-veg').value === 'veg',
+            spiceLevel: $('item-spice').value === '' ? null : Number($('item-spice').value),
+            prepMinutes: $('item-prep').value === '' ? null : Number($('item-prep').value),
           }),
         });
         TT.toast('Menu item added');

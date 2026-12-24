@@ -351,3 +351,85 @@ table.data td.r, table.data th.r { text-align: right; font-variant-numeric: tabu
 }
 .flow-step h3 { margin: 0 0 4px; font-size: 15px; }
 .flow-step p { margin: 0; font-size: 13.5px; color: var(--ink-2); }
+
+/* ---------- menu tools, badges, skeletons (24 Dec enhance) ---------- */
+.menu-tools {
+  display: flex; gap: 12px; align-items: center; margin-top: 4px;
+}
+.menu-tools input[type="search"] {
+  flex: 1; min-width: 0; padding: 10px 14px; border: 1px solid var(--line);
+  border-radius: 999px; background: var(--surface); color: var(--ink);
+}
+.menu-tools input[type="search"]:focus {
+  outline: 2px solid rgba(179, 71, 0, .35); border-color: var(--accent);
+}
+.veg-toggle {
+  display: inline-flex; align-items: center; gap: 7px; flex: none;
+  font-size: 13.5px; font-weight: 600; color: var(--ink-2); cursor: pointer;
+}
+.veg-dot {
+  width: 10px; height: 10px; border-radius: 50%; background: var(--green);
+  display: inline-block;
+}
+.badges { display: inline-flex; align-items: center; gap: 6px; margin-right: 7px; vertical-align: middle; }
+.mark {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 15px; height: 15px; border: 1.6px solid; border-radius: 3px; flex: none;
+  vertical-align: middle;
+}
+.mark.veg { border-color: var(--green); }
+.mark.veg span { width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
+.mark.nonveg { border-color: #9c3b1b; }
+.mark.nonveg span {
+  width: 0; height: 0; border-left: 4.5px solid transparent;
+  border-right: 4.5px solid transparent; border-bottom: 7px solid #9c3b1b;
+}
+.badge {
+  font-size: 11px; font-weight: 650; color: var(--ink-2);
+  background: var(--line-soft); border-radius: 999px; padding: 2px 8px;
+}
+.badge.spice { background: var(--red-soft); color: var(--red); }
+.menu-admin-row .mark { margin-right: 7px; }
+
+.skel {
+  border-radius: var(--radius); margin-bottom: 12px;
+  background: linear-gradient(100deg, #efe8da 40%, #f7f2e7 50%, #efe8da 60%);
+  background-size: 200% 100%; animation: skel-shine 1.3s ease-in-out infinite;
+}
+.skel-head { height: 54px; width: 62%; }
+.skel-card { height: 92px; }
+@keyframes skel-shine {
+  from { background-position: 120% 0; }
+  to { background-position: -80% 0; }
+}
+
+/* ---------- admin price edit + hourly chart ---------- */
+.price-edit { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.price-edit input {
+  width: 86px; padding: 7px 9px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--surface); color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.btn.secondary.danger { color: var(--red); border-color: #eec9c6; }
+.btn.secondary.danger:hover { background: var(--red-soft); }
+
+.hourly-chart {
+  display: flex; align-items: flex-end; gap: 3px; height: 130px;
+  border-bottom: 1px solid var(--line); padding-top: 8px;
+}
+.hour-col {
+  flex: 1; display: flex; flex-direction: column; align-items: center;
+  justify-content: flex-end; height: 100%; min-width: 0;
+}
+.hour-bar {
+  width: 100%; max-width: 26px; min-height: 2px;
+  background: var(--accent); border-radius: 4px 4px 0 0; opacity: .88;
+}
+.hour-label {
+  font-size: 10px; color: var(--muted); margin-top: 5px; height: 14px;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .menu-admin-row { flex-wrap: wrap; }
+  .hourly-chart { height: 100px; }
+}

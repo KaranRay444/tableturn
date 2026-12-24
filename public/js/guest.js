@@ -8,6 +8,29 @@
 
   let state = null; // last GET /guest/:qrToken payload
   const cart = new Map(); // menuItemId -> { quantity, note }
+  const CART_KEY = `tableturn.cart.${qrToken}`;
+  let searchQuery = '';
+  let vegOnly = false;
+
+  // Cart survives a page refresh / accidental tab close on the guest phone.
+  function saveCart() {
+    try {
+      const lines = [...cart.entries()].filter(([, l]) => l.quantity > 0);
+      if (lines.length) localStorage.setItem(CART_KEY, JSON.stringify(lines));
+      else localStorage.removeItem(CART_KEY);
+    } catch { /* private mode etc. — cart just won't persist */ }
+  }
+  function restoreCart() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(CART_KEY) || '[]');
+      const valid = new Set(state.menu.map((m) => m.id));
+      for (const [id, line] of saved) {
+        if (valid.has(id) && line.quantity > 0) {
+          cart.set(id, { quantity: Math.min(50, line.quantity), note: line.note || '' });
+        }
+      }
+    } catch { /* ignore corrupt storage */ }
+  }
   let paidBill = null; // set on bill:paid so the thank-you state survives refetch
   let paying = false;
 
@@ -29,8 +52,13 @@
     return Boolean(state?.bill && state.bill.status === 'unpaid');
   }
 
+  let cartRestored = false;
   async function refresh() {
     state = await TT.api(`/guest/${encodeURIComponent(qrToken)}`);
+    if (!cartRestored) {
+      restoreCart();
+      cartRestored = true;
+    }
     render();
   }
 
@@ -187,8 +215,32 @@
         .join('');
   }
 
+  function visibleMenu() {
+    const q = searchQuery.trim().toLowerCase();
+    return state.menu.filter(
+      (m) =>
+        (!vegOnly || m.isVeg) &&
+        (!q ||
+          m.name.toLowerCase().includes(q) ||
+          (m.description || '').toLowerCase().includes(q) ||
+          m.category.toLowerCase().includes(q)),
+    );
+  }
+
+  function badgesHtml(item) {
+    const parts = [
+      item.isVeg
+        ? '<span class="mark veg" title="Vegetarian"><span></span></span>'
+        : '<span class="mark nonveg" title="Non-vegetarian"><span></span></span>',
+    ];
+    if (item.spiceLevel >= 2) parts.push(`<span class="badge spice">${'🌶'.repeat(item.spiceLevel - 1)} Spicy</span>`);
+    else if (item.spiceLevel === 1) parts.push('<span class="badge">Mild spice</span>');
+    if (item.prepMinutes) parts.push(`<span class="badge">${item.prepMinutes} min</span>`);
+    return `<span class="badges">${parts.join('')}</span>`;
+  }
+
   function categories() {
-    return [...new Set(state.menu.map((m) => m.category))];
+    return [...new Set(visibleMenu().map((m) => m.category))];
   }
 
   function renderMenu() {
@@ -208,9 +260,14 @@
     });
 
     const blocked = orderingBlocked();
+    if (!cats.length) {
+      $('menu-slot').innerHTML =
+        '<div class="empty">Nothing matches. Try a different search.</div>';
+      return;
+    }
     $('menu-slot').innerHTML = cats
       .map((cat) => {
-        const items = state.menu.filter((m) => m.category === cat);
+        const items = visibleMenu().filter((m) => m.category === cat);
         return `<h2 class="section-title menu-cat" id="cat-${TT.esc(cat)}">${TT.esc(cat)}</h2>` +
           items
             .map((item) => {
@@ -226,7 +283,7 @@
                      </span>`;
               return `<article class="card menu-item">
                 <div class="info">
-                  <div class="name">${TT.esc(item.name)}</div>
+                  <div class="name">${badgesHtml(item)}${TT.esc(item.name)}</div>
                   ${item.description ? `<div class="desc">${TT.esc(item.description)}</div>` : ''}
                   <div class="price num">${TT.money(item.pricePaise)}</div>
                 </div>
@@ -250,6 +307,7 @@
     line.quantity = Math.max(0, Math.min(50, line.quantity + delta));
     if (line.quantity === 0) cart.delete(menuItemId);
     else cart.set(menuItemId, line);
+    saveCart();
     paidBill = null;
     renderMenu();
     renderCartBar();
@@ -322,7 +380,7 @@
     $('sheet-slot').querySelectorAll('[data-note]').forEach((input) =>
       input.addEventListener('input', () => {
         const line = cart.get(input.dataset.note);
-        if (line) line.note = input.value;
+        if (line) { line.note = input.value; saveCart(); }
       }),
     );
     $('place-order').addEventListener('click', placeOrder);
@@ -344,6 +402,7 @@
         }),
       });
       cart.clear();
+      saveCart();
       $('sheet-slot').innerHTML = '';
       TT.toast('Order placed. The kitchen has it.');
       await refresh();
@@ -357,6 +416,14 @@
   }
 
   $('cart-bar').addEventListener('click', renderSheet);
+  $('menu-search').addEventListener('input', (e) => {
+    searchQuery = e.target.value;
+    if (state) renderMenu();
+  });
+  $('veg-only').addEventListener('change', (e) => {
+    vegOnly = e.target.checked;
+    if (state) renderMenu();
+  });
 
   function connectSocket() {
     const socket = io({ auth: { qrToken } });

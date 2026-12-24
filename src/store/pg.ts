@@ -3,6 +3,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { Pool, type PoolClient } from 'pg';
 import { computeBill } from '../domain/billing';
+import { computeDaySummary, istDayRange } from '../domain/daySummary';
 import { KITCHEN_QUEUE_STATUSES } from '../domain/orderState';
 import type {
   Bill,
@@ -17,7 +18,7 @@ import type {
   StaffUser,
   TableSession,
 } from '../domain/types';
-import type { NewOrderItem, Store } from './store';
+import type { MenuItemInput, NewOrderItem, Store } from './store';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Row = Record<string, any>;
@@ -45,6 +46,9 @@ const toMenuItem = (r: Row): MenuItem => ({
   pricePaise: r.price_paise,
   category: r.category,
   isAvailable: r.is_available,
+  isVeg: r.is_veg ?? true,
+  spiceLevel: r.spice_level ?? null,
+  prepMinutes: r.prep_minutes ?? null,
   createdAt: new Date(r.created_at),
 });
 
@@ -145,17 +149,58 @@ export class PgStore implements Store {
     return this.one('SELECT * FROM dining_tables WHERE qr_token = $1', [qrToken], toTable);
   }
 
-  async createMenuItem(
-    restaurantId: string,
-    input: { name: string; description: string | null; pricePaise: number; category: string },
-  ): Promise<MenuItem> {
+  async rotateQrToken(tableId: string): Promise<DiningTable | null> {
+    return this.one(
+      'UPDATE dining_tables SET qr_token = $2 WHERE id = $1 RETURNING *',
+      [tableId, randomBytes(16).toString('hex')],
+      toTable,
+    );
+  }
+
+  async createMenuItem(restaurantId: string, input: MenuItemInput): Promise<MenuItem> {
     const row = await this.one(
-      `INSERT INTO menu_items (restaurant_id, name, description, price_paise, category)
-       VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-      [restaurantId, input.name, input.description, input.pricePaise, input.category],
+      `INSERT INTO menu_items
+         (restaurant_id, name, description, price_paise, category, is_veg, spice_level, prep_minutes)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+      [
+        restaurantId,
+        input.name,
+        input.description,
+        input.pricePaise,
+        input.category,
+        input.isVeg ?? true,
+        input.spiceLevel ?? null,
+        input.prepMinutes ?? null,
+      ],
       toMenuItem,
     );
     return row!;
+  }
+
+  async updateMenuItem(id: string, patch: Partial<MenuItemInput>): Promise<MenuItem | null> {
+    const columns: Record<string, string> = {
+      name: 'name',
+      description: 'description',
+      pricePaise: 'price_paise',
+      category: 'category',
+      isVeg: 'is_veg',
+      spiceLevel: 'spice_level',
+      prepMinutes: 'prep_minutes',
+    };
+    const sets: string[] = [];
+    const values: unknown[] = [id];
+    for (const [field, column] of Object.entries(columns)) {
+      if (field in patch) {
+        values.push((patch as Record<string, unknown>)[field]);
+        sets.push(`${column} = $${values.length}`);
+      }
+    }
+    if (!sets.length) return this.getMenuItem(id);
+    return this.one(
+      `UPDATE menu_items SET ${sets.join(', ')} WHERE id = $1 RETURNING *`,
+      values,
+      toMenuItem,
+    );
   }
 
   async listMenu(restaurantId: string): Promise<MenuItem[]> {
@@ -446,10 +491,18 @@ export class PgStore implements Store {
         "UPDATE orders SET status = 'paid', updated_at = now() WHERE session_id = $1 AND status = 'billed'",
         [bill.sessionId],
       );
-      await client.query(
-        "UPDATE table_sessions SET status = 'closed', closed_at = now() WHERE id = $1",
+      const closed = await client.query(
+        "UPDATE table_sessions SET status = 'closed', closed_at = now() WHERE id = $1 RETURNING table_id",
         [bill.sessionId],
       );
+      // Session over: revoke the QR token the guests used so a photo of it
+      // cannot order on this table later. Staff print/show the fresh code.
+      if (closed.rows.length) {
+        await client.query('UPDATE dining_tables SET qr_token = $2 WHERE id = $1', [
+          closed.rows[0].table_id,
+          randomBytes(16).toString('hex'),
+        ]);
+      }
       await client.query('COMMIT');
       return { bill: toBill(updated.rows[0]), alreadyPaid: false };
     } catch (err) {
@@ -469,50 +522,22 @@ export class PgStore implements Store {
   }
 
   async daySummary(restaurantId: string, date: string): Promise<DaySummary> {
-    const statusRows = await this.pool.query(
-      `SELECT status, COUNT(*)::int AS count FROM orders
-       WHERE restaurant_id = $1 AND created_at::date = $2::date
-       GROUP BY status`,
-      [restaurantId, date],
+    // IST business day as a UTC range; computeDaySummary does the math so
+    // Postgres and memory stores can never disagree.
+    const { start, end } = istDayRange(date);
+    const { rows: orderRows } = await this.pool.query(
+      `SELECT * FROM orders
+       WHERE restaurant_id = $1 AND created_at >= $2 AND created_at < $3
+       ORDER BY created_at`,
+      [restaurantId, start.toISOString(), end.toISOString()],
     );
-    const ordersByStatus: Record<string, number> = {};
-    let ordersPlaced = 0;
-    for (const r of statusRows.rows) {
-      ordersByStatus[r.status] = r.count;
-      ordersPlaced += r.count;
-    }
-
-    const billRows = await this.pool.query(
-      `SELECT COUNT(*)::int AS count, COALESCE(SUM(total_paise), 0)::int AS revenue
-       FROM bills
-       WHERE restaurant_id = $1 AND status = 'paid' AND paid_at::date = $2::date`,
-      [restaurantId, date],
+    const orders = await this.hydrateOrders(orderRows);
+    const bills = await this.many(
+      `SELECT * FROM bills
+       WHERE restaurant_id = $1 AND status = 'paid' AND paid_at >= $2 AND paid_at < $3`,
+      [restaurantId, start.toISOString(), end.toISOString()],
+      toBill,
     );
-
-    const itemRows = await this.pool.query(
-      `SELECT oi.name,
-              SUM(oi.quantity)::int AS quantity,
-              SUM(oi.quantity * oi.price_paise)::int AS revenue_paise
-       FROM order_items oi
-       JOIN orders o ON o.id = oi.order_id
-       WHERE o.restaurant_id = $1 AND o.created_at::date = $2::date AND o.status <> 'cancelled'
-       GROUP BY oi.name
-       ORDER BY quantity DESC
-       LIMIT 5`,
-      [restaurantId, date],
-    );
-
-    return {
-      date,
-      ordersPlaced,
-      ordersByStatus,
-      billsPaid: billRows.rows[0].count,
-      revenuePaise: billRows.rows[0].revenue,
-      topItems: itemRows.rows.map((r) => ({
-        name: r.name,
-        quantity: r.quantity,
-        revenuePaise: r.revenue_paise,
-      })),
-    };
+    return computeDaySummary(date, orders, bills);
   }
 }
