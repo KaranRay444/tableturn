@@ -1,0 +1,39 @@
+# Render Blueprint — https://render.com/docs/blueprint-spec
+# One-click deploy: Render Dashboard -> New -> Blueprint -> select this repo.
+# The free web service sleeps when idle; the first request after idle
+# takes ~30-60s to wake it.
+services:
+  - type: web
+    name: tableturn
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    # --include=dev: TypeScript (a devDependency) is needed for the build
+    # even though NODE_ENV=production.
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    domains:
+      - tableturn.karanrajbhar.in
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Render generates a random 256-bit value once; never stored in Git.
+      - key: JWT_SECRET
+        generateValue: true
+      # Prompted for in the Render Dashboard on first creation.
+      # Paste a Neon Postgres connection string (sslmode=require).
+      # Leave blank to run the in-memory demo store (data resets on restart).
+      - key: DATABASE_URL
+        sync: false
+      # Seed the demo restaurant (6 tables, menu, demo staff logins) on boot.
+      - key: SEED_DEMO
+        value: "true"
+      # Optional Razorpay test-mode keys. Leave blank for pay-at-counter.
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
