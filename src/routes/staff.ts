@@ -1,0 +1,282 @@
+import { Router } from 'express';
+import QRCode from 'qrcode';
+import { z } from 'zod';
+import { requireAuth, requireRole, signStaffToken, verifyPassword } from '../auth/auth';
+import type { Config } from '../config';
+import { STAFF_SETTABLE, TRANSITION_ROLES, canTransition } from '../domain/orderState';
+import type { OrderStatus } from '../domain/types';
+import { asyncHandler, conflict, forbidden, notFound, unauthorized } from '../errors';
+import { createRazorpayOrder } from '../payments/razorpay';
+import type { Realtime } from '../realtime/socket';
+import type { Store } from '../store/store';
+
+const loginSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(1),
+});
+
+const statusSchema = z.object({
+  status: z.enum(['accepted', 'preparing', 'ready', 'served', 'cancelled']),
+});
+
+const menuItemSchema = z.object({
+  name: z.string().min(1).max(120),
+  description: z.string().max(300).nullable().optional(),
+  pricePaise: z.number().int().min(0),
+  category: z.string().min(1).max(60).default('Main'),
+});
+
+const tableSchema = z.object({ label: z.string().min(1).max(40) });
+
+const availabilitySchema = z.object({ isAvailable: z.boolean() });
+
+export function staffRouter(store: Store, config: Config, realtime: Realtime): Router {
+  const router = Router();
+
+  router.post(
+    '/auth/login',
+    asyncHandler(async (req, res) => {
+      const body = loginSchema.parse(req.body);
+      const user = await store.getStaffByEmail(body.email);
+      // Same error for unknown email and wrong password: no account probing.
+      if (!user || !(await verifyPassword(body.password, user.passwordHash))) {
+        throw unauthorized('Invalid email or password');
+      }
+      res.json({
+        token: signStaffToken(config, user),
+        staff: { id: user.id, email: user.email, role: user.role, restaurantId: user.restaurantId },
+      });
+    }),
+  );
+
+  router.use(requireAuth(config));
+
+  // --- Setup (admin) -------------------------------------------------------
+  // Table list enriched with live floor state (open session, its orders and
+  // bill) so the waiter/cashier grid needs one call. The plain table fields
+  // are unchanged; session/orders/bill are additive.
+  router.get(
+    '/tables',
+    asyncHandler(async (req, res) => {
+      const restaurantId = req.staff!.restaurantId;
+      const [tables, sessions, activeOrders] = await Promise.all([
+        store.listTables(restaurantId),
+        store.listOpenSessions(restaurantId),
+        store.listActiveOrders(restaurantId),
+      ]);
+      const sessionByTable = new Map(sessions.map((s) => [s.tableId, s]));
+      const enriched = await Promise.all(
+        tables.map(async (table) => {
+          const session = sessionByTable.get(table.id) ?? null;
+          const orders = session
+            ? activeOrders.filter((o) => o.sessionId === session.id)
+            : [];
+          const bill = session ? await store.getBillBySession(session.id) : null;
+          const runningTotalPaise = orders
+            .filter((o) => o.status !== 'cancelled')
+            .reduce(
+              (sum, o) =>
+                sum + o.items.reduce((s, i) => s + i.pricePaise * i.quantity, 0),
+              0,
+            );
+          return { ...table, session, orders, bill, runningTotalPaise };
+        }),
+      );
+      res.json({ tables: enriched });
+    }),
+  );
+
+  // Printable QR code for a table, as SVG. Encodes the guest page URL on
+  // this origin so a printed code works wherever the app is deployed.
+  router.get(
+    '/tables/:id/qr.svg',
+    asyncHandler(async (req, res) => {
+      const tables = await store.listTables(req.staff!.restaurantId);
+      const table = tables.find((t) => t.id === req.params.id);
+      if (!table) throw notFound('Table');
+      const origin = `${req.protocol}://${req.get('host')}`;
+      const svg = await QRCode.toString(`${origin}/t/${table.qrToken}`, {
+        type: 'svg',
+        margin: 1,
+        width: 320,
+      });
+      res.type('image/svg+xml').send(svg);
+    }),
+  );
+
+  router.post(
+    '/tables',
+    requireRole('admin'),
+    asyncHandler(async (req, res) => {
+      const body = tableSchema.parse(req.body);
+      const table = await store.createTable(req.staff!.restaurantId, body.label);
+      res.status(201).json({ table });
+    }),
+  );
+
+  router.get(
+    '/menu',
+    asyncHandler(async (req, res) => {
+      res.json({ menu: await store.listMenu(req.staff!.restaurantId) });
+    }),
+  );
+
+  router.post(
+    '/menu',
+    requireRole('admin'),
+    asyncHandler(async (req, res) => {
+      const body = menuItemSchema.parse(req.body);
+      const item = await store.createMenuItem(req.staff!.restaurantId, {
+        name: body.name,
+        description: body.description ?? null,
+        pricePaise: body.pricePaise,
+        category: body.category,
+      });
+      res.status(201).json({ item });
+    }),
+  );
+
+  router.patch(
+    '/menu/:id/availability',
+    requireRole('admin'),
+    asyncHandler(async (req, res) => {
+      const body = availabilitySchema.parse(req.body);
+      const existing = await store.getMenuItem(req.params.id);
+      if (!existing || existing.restaurantId !== req.staff!.restaurantId) {
+        throw notFound('Menu item');
+      }
+      const item = await store.setMenuItemAvailability(existing.id, body.isAvailable);
+      res.json({ item });
+    }),
+  );
+
+  // --- Order flow ----------------------------------------------------------
+  router.get(
+    '/kitchen/queue',
+    requireRole('kitchen', 'waiter', 'cashier', 'admin'),
+    asyncHandler(async (req, res) => {
+      res.json({ orders: await store.listKitchenQueue(req.staff!.restaurantId) });
+    }),
+  );
+
+  router.get(
+    '/orders/active',
+    asyncHandler(async (req, res) => {
+      res.json({ orders: await store.listActiveOrders(req.staff!.restaurantId) });
+    }),
+  );
+
+  router.patch(
+    '/orders/:id/status',
+    asyncHandler(async (req, res) => {
+      const body = statusSchema.parse(req.body);
+      const target = body.status as OrderStatus;
+      if (!STAFF_SETTABLE.includes(target)) throw conflict(`Staff cannot set status ${target}`);
+
+      const order = await store.getOrder(req.params.id);
+      if (!order || order.restaurantId !== req.staff!.restaurantId) throw notFound('Order');
+
+      const allowedRoles = TRANSITION_ROLES[target] ?? [];
+      if (!allowedRoles.includes(req.staff!.role)) {
+        throw forbidden(`Role ${req.staff!.role} cannot move an order to ${target}`);
+      }
+      if (!canTransition(order.status, target)) {
+        throw conflict(`Order cannot move from ${order.status} to ${target}`);
+      }
+
+      const updated = await store.updateOrderStatus(order.id, target);
+      realtime.emitToRestaurant(order.restaurantId, 'order:updated', updated);
+      realtime.emitToTable(order.tableId, 'order:updated', updated);
+      res.json({ order: updated });
+    }),
+  );
+
+  // --- Billing & payments --------------------------------------------------
+  router.post(
+    '/sessions/:id/bill',
+    requireRole('cashier', 'admin'),
+    asyncHandler(async (req, res) => {
+      const session = await store.getSession(req.params.id);
+      if (!session || session.restaurantId !== req.staff!.restaurantId) {
+        throw notFound('Session');
+      }
+      const existing = await store.getBillBySession(session.id);
+      if (existing) return res.json({ bill: existing });
+
+      const orders = await store.listOrdersBySession(session.id);
+      const inFlight = orders.filter(
+        (o) => o.status !== 'served' && o.status !== 'cancelled',
+      );
+      if (inFlight.length) {
+        throw conflict(
+          `Cannot bill yet: ${inFlight.length} order(s) not served (${inFlight
+            .map((o) => o.status)
+            .join(', ')})`,
+        );
+      }
+      if (!orders.some((o) => o.status === 'served')) {
+        throw conflict('Nothing to bill for this session');
+      }
+
+      const restaurant = await store.getRestaurant(session.restaurantId);
+      const bill = await store.createBill(session, restaurant?.gstRateBps ?? 500);
+      realtime.emitToRestaurant(session.restaurantId, 'bill:created', bill);
+      realtime.emitToTable(session.tableId, 'bill:created', bill);
+      return res.status(201).json({ bill });
+    }),
+  );
+
+  router.post(
+    '/bills/:id/payment-order',
+    requireRole('cashier', 'admin'),
+    asyncHandler(async (req, res) => {
+      const bill = await store.getBill(req.params.id);
+      if (!bill || bill.restaurantId !== req.staff!.restaurantId) throw notFound('Bill');
+      if (bill.status === 'paid') throw conflict('Bill is already paid');
+
+      const razorpayOrder = await createRazorpayOrder(config, bill.totalPaise, bill.id);
+      const updated = await store.attachRazorpayOrder(bill.id, razorpayOrder.id);
+      res.json({
+        bill: updated,
+        razorpay: {
+          orderId: razorpayOrder.id,
+          amount: razorpayOrder.amount,
+          currency: razorpayOrder.currency,
+          keyId: config.razorpay.keyId,
+        },
+      });
+    }),
+  );
+
+  router.post(
+    '/bills/:id/pay-cash',
+    requireRole('cashier', 'admin'),
+    asyncHandler(async (req, res) => {
+      const bill = await store.getBill(req.params.id);
+      if (!bill || bill.restaurantId !== req.staff!.restaurantId) throw notFound('Bill');
+      const result = await store.markBillPaid(bill.id, 'cash', null);
+      if (!result.alreadyPaid) {
+        realtime.emitToRestaurant(bill.restaurantId, 'bill:paid', result.bill);
+        const session = await store.getSession(bill.sessionId);
+        if (session) realtime.emitToTable(session.tableId, 'bill:paid', result.bill);
+      }
+      res.json(result);
+    }),
+  );
+
+  // --- Reports -------------------------------------------------------------
+  router.get(
+    '/reports/day-summary',
+    requireRole('cashier', 'admin'),
+    asyncHandler(async (req, res) => {
+      const date =
+        typeof req.query.date === 'string'
+          ? req.query.date
+          : new Date().toISOString().slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw conflict('date must be YYYY-MM-DD');
+      res.json({ summary: await store.daySummary(req.staff!.restaurantId, date) });
+    }),
+  );
+
+  return router;
+}

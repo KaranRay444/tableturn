@@ -1,0 +1,194 @@
+# TableTurn
+
+QR table ordering and kitchen display (KOT) system for small restaurants.
+
+A guest scans the QR code on their table, sees the menu, and orders from
+their phone — no app install, no signup. The order appears on the kitchen
+board in real time, moves through a strict lifecycle as staff work it, and
+ends as a GST bill that can be paid online (Razorpay) or in cash. A day-end
+summary reports orders, revenue, and top-selling items.
+
+Built with Node.js, Express, TypeScript, PostgreSQL, and Socket.io.
+
+## Why this exists
+
+Small restaurants and dhabas still run on paper KOTs and waiter memory.
+Orders get missed, bills come out wrong, and peak hour turns chaotic.
+TableTurn replaces the paper slip with one live order flow that the guest,
+kitchen, waiter, and cashier all see at the same time.
+
+## How it works
+
+```
+Guest phone ──QR token──▶ POST /guest/:qrToken/orders
+                              │  (session reused or opened atomically)
+                              ▼
+                        Order: placed ──▶ accepted ──▶ preparing ──▶ ready ──▶ served
+                              │  Socket.io: restaurant room + table room      │
+                              ▼                                                ▼
+                        Kitchen board (live)                     Cashier bills session
+                                                                       │  GST split CGST/SGST
+                                                                       ▼
+                                              Razorpay checkout ──▶ webhook (verified)
+                                                                       │  or cash at counter
+                                                                       ▼
+                                                              paid, session closed
+```
+
+### Roles
+
+| Role    | Can do                                                                 |
+|---------|------------------------------------------------------------------------|
+| Guest   | View menu, place orders for their table (QR token, no account)         |
+| Kitchen | Accept orders, mark preparing / ready (the KOT queue)                  |
+| Waiter  | Mark orders served, cancel early orders                                |
+| Cashier | Generate bills, start online payment, record cash, view day summary    |
+| Admin   | Everything above, plus manage tables and menu                          |
+
+### Order lifecycle
+
+`placed → accepted → preparing → ready → served → billed → paid`, with
+`cancelled` reachable only from `placed`/`accepted`. Every transition is
+validated against one state machine, and each transition is restricted to
+the roles that should perform it. `billed` and `paid` are never set
+directly by staff endpoints: billing a session moves its served orders to
+`billed`, and a verified payment moves them to `paid`.
+
+## Web UI
+
+Vanilla JS pages served by the same Express app — no build step, no
+framework (`public/`, one shared stylesheet). Mobile-first for guests,
+tablet/desktop for staff.
+
+- `/` — landing page with the order flow and demo entry points
+- `/t/:qrToken` — guest page: menu by category, cart with per-item kitchen
+  notes, live order tracking over Socket.io, GST bill, and Razorpay
+  checkout when payments are configured (a clean "pay at the counter"
+  state when they are not)
+- `/staff` — staff app with role-based views and landing: kitchen lands on
+  the KOT board (columns by status, one-tap advance, new-order pulse,
+  elapsed timers), waiter/cashier on the floor grid (table states, running
+  totals, bill generation, cash/online collection), cashier/admin get the
+  day summary, and admin gets printable table QR codes (SVG) plus menu
+  availability toggles
+
+<!-- Screenshots: add guest menu, kitchen board and floor grid captures here
+     once deployed, e.g. docs/guest.png, docs/kitchen.png, docs/floor.png. -->
+
+## API summary
+
+Guest (authorised by table QR token):
+
+- `GET /guest/:qrToken` — restaurant, table, menu, current session, orders,
+  bill, and whether online payments are enabled
+- `POST /guest/:qrToken/orders` — place an order `{ items: [{ menuItemId, quantity, note? }] }`
+- `POST /guest/:qrToken/bill/payment-order` — Razorpay order for the
+  table's bill (the bill still confirms only via webhook)
+
+Staff (JWT bearer token from `POST /staff/auth/login`):
+
+- `GET /staff/tables` — tables with live floor state (session, orders,
+  bill, running total), `POST /staff/tables` (admin)
+- `GET /staff/tables/:id/qr.svg` — printable QR code for the guest page
+- `GET /staff/menu`, `POST /staff/menu` (admin),
+  `PATCH /staff/menu/:id/availability` (admin)
+- `GET /staff/kitchen/queue` — orders needing kitchen attention, oldest first
+- `GET /staff/orders/active`
+- `PATCH /staff/orders/:id/status` — `{ status }`, role- and state-checked
+- `POST /staff/sessions/:id/bill` (cashier/admin) — idempotent per session
+- `POST /staff/bills/:id/payment-order` (cashier/admin) — Razorpay order
+- `POST /staff/bills/:id/pay-cash` (cashier/admin)
+- `GET /staff/reports/day-summary?date=YYYY-MM-DD` (cashier/admin)
+
+Payments:
+
+- `POST /webhooks/razorpay` — signature-verified, idempotent
+
+All errors share one shape: `{ "error": { "code": "...", "message": "..." } }`.
+
+Real-time events over Socket.io: `order:created`, `order:updated`,
+`bill:created`, `bill:paid`. Staff sockets join `restaurant:<id>` with
+their JWT; guest sockets join `table:<id>` with the QR token.
+
+## Running it
+
+```bash
+npm install
+npm run dev        # or: npm run build && npm start
+```
+
+With no environment set, the server runs on an in-memory demo store and
+seeds a demo restaurant: six tables (guest links printed in the log), a
+menu, and staff logins `admin|waiter|kitchen|cashier@tableturn.demo` /
+`demo1234`. Open `http://localhost:4000` for the landing page,
+`http://localhost:4000/staff` for the staff app (one-tap demo logins), and
+any printed `/t/<token>` link for a guest table.
+
+For real persistence, set `DATABASE_URL` to a PostgreSQL database (Neon
+works). The schema in `src/store/schema.sql` is applied idempotently on
+boot. See `.env.example` for all settings.
+
+Online payments need Razorpay **test-mode** keys
+(`RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`).
+Without them, payment endpoints return a clean `503 PAYMENTS_NOT_CONFIGURED`
+and cash billing still works.
+
+## Tests
+
+```bash
+npm test
+```
+
+35 tests cover the order state machine, GST bill math (including rounding),
+webhook signature verification and duplicate delivery, role gating, the
+full guest → kitchen → bill → paid flow, and the UI-facing endpoints (floor
+state, availability toggle, QR SVG, guest payment order, page routes)
+against the in-memory store. PostgreSQL integration tests run when
+`DATABASE_URL` is set and skip cleanly otherwise.
+
+## Design decisions
+
+**One session per table, enforced atomically.** Several guests scanning the
+same QR code must land in one table session with separate orders, never in
+duplicate sessions. In Postgres this is a transaction that locks the table
+row (`SELECT ... FOR UPDATE`) before reusing or opening a session, backed
+by a partial unique index (`one_open_session_per_table`) so the database
+itself rejects duplicates. The in-memory store uses a per-table mutex for
+the same guarantee. A table with a bill pending payment rejects new orders
+with `409` instead of silently merging them into a billed session.
+
+**Payments are confirmed by webhook, never by the browser.** After Razorpay
+checkout, the browser saying "payment done" proves nothing. A bill is
+marked paid only when a signature-verified webhook arrives (or the cashier
+records cash). Webhook delivery is at-least-once, so handling is idempotent
+twice over: the event id is recorded with `ON CONFLICT DO NOTHING`, and
+`markBillPaid` itself no-ops on an already-paid bill under a row lock.
+Duplicate deliveries are acknowledged and dropped.
+
+**Money is integer paise everywhere.** Menu prices, order snapshots, and
+bills are all paise; floats never touch a bill. GST is split into CGST and
+SGST halves, each rounded half-up independently, and the total is defined
+as subtotal + CGST + SGST so the printed invoice always adds up. Order
+items snapshot name and price at order time, so later menu edits never
+rewrite history.
+
+**Store interface with two implementations.** All persistence sits behind
+one `Store` interface: `PgStore` for production and `MemoryStore` for demo
+mode and tests. That is what lets the full API test suite run without a
+database, and it keeps SQL out of the route handlers. Atomic operations
+(place order, bill session, mark paid) are single store methods so each
+implementation can guard them its own way.
+
+**Guest auth is the QR token.** Table ordering cannot ask guests to sign
+up. Each table has a 128-bit random token; it exposes only that table's
+menu and session. Staff use JWTs with role claims, and every staff query
+is scoped to the staff member's restaurant.
+
+## Known limits / next steps
+
+- Menu management is create/list plus availability toggles; no price/name
+  editing or inventory. Deliberately out of scope for the order-flow MVP.
+- Day summary uses UTC dates; a restaurant-local timezone setting is the
+  obvious next refinement.
+- Rate limiting on guest endpoints and QR token rotation are production
+  hardening steps not yet implemented.

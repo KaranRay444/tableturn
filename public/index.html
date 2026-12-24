@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>TableTurn — QR ordering &amp; kitchen display for small restaurants</title>
+<meta name="description" content="Guests scan the table QR code and order from their phone. Orders land on a live kitchen board, end as a GST bill, and are paid online or in cash." />
+<link rel="stylesheet" href="/css/app.css" />
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">Table<span class="dot">Turn</span></div>
+    <div class="spacer"></div>
+    <a class="btn ghost small" href="/staff" style="text-decoration:none">Staff login</a>
+  </div>
+</header>
+
+<main class="landing">
+  <h1>Paper KOTs, retired.</h1>
+  <p class="lede">
+    Guests scan the QR code on their table and order from their phone — no app,
+    no signup. The order appears on the kitchen board in real time, moves
+    through a strict lifecycle as staff work it, and ends as a GST bill paid
+    online or in cash.
+  </p>
+
+  <div class="cards">
+    <section class="card entry">
+      <h2>For guests</h2>
+      <p>Every table has its own QR code. Scanning it opens that table's menu,
+         live order tracking, and the bill when it's ready.</p>
+      <p class="muted small">Trying the demo? Log in as admin and open any table's guest page
+         from the Admin tab, or use a table link printed in the server log.</p>
+    </section>
+    <section class="card entry">
+      <h2>For staff</h2>
+      <p>Kitchen board, floor and billing, day summary, and table QR codes —
+         each role sees exactly what it needs.</p>
+      <a class="btn" href="/staff" style="text-decoration:none">Open staff app</a>
+      <p class="muted small" style="margin-top:12px">Demo logins:
+         admin / waiter / kitchen / cashier @tableturn.demo, password demo1234.</p>
+    </section>
+  </div>
+
+  <h2 class="section-title">How an order flows</h2>
+  <div class="flow-steps">
+    <div class="card flow-step">
+      <div class="n">1</div>
+      <h3>Guest orders</h3>
+      <p>QR scan, pick items, add a note for the kitchen, place the order.</p>
+    </div>
+    <div class="card flow-step">
+      <div class="n">2</div>
+      <h3>Kitchen works it</h3>
+      <p>Accept, prepare, mark ready — the guest watches it move live.</p>
+    </div>
+    <div class="card flow-step">
+      <div class="n">3</div>
+      <h3>Bill with GST</h3>
+      <p>Cashier bills the session; CGST and SGST split to the paisa.</p>
+    </div>
+    <div class="card flow-step">
+      <div class="n">4</div>
+      <h3>Paid, verified</h3>
+      <p>Online payment is confirmed by webhook, never by the browser.</p>
+    </div>
+  </div>
+</main>
+</body>
+</html>

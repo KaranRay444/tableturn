@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>TableTurn — Order at your table</title>
+<link rel="stylesheet" href="/css/app.css" />
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">Table<span class="dot">Turn</span></div>
+    <div class="spacer"></div>
+    <span class="conn" id="conn"><span class="lamp"></span><span id="conn-text">Connecting</span></span>
+  </div>
+</header>
+
+<main class="guest-wrap" id="app">
+  <div class="skeleton" id="loading">Loading menu…</div>
+  <div id="content" class="hidden">
+    <div class="guest-head">
+      <h1 id="restaurant-name">Restaurant</h1>
+      <div class="sub" id="table-sub">Table</div>
+    </div>
+
+    <div id="banner"></div>
+    <div id="bill-slot"></div>
+    <div id="orders-slot"></div>
+
+    <nav class="cat-bar" id="cat-bar" aria-label="Menu categories"></nav>
+    <div id="menu-slot"></div>
+  </div>
+  <div id="fatal" class="hidden"></div>
+</main>
+
+<button class="cart-bar hidden" id="cart-bar" type="button">
+  <span id="cart-bar-label">View cart</span>
+  <span class="total num" id="cart-bar-total"></span>
+</button>
+
+<div id="sheet-slot"></div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script src="/js/common.js"></script>
+<script src="/js/guest.js"></script>
+</body>
+</html>

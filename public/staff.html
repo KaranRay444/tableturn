@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>TableTurn — Staff</title>
+<link rel="stylesheet" href="/css/app.css" />
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">Table<span class="dot">Turn</span></div>
+    <nav class="tabs hidden" id="tabs" aria-label="Staff views"></nav>
+    <div class="spacer"></div>
+    <span class="conn hidden" id="conn"><span class="lamp"></span><span id="conn-text">Connecting</span></span>
+    <span id="who" class="hidden"></span>
+    <button class="btn ghost small hidden" id="logout" type="button">Log out</button>
+  </div>
+</header>
+
+<main id="app">
+  <div class="login-wrap" id="login-view">
+    <section class="card login-card">
+      <h1>Staff login</h1>
+      <p class="muted" style="margin:0 0 20px">Kitchen, floor and billing in one place.</p>
+      <div class="form-error hidden" id="login-error"></div>
+      <form id="login-form">
+        <div class="field">
+          <label for="login-email">Email</label>
+          <input id="login-email" type="email" autocomplete="username" required />
+        </div>
+        <div class="field">
+          <label for="login-password">Password</label>
+          <input id="login-password" type="password" autocomplete="current-password" required />
+        </div>
+        <button class="btn block" type="submit" id="login-submit">Log in</button>
+      </form>
+      <div class="demo-logins">
+        <div class="small muted">Demo logins (password <strong>demo1234</strong>)</div>
+        <div class="row" id="demo-buttons"></div>
+      </div>
+    </section>
+  </div>
+
+  <div class="staff-wrap hidden" id="main-view">
+    <div id="view-slot"></div>
+  </div>
+</main>
+
+<div id="modal-slot"></div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script src="/js/common.js"></script>
+<script src="/js/staff.js"></script>
+</body>
+</html>

@@ -1,0 +1,703 @@
+/* Staff app: login, kitchen KOT board, floor/billing, day summary, admin.
+   One page, role-based views, live updates over Socket.io. */
+'use strict';
+
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const TOKEN_KEY = 'tableturn.staff';
+
+  let session = null; // { token, staff: { email, role, restaurantId } }
+  let view = 'floor';
+  let tables = []; // enriched floor state from GET /staff/tables
+  let orders = []; // active orders
+  let menu = [];
+  let socket = null;
+  let knownOrderIds = new Set();
+  let newOrderIds = new Set();
+  let firstLoad = true;
+  let refreshTimer = null;
+  let openTableId = null;
+
+  const VIEWS = [
+    { id: 'kitchen', label: 'Kitchen', roles: ['kitchen', 'waiter', 'cashier', 'admin'] },
+    { id: 'floor', label: 'Floor & billing', roles: ['waiter', 'cashier', 'admin'] },
+    { id: 'summary', label: 'Day summary', roles: ['cashier', 'admin'] },
+    { id: 'admin', label: 'Admin', roles: ['admin'] },
+  ];
+  const LANDING = { kitchen: 'kitchen', waiter: 'floor', cashier: 'floor', admin: 'floor' };
+
+  // Mirrors TRANSITION_ROLES in src/domain/orderState.ts — the API enforces
+  // it; this only decides which buttons to offer.
+  const NEXT = {
+    placed: { status: 'accepted', label: 'Accept', roles: ['kitchen', 'admin'] },
+    accepted: { status: 'preparing', label: 'Start preparing', roles: ['kitchen', 'admin'] },
+    preparing: { status: 'ready', label: 'Mark ready', roles: ['kitchen', 'admin'] },
+    ready: { status: 'served', label: 'Mark served', roles: ['waiter', 'admin'] },
+  };
+  const CANCELLABLE = ['placed', 'accepted'];
+
+  function authHeaders() {
+    return { Authorization: `Bearer ${session.token}` };
+  }
+  function staffApi(path, options = {}) {
+    return TT.api(path, { ...options, headers: { ...authHeaders(), ...(options.headers || {}) } });
+  }
+  function role() {
+    return session.staff.role;
+  }
+  function tableLabel(tableId) {
+    return tables.find((t) => t.id === tableId)?.label || '—';
+  }
+
+  /* ---------------- login ---------------- */
+
+  function showLogin() {
+    $('login-view').classList.remove('hidden');
+    $('main-view').classList.add('hidden');
+    $('tabs').classList.add('hidden');
+    $('who').classList.add('hidden');
+    $('logout').classList.add('hidden');
+    $('conn').classList.add('hidden');
+  }
+
+  async function login(email, password) {
+    const res = await TT.api('/staff/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    });
+    session = res;
+    sessionStorage.setItem(TOKEN_KEY, JSON.stringify(session));
+    await enterApp();
+  }
+
+  $('login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('login-submit');
+    btn.disabled = true;
+    $('login-error').classList.add('hidden');
+    try {
+      await login($('login-email').value.trim(), $('login-password').value);
+    } catch (err) {
+      $('login-error').textContent = err.message;
+      $('login-error').classList.remove('hidden');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('demo-buttons').innerHTML = ['kitchen', 'waiter', 'cashier', 'admin']
+    .map(
+      (r) =>
+        `<button type="button" class="btn secondary small" data-demo="${r}">${r[0].toUpperCase() + r.slice(1)}</button>`,
+    )
+    .join('');
+  $('demo-buttons').querySelectorAll('[data-demo]').forEach((btn) =>
+    btn.addEventListener('click', async () => {
+      $('login-email').value = `${btn.dataset.demo}@tableturn.demo`;
+      $('login-password').value = 'demo1234';
+      $('login-form').requestSubmit();
+    }),
+  );
+
+  $('logout').addEventListener('click', () => {
+    sessionStorage.removeItem(TOKEN_KEY);
+    session = null;
+    if (socket) socket.disconnect();
+    showLogin();
+  });
+
+  /* ---------------- app shell ---------------- */
+
+  async function enterApp() {
+    $('login-view').classList.add('hidden');
+    $('main-view').classList.remove('hidden');
+    $('tabs').classList.remove('hidden');
+    $('who').classList.remove('hidden');
+    $('logout').classList.remove('hidden');
+    $('conn').classList.remove('hidden');
+    $('who').innerHTML = `<span class="chip role">${TT.esc(role())}</span>
+      <span class="meta" style="margin-left:8px">${TT.esc(session.staff.email)}</span>`;
+    view = LANDING[role()] || 'floor';
+    if (location.pathname === '/staff/kitchen') view = 'kitchen';
+    if (location.pathname === '/staff/admin' && role() === 'admin') view = 'admin';
+    firstLoad = true;
+    knownOrderIds = new Set();
+    connectSocket();
+    await refresh();
+  }
+
+  function renderTabs() {
+    const placedCount = orders.filter((o) => o.status === 'placed').length;
+    const readyCount = orders.filter((o) => o.status === 'ready').length;
+    $('tabs').innerHTML = VIEWS.filter((v) => v.roles.includes(role()))
+      .map((v) => {
+        let badge = '';
+        if (v.id === 'kitchen' && placedCount) badge = `<span class="count">${placedCount} new</span>`;
+        if (v.id === 'floor' && readyCount) badge = `<span class="count">${readyCount} ready</span>`;
+        return `<button type="button" class="tab ${view === v.id ? 'active' : ''}" data-view="${v.id}">${v.label}${badge}</button>`;
+      })
+      .join('');
+    $('tabs').querySelectorAll('[data-view]').forEach((tab) =>
+      tab.addEventListener('click', () => {
+        view = tab.dataset.view;
+        render();
+      }),
+    );
+  }
+
+  function connectSocket() {
+    if (socket) socket.disconnect();
+    socket = io({ auth: { token: session.token } });
+    socket.on('connect', () => {
+      $('conn').classList.add('live');
+      $('conn-text').textContent = 'Live';
+    });
+    socket.on('disconnect', () => {
+      $('conn').classList.remove('live');
+      $('conn-text').textContent = 'Reconnecting';
+    });
+    const onEvent = () => scheduleRefresh();
+    socket.on('order:created', (order) => {
+      if (!knownOrderIds.has(order.id)) newOrderIds.add(order.id);
+      if (view !== 'kitchen') TT.toast(`New order — Table ${tableLabel(order.tableId)}`);
+      onEvent();
+    });
+    socket.on('order:updated', onEvent);
+    socket.on('bill:created', onEvent);
+    socket.on('bill:paid', (bill) => {
+      TT.toast(`Bill paid — ${TT.money(bill.totalPaise)}`);
+      onEvent();
+    });
+  }
+
+  function scheduleRefresh() {
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => refresh().catch(() => {}), 250);
+  }
+
+  async function refresh() {
+    const [tablesRes, ordersRes] = await Promise.all([
+      staffApi('/staff/tables'),
+      staffApi('/staff/orders/active'),
+    ]);
+    tables = tablesRes.tables;
+    orders = ordersRes.orders;
+    if (firstLoad) {
+      knownOrderIds = new Set(orders.map((o) => o.id));
+      firstLoad = false;
+    } else {
+      for (const o of orders) knownOrderIds.add(o.id);
+    }
+    render();
+  }
+
+  function render() {
+    renderTabs();
+    if (view === 'kitchen') renderKitchen();
+    else if (view === 'floor') renderFloor();
+    else if (view === 'summary') renderSummary();
+    else if (view === 'admin') renderAdmin();
+    if (openTableId) renderTableModal(openTableId, true);
+  }
+
+  /* ---------------- kitchen ---------------- */
+
+  function kotCard(order) {
+    const next = NEXT[order.status];
+    const canAdvance = next && next.roles.includes(role());
+    const canCancel =
+      CANCELLABLE.includes(order.status) && ['waiter', 'cashier', 'admin'].includes(role());
+    const ageMin = (Date.now() - new Date(order.createdAt).getTime()) / 60000;
+    return `<article class="card kot-card ${newOrderIds.has(order.id) ? 'is-new' : ''}">
+      <div class="head">
+        <span class="table-label">Table ${TT.esc(tableLabel(order.tableId))}</span>
+        <span class="elapsed ${ageMin >= 15 ? 'late' : ''}" data-elapsed="${order.createdAt}">${TT.elapsed(order.createdAt)}</span>
+      </div>
+      <ul>
+        ${order.items
+          .map(
+            (i) => `<li><span class="q">${i.quantity}×</span>${TT.esc(i.name)}
+              ${i.note ? `<div class="note">${TT.esc(i.note)}</div>` : ''}</li>`,
+          )
+          .join('')}
+      </ul>
+      <div class="actions">
+        ${
+          canAdvance
+            ? `<button type="button" class="btn small" data-advance="${order.id}" data-status="${next.status}">${next.label}</button>`
+            : next
+              ? `<span class="muted small">Waiting for ${next.roles[0]}</span>`
+              : ''
+        }
+        ${
+          canCancel
+            ? `<button type="button" class="btn secondary small" data-advance="${order.id}" data-status="cancelled">Cancel</button>`
+            : ''
+        }
+      </div>
+    </article>`;
+  }
+
+  function renderKitchen() {
+    const columns = [
+      ['placed', 'New'],
+      ['accepted', 'Accepted'],
+      ['preparing', 'Preparing'],
+      ['ready', 'Ready to serve'],
+    ];
+    $('view-slot').innerHTML = `
+      <h2 class="section-title">Kitchen board</h2>
+      <div class="kot-board">
+        ${columns
+          .map(([status, label]) => {
+            const col = orders.filter((o) => o.status === status);
+            return `<section class="kot-col">
+              <h3>${label} <span class="n num">${col.length}</span></h3>
+              ${col.length ? col.map(kotCard).join('') : '<div class="empty">Nothing here</div>'}
+            </section>`;
+          })
+          .join('')}
+      </div>`;
+    bindAdvanceButtons($('view-slot'));
+    // Pulse is a one-time cue; clear after it has been seen.
+    setTimeout(() => newOrderIds.clear(), 3200);
+  }
+
+  function bindAdvanceButtons(root) {
+    root.querySelectorAll('[data-advance]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          await staffApi(`/staff/orders/${btn.dataset.advance}/status`, {
+            method: 'PATCH',
+            body: JSON.stringify({ status: btn.dataset.status }),
+          });
+          await refresh();
+        } catch (err) {
+          TT.toast(err.message, true);
+          btn.disabled = false;
+          scheduleRefresh();
+        }
+      }),
+    );
+  }
+
+  /* ---------------- floor & billing ---------------- */
+
+  function tableState(table) {
+    if (!table.session) return { chip: '<span class="chip free">Free</span>', key: 'free' };
+    if (table.bill && table.bill.status === 'unpaid')
+      return { chip: '<span class="chip billed">Bill pending</span>', key: 'billed' };
+    return { chip: '<span class="chip occupied">Occupied</span>', key: 'occupied' };
+  }
+
+  function renderFloor() {
+    $('view-slot').innerHTML = `
+      <h2 class="section-title">Tables</h2>
+      <div class="floor-grid">
+        ${tables
+          .map((table) => {
+            const state = tableState(table);
+            const ready = table.orders.filter((o) => o.status === 'ready').length;
+            const inFlight = table.orders.filter((o) =>
+              ['placed', 'accepted', 'preparing'].includes(o.status),
+            ).length;
+            return `<button type="button" class="card table-card" data-table="${table.id}">
+              <div class="head"><span class="label">${TT.esc(table.label)}</span>${state.chip}</div>
+              ${
+                table.session
+                  ? `<div class="stats"><span>Seated</span><span class="num">${TT.elapsed(table.session.openedAt)}</span></div>
+                     <div class="stats"><span>Orders</span><span class="num">${table.orders.length}${inFlight ? ` · ${inFlight} in kitchen` : ''}</span></div>
+                     <div class="stats"><span>${table.bill ? 'Bill total' : 'Running total'}</span>
+                       <span class="num"><strong>${TT.money(table.bill ? table.bill.totalPaise : table.runningTotalPaise)}</strong></span></div>
+                     ${ready ? `<div class="ready-flag">${ready} order${ready > 1 ? 's' : ''} ready to serve</div>` : ''}`
+                  : '<div class="stats"><span class="muted">No guests seated</span></div>'
+              }
+            </button>`;
+          })
+          .join('')}
+      </div>`;
+    $('view-slot').querySelectorAll('[data-table]').forEach((card) =>
+      card.addEventListener('click', () => {
+        openTableId = card.dataset.table;
+        renderTableModal(openTableId);
+      }),
+    );
+  }
+
+  function closeModal() {
+    openTableId = null;
+    $('modal-slot').innerHTML = '';
+  }
+
+  function renderTableModal(tableId, keepIfOpen = false) {
+    const table = tables.find((t) => t.id === tableId);
+    if (!table) return closeModal();
+    if (keepIfOpen && !$('modal-slot').innerHTML) return;
+
+    const canBill = ['cashier', 'admin'].includes(role());
+    const inFlight = table.orders.filter(
+      (o) => o.status !== 'served' && o.status !== 'billed' && o.status !== 'cancelled',
+    );
+    const billable =
+      table.session && !table.bill && table.orders.some((o) => o.status === 'served') && !inFlight.length;
+
+    let actions = '';
+    if (table.session && !table.bill) {
+      actions = canBill
+        ? `<button type="button" class="btn" id="m-bill" ${billable ? '' : 'disabled'}>Generate bill</button>
+           ${inFlight.length ? `<span class="muted small" style="align-self:center">${inFlight.length} order(s) not served yet</span>` : ''}`
+        : '<span class="muted small">Billing is done by the cashier.</span>';
+    } else if (table.bill && table.bill.status === 'unpaid') {
+      actions = canBill
+        ? `<button type="button" class="btn success" id="m-pay-cash">Record cash payment</button>
+           <button type="button" class="btn secondary" id="m-pay-online">Collect online</button>`
+        : '<span class="muted small">Payment is collected by the cashier or the guest online.</span>';
+    }
+
+    const bill = table.bill;
+    const billHtml = bill
+      ? `<div class="totals" style="margin-top:18px">
+           <div class="row"><span>Subtotal</span><span class="num">${TT.money(bill.subtotalPaise)}</span></div>
+           <div class="row muted"><span>CGST</span><span class="num">${TT.money(bill.cgstPaise)}</span></div>
+           <div class="row muted"><span>SGST</span><span class="num">${TT.money(bill.sgstPaise)}</span></div>
+           <div class="row grand"><span>Total</span><span class="num">${TT.money(bill.totalPaise)}</span></div>
+         </div>`
+      : '';
+
+    $('modal-slot').innerHTML = `
+      <div class="modal-backdrop" id="modal-backdrop">
+        <div class="modal" role="dialog" aria-label="Table ${TT.esc(table.label)}">
+          <div class="head">
+            <h2>Table ${TT.esc(table.label)}</h2>
+            <button type="button" class="icon-btn" id="m-close" aria-label="Close">×</button>
+          </div>
+          <div style="margin-bottom:14px">${tableState(table).chip}
+            ${table.session ? `<span class="muted small" style="margin-left:8px">Seated ${TT.elapsed(table.session.openedAt)} ago</span>` : ''}
+          </div>
+          ${
+            table.session
+              ? table.orders.length
+                ? table.orders
+                    .map(
+                      (order) => `<article class="card order-card">
+                        <div class="head">
+                          <span class="muted small">${TT.elapsed(order.createdAt)} ago</span>
+                          ${TT.statusChip(order.status)}
+                        </div>
+                        <div class="lines">
+                          ${order.items
+                            .map(
+                              (i) => `<div><span>${TT.esc(i.name)} × ${i.quantity}</span>
+                                <span class="num">${TT.money(i.pricePaise * i.quantity)}</span></div>`,
+                            )
+                            .join('')}
+                        </div>
+                        ${
+                          NEXT[order.status] && NEXT[order.status].roles.includes(role())
+                            ? `<div class="actions" style="margin-top:10px">
+                                 <button type="button" class="btn small" data-advance="${order.id}"
+                                   data-status="${NEXT[order.status].status}">${NEXT[order.status].label}</button>
+                               </div>`
+                            : ''
+                        }
+                      </article>`,
+                    )
+                    .join('')
+                : '<div class="empty">No orders yet for this session.</div>'
+              : '<div class="empty">This table is free. Guests order by scanning its QR code.</div>'
+          }
+          ${billHtml}
+          ${actions ? `<div class="actions">${actions}</div>` : ''}
+        </div>
+      </div>`;
+
+    $('m-close').addEventListener('click', closeModal);
+    $('modal-backdrop').addEventListener('click', (e) => {
+      if (e.target.id === 'modal-backdrop') closeModal();
+    });
+    bindAdvanceButtons($('modal-slot'));
+
+    const billBtn = $('m-bill');
+    if (billBtn)
+      billBtn.addEventListener('click', async () => {
+        billBtn.disabled = true;
+        try {
+          await staffApi(`/staff/sessions/${table.session.id}/bill`, { method: 'POST', body: '{}' });
+          TT.toast(`Bill generated for Table ${table.label}`);
+          await refresh();
+        } catch (err) {
+          TT.toast(err.message, true);
+          billBtn.disabled = false;
+        }
+      });
+
+    const cashBtn = $('m-pay-cash');
+    if (cashBtn)
+      cashBtn.addEventListener('click', async () => {
+        cashBtn.disabled = true;
+        try {
+          await staffApi(`/staff/bills/${table.bill.id}/pay-cash`, { method: 'POST', body: '{}' });
+          TT.toast(`Cash payment recorded — Table ${table.label}`);
+          closeModal();
+          await refresh();
+        } catch (err) {
+          TT.toast(err.message, true);
+          cashBtn.disabled = false;
+        }
+      });
+
+    const onlineBtn = $('m-pay-online');
+    if (onlineBtn)
+      onlineBtn.addEventListener('click', async () => {
+        onlineBtn.disabled = true;
+        try {
+          const { razorpay } = await staffApi(`/staff/bills/${table.bill.id}/payment-order`, {
+            method: 'POST',
+            body: '{}',
+          });
+          await TT.openRazorpayCheckout(razorpay, `Table ${table.label} bill`);
+          TT.toast('Payment submitted. It confirms automatically once verified.');
+          scheduleRefresh();
+        } catch (err) {
+          TT.toast(
+            err.code === 'PAYMENTS_NOT_CONFIGURED'
+              ? 'Online payments are not configured on this server.'
+              : err.message,
+            true,
+          );
+        } finally {
+          onlineBtn.disabled = false;
+        }
+      });
+  }
+
+  /* ---------------- day summary ---------------- */
+
+  let summaryDate = new Date().toISOString().slice(0, 10);
+
+  async function renderSummary() {
+    $('view-slot').innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
+        <h2 class="section-title" style="margin:0">Day summary</h2>
+        <input type="date" id="summary-date" value="${summaryDate}"
+          style="padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:var(--surface)" />
+      </div>
+      <div id="summary-body" style="margin-top:16px"><div class="skeleton">Loading…</div></div>`;
+    $('summary-date').addEventListener('change', (e) => {
+      summaryDate = e.target.value;
+      renderSummary();
+    });
+    try {
+      const { summary } = await staffApi(`/staff/reports/day-summary?date=${summaryDate}`);
+      const body = $('summary-body');
+      if (!body) return;
+      body.innerHTML = `
+        <div class="stat-grid">
+          <div class="card stat-card"><div class="value num">${TT.money(summary.revenuePaise)}</div>
+            <div class="label">Revenue collected</div></div>
+          <div class="card stat-card"><div class="value num">${summary.billsPaid}</div>
+            <div class="label">Bills paid</div></div>
+          <div class="card stat-card"><div class="value num">${summary.ordersPlaced}</div>
+            <div class="label">Orders placed</div></div>
+          <div class="card stat-card"><div class="value num">${
+            summary.billsPaid ? TT.money(Math.round(summary.revenuePaise / summary.billsPaid)) : '—'
+          }</div><div class="label">Average bill</div></div>
+        </div>
+        <section class="card" style="padding:18px">
+          <h3 class="section-title">Top items</h3>
+          ${
+            summary.topItems.length
+              ? `<table class="data"><thead><tr><th>Item</th><th class="r">Qty</th><th class="r">Revenue</th></tr></thead>
+                 <tbody>${summary.topItems
+                   .map(
+                     (i) => `<tr><td>${TT.esc(i.name)}</td><td class="r num">${i.quantity}</td>
+                       <td class="r num">${TT.money(i.revenuePaise)}</td></tr>`,
+                   )
+                   .join('')}</tbody></table>`
+              : '<div class="empty">No orders on this date yet.</div>'
+          }
+        </section>`;
+    } catch (err) {
+      const body = $('summary-body');
+      if (body) body.innerHTML = `<div class="empty">${TT.esc(err.message)}</div>`;
+    }
+  }
+
+  /* ---------------- admin ---------------- */
+
+  async function renderAdmin() {
+    $('view-slot').innerHTML = '<div class="skeleton">Loading admin…</div>';
+    try {
+      const menuRes = await staffApi('/staff/menu');
+      menu = menuRes.menu;
+    } catch (err) {
+      $('view-slot').innerHTML = `<div class="empty">${TT.esc(err.message)}</div>`;
+      return;
+    }
+    if (view !== 'admin') return;
+
+    $('view-slot').innerHTML = `
+      <div class="two-col">
+        <section>
+          <h2 class="section-title">Tables &amp; QR codes</h2>
+          <div class="admin-grid" id="qr-grid">
+            ${tables
+              .map(
+                (table) => `<div class="card qr-card">
+                  <div class="label">Table ${TT.esc(table.label)}</div>
+                  <img alt="QR code for table ${TT.esc(table.label)}" data-qr="${table.id}" />
+                  <div class="url">${TT.esc(location.origin)}/t/${TT.esc(table.qrToken)}</div>
+                  <div style="display:flex;gap:8px;justify-content:center">
+                    <a class="btn secondary small" href="/t/${TT.esc(table.qrToken)}" target="_blank" rel="noopener">Open guest page</a>
+                    <button type="button" class="btn secondary small" data-copy="${TT.esc(location.origin)}/t/${TT.esc(table.qrToken)}">Copy link</button>
+                  </div>
+                </div>`,
+              )
+              .join('')}
+          </div>
+          <form id="add-table" class="card" style="padding:16px;margin-top:14px;display:flex;gap:10px;align-items:flex-end">
+            <div class="field" style="flex:1;margin:0">
+              <label for="new-table-label">New table label</label>
+              <input id="new-table-label" maxlength="40" placeholder="T7" required />
+            </div>
+            <button class="btn" type="submit">Add table</button>
+          </form>
+        </section>
+
+        <section>
+          <h2 class="section-title">Menu availability</h2>
+          <div id="menu-admin">
+            ${menu
+              .map(
+                (item) => `<div class="card menu-admin-row ${item.isAvailable ? '' : 'unavailable'}">
+                  <div class="info">
+                    <div class="name">${TT.esc(item.name)}</div>
+                    <div class="muted small">${TT.esc(item.category)} · <span class="num">${TT.money(item.pricePaise)}</span></div>
+                  </div>
+                  <label class="switch" title="${item.isAvailable ? 'Available' : 'Unavailable'}">
+                    <input type="checkbox" data-availability="${item.id}" ${item.isAvailable ? 'checked' : ''} />
+                    <span class="track"></span>
+                  </label>
+                </div>`,
+              )
+              .join('')}
+          </div>
+          <form id="add-item" class="card" style="padding:16px;margin-top:14px">
+            <h3 class="section-title">Add menu item</h3>
+            <div class="field"><label for="item-name">Name</label>
+              <input id="item-name" maxlength="120" required /></div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+              <div class="field"><label for="item-category">Category</label>
+                <input id="item-category" maxlength="60" value="Main" required /></div>
+              <div class="field"><label for="item-price">Price (₹)</label>
+                <input id="item-price" type="number" min="0" step="0.01" required /></div>
+            </div>
+            <div class="field"><label for="item-desc">Description (optional)</label>
+              <input id="item-desc" maxlength="300" /></div>
+            <button class="btn block" type="submit">Add item</button>
+          </form>
+        </section>
+      </div>`;
+
+    // QR SVGs need the auth header, so fetch as blobs rather than <img src>.
+    $('view-slot').querySelectorAll('img[data-qr]').forEach(async (img) => {
+      try {
+        const res = await fetch(`/staff/tables/${img.dataset.qr}/qr.svg`, {
+          headers: authHeaders(),
+        });
+        if (!res.ok) throw new Error('QR failed');
+        img.src = URL.createObjectURL(await res.blob());
+      } catch {
+        img.alt = 'QR code unavailable';
+      }
+    });
+
+    $('view-slot').querySelectorAll('[data-copy]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(btn.dataset.copy);
+          TT.toast('Guest link copied');
+        } catch {
+          TT.toast('Copy failed — long-press the link instead', true);
+        }
+      }),
+    );
+
+    $('view-slot').querySelectorAll('[data-availability]').forEach((toggle) =>
+      toggle.addEventListener('change', async () => {
+        toggle.disabled = true;
+        try {
+          await staffApi(`/staff/menu/${toggle.dataset.availability}/availability`, {
+            method: 'PATCH',
+            body: JSON.stringify({ isAvailable: toggle.checked }),
+          });
+          TT.toast(toggle.checked ? 'Item is back on the menu' : 'Item hidden from guests');
+          renderAdmin();
+        } catch (err) {
+          TT.toast(err.message, true);
+          toggle.checked = !toggle.checked;
+          toggle.disabled = false;
+        }
+      }),
+    );
+
+    $('add-table').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await staffApi('/staff/tables', {
+          method: 'POST',
+          body: JSON.stringify({ label: $('new-table-label').value.trim() }),
+        });
+        TT.toast('Table added');
+        await refresh();
+      } catch (err) {
+        TT.toast(err.message, true);
+      }
+    });
+
+    $('add-item').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await staffApi('/staff/menu', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: $('item-name').value.trim(),
+            category: $('item-category').value.trim(),
+            pricePaise: Math.round(Number($('item-price').value) * 100),
+            description: $('item-desc').value.trim() || null,
+          }),
+        });
+        TT.toast('Menu item added');
+        renderAdmin();
+      } catch (err) {
+        TT.toast(err.message, true);
+      }
+    });
+  }
+
+  /* ---------------- boot ---------------- */
+
+  // Keep elapsed timers honest without re-rendering the whole board.
+  setInterval(() => {
+    document.querySelectorAll('[data-elapsed]').forEach((el) => {
+      el.textContent = TT.elapsed(el.dataset.elapsed);
+    });
+  }, 30000);
+
+  try {
+    const saved = sessionStorage.getItem(TOKEN_KEY);
+    if (saved) {
+      session = JSON.parse(saved);
+      enterApp().catch(() => {
+        sessionStorage.removeItem(TOKEN_KEY);
+        session = null;
+        showLogin();
+      });
+    } else {
+      showLogin();
+    }
+  } catch {
+    showLogin();
+  }
+})();

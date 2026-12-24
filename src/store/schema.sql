@@ -1,0 +1,97 @@
+-- TableTurn schema (PostgreSQL / Neon). Applied idempotently on boot.
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+CREATE TABLE IF NOT EXISTS restaurants (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name TEXT NOT NULL,
+  gst_rate_bps INTEGER NOT NULL DEFAULT 500,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS dining_tables (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  restaurant_id UUID NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+  label TEXT NOT NULL,
+  qr_token TEXT NOT NULL UNIQUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS menu_items (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  restaurant_id UUID NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  description TEXT,
+  price_paise INTEGER NOT NULL CHECK (price_paise >= 0),
+  category TEXT NOT NULL DEFAULT 'Main',
+  is_available BOOLEAN NOT NULL DEFAULT true,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS staff_users (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  restaurant_id UUID NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+  email TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('admin', 'waiter', 'kitchen', 'cashier')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS table_sessions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  restaurant_id UUID NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+  table_id UUID NOT NULL REFERENCES dining_tables(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'billed', 'closed')),
+  opened_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  closed_at TIMESTAMPTZ
+);
+
+-- At most one un-closed session per table, enforced by the database itself.
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_session_per_table
+  ON table_sessions (table_id) WHERE status <> 'closed';
+
+CREATE TABLE IF NOT EXISTS orders (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  restaurant_id UUID NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+  session_id UUID NOT NULL REFERENCES table_sessions(id) ON DELETE CASCADE,
+  table_id UUID NOT NULL REFERENCES dining_tables(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'placed'
+    CHECK (status IN ('placed','accepted','preparing','ready','served','billed','paid','cancelled')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS orders_kitchen_queue
+  ON orders (restaurant_id, status, created_at);
+
+CREATE TABLE IF NOT EXISTS order_items (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id UUID NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  menu_item_id UUID NOT NULL REFERENCES menu_items(id),
+  name TEXT NOT NULL,
+  price_paise INTEGER NOT NULL,
+  quantity INTEGER NOT NULL CHECK (quantity > 0),
+  note TEXT
+);
+
+CREATE TABLE IF NOT EXISTS bills (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  restaurant_id UUID NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+  session_id UUID NOT NULL UNIQUE REFERENCES table_sessions(id) ON DELETE CASCADE,
+  subtotal_paise INTEGER NOT NULL,
+  cgst_paise INTEGER NOT NULL,
+  sgst_paise INTEGER NOT NULL,
+  total_paise INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'unpaid' CHECK (status IN ('unpaid', 'paid')),
+  razorpay_order_id TEXT UNIQUE,
+  razorpay_payment_id TEXT,
+  payment_method TEXT CHECK (payment_method IN ('online', 'cash')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  paid_at TIMESTAMPTZ
+);
+
+-- Webhook deliveries are at-least-once; this table makes handling idempotent.
+CREATE TABLE IF NOT EXISTS webhook_events (
+  event_id TEXT PRIMARY KEY,
+  event_type TEXT NOT NULL,
+  received_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
