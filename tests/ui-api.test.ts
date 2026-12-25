@@ -215,16 +215,15 @@ describe('guest payment order', () => {
       .set('Authorization', `Bearer ${tokens.cashier}`)
       .send({});
     expect(cash.status).toBe(200);
-    // Paying closes the session AND rotates the table QR token: the link
-    // the guests used is revoked, staff show/print the fresh code.
-    const stale = await request(app).get(`/guest/${qrToken}`);
-    expect(stale.status).toBe(404);
+    // Printed table QR is PERMANENT: paying closes the session but must
+    // NOT rotate the token, or the sticker on the table goes stale.
+    // Rotation is manual-only via admin Rotate QR.
     const tablesAfter = await request(app)
       .get('/staff/tables')
       .set('Authorization', `Bearer ${tokens.admin}`);
-    const freshToken = tablesAfter.body.tables.find((t: any) => t.id === tableId).qrToken;
-    expect(freshToken).not.toBe(qrToken);
-    const guest = await request(app).get(`/guest/${freshToken}`);
+    const tokenAfter = tablesAfter.body.tables.find((t: any) => t.id === tableId).qrToken;
+    expect(tokenAfter).toBe(qrToken);
+    const guest = await request(app).get(`/guest/${qrToken}`);
     expect(guest.status).toBe(200);
     expect(guest.body.session).toBeNull();
     expect(guest.body.bill).toBeNull();

@@ -309,9 +309,9 @@ export class MemoryStore implements Store {
     if (session) {
       session.status = 'closed';
       session.closedAt = new Date();
-      // Session over: revoke the QR token the guests used so a photo of it
-      // cannot order on this table later. Staff print/show the fresh code.
-      await this.rotateQrToken(session.tableId);
+      // Printed table QR is PERMANENT: it must keep working after payment
+      // so the sticker on the table never goes stale. Rotation is manual
+      // only (admin Rotate QR) for a leaked/misused code.
     }
     return { bill, alreadyPaid: false };
   }

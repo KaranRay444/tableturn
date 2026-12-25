@@ -491,18 +491,12 @@ export class PgStore implements Store {
         "UPDATE orders SET status = 'paid', updated_at = now() WHERE session_id = $1 AND status = 'billed'",
         [bill.sessionId],
       );
-      const closed = await client.query(
-        "UPDATE table_sessions SET status = 'closed', closed_at = now() WHERE id = $1 RETURNING table_id",
+      await client.query(
+        "UPDATE table_sessions SET status = 'closed', closed_at = now() WHERE id = $1",
         [bill.sessionId],
       );
-      // Session over: revoke the QR token the guests used so a photo of it
-      // cannot order on this table later. Staff print/show the fresh code.
-      if (closed.rows.length) {
-        await client.query('UPDATE dining_tables SET qr_token = $2 WHERE id = $1', [
-          closed.rows[0].table_id,
-          randomBytes(16).toString('hex'),
-        ]);
-      }
+      // Printed table QR is PERMANENT (see MemoryStore.markBillPaid):
+      // never rotate on payment; manual admin rotation only.
       await client.query('COMMIT');
       return { bill: toBill(updated.rows[0]), alreadyPaid: false };
     } catch (err) {

@@ -75,8 +75,8 @@ tablet/desktop for staff.
   elapsed timers), waiter/cashier on the floor grid (table states, running
   totals, bill generation, cash/online collection), cashier/admin get the
   day summary (IST business day, cash/online split, GST totals, hourly
-  revenue chart, item-wise sales), and admin gets printable table QR
-  codes (SVG) with one-tap print and QR rotation, menu price editing and
+  revenue chart, item-wise sales), and admin gets printable PERMANENT table QR
+  codes (SVG) with one-tap print, print-all A4 sheet, and manual QR rotation, menu price editing and
   availability toggles
 
 <!-- Screenshots: add guest menu, kitchen board and floor grid captures here
@@ -97,8 +97,9 @@ Staff (JWT bearer token from `POST /staff/auth/login`):
 - `GET /staff/tables` — tables with live floor state (session, orders,
   bill, running total), `POST /staff/tables` (admin)
 - `GET /staff/tables/:id/qr.svg` — printable QR code for the guest page
-- `POST /staff/tables/:id/rotate-qr` (admin) — revoke the table's QR
-  token and issue a fresh one; the old guest link dies immediately
+- `POST /staff/tables/:id/rotate-qr` (admin) — manual-only revoke/reissue
+  of a table QR (leaked/misused code). Printed QRs are permanent: paying a
+  bill never rotates the token, so the table sticker keeps working
 - `GET /staff/menu`, `POST /staff/menu` (admin),
   `PATCH /staff/menu/:id` (admin — price/description/badges),
   `PATCH /staff/menu/:id/availability` (admin)
@@ -182,7 +183,7 @@ npm test
 webhook signature verification and duplicate delivery, role gating, the
 full guest → kitchen → bill → paid flow, the UI-facing endpoints (floor
 state, availability toggle, QR SVG, guest payment order, page routes),
-rate limiting, QR rotation (manual and auto-on-payment), IST day-boundary
+rate limiting, QR permanence after payment + manual rotation, IST day-boundary
 and day-summary math, menu editing, seed backfill, and production
 JWT-secret fail-fast, against the in-memory store. PostgreSQL integration
 tests run when `DATABASE_URL` is set and skip cleanly otherwise.
@@ -225,12 +226,14 @@ up. Each table has a 128-bit random token; it exposes only that table's
 menu and session. Staff use JWTs with role claims, and every staff query
 is scoped to the staff member's restaurant.
 
-**QR tokens rotate.** A photographed QR code must not order forever. The
-token rotates automatically when a bill is paid and the session closes,
-and an admin can rotate it any time (Admin tab → Rotate QR); the old link
-returns 404 immediately. Staff print/show the fresh code for the table —
-the trade-off is reprinting after each party, which is exactly the point:
-the next party's code is not the previous party's photo.
+**Printed QR tokens are permanent.** A real restaurant prints the QR once
+and sticks it on the table; rotating it after every paid bill would make
+the sticker useless. So payment never rotates the token — the same code
+opens a fresh session for the next party. The token is still a 128-bit
+random value, guest ordering is rate-limited, a billed-but-unpaid table
+rejects new orders, and an admin can rotate any table's code manually
+(Admin tab → Rotate QR) if it is leaked or misused; the old link then
+returns 404 immediately and only that table needs a reprint.
 
 **Rate limits where abuse is cheap.** Staff login is throttled per
 IP+email (10 tries / 15 min), guest ordering per IP+table token

@@ -9,6 +9,7 @@
   let session = null; // { token, staff: { email, role, restaurantId } }
   let view = 'floor';
   let tables = []; // enriched floor state from GET /staff/tables
+  let restaurantName = 'Restaurant';
   let orders = []; // active orders
   let menu = [];
   let socket = null;
@@ -181,6 +182,7 @@
       staffApi('/staff/orders/active'),
     ]);
     tables = tablesRes.tables;
+    if (tablesRes.restaurantName) restaurantName = tablesRes.restaurantName;
     orders = ordersRes.orders;
     if (firstLoad) {
       knownOrderIds = new Set(orders.map((o) => o.id));
@@ -571,6 +573,8 @@
       <div class="two-col">
         <section>
           <h2 class="section-title">Tables &amp; QR codes</h2>
+          <p class="muted small">Har table ka QR permanent hai — ek baar print karke chipka do, roz nahi badalna padega.</p>
+          <button type="button" class="btn" id="print-all-qr" style="margin-bottom:14px">🖨 Print all table QRs (A4 sheet)</button>
           <div class="admin-grid" id="qr-grid">
             ${tables
               .map(
@@ -584,7 +588,7 @@
                     <button type="button" class="btn secondary small" data-print-qr="${table.id}" data-label="${TT.esc(table.label)}">Print QR</button>
                     <button type="button" class="btn secondary small danger" data-rotate-qr="${table.id}" data-label="${TT.esc(table.label)}">Rotate QR</button>
                   </div>
-                  <div class="muted small" style="margin-top:8px">QR auto-rotates after every paid bill. Print the fresh code for the table.</div>
+                  <div class="muted small" style="margin-top:8px">Permanent QR — print karke table par chipka do, bill ke baad bhi yahi chalega. Rotate sirf tab karo jab code leak/misuse ho.</div>
                 </div>`,
               )
               .join('')}
@@ -687,27 +691,67 @@
       }),
     );
 
+    const qrCardHtml = (label, svg) => `
+      <div class="qr-print-card">
+        <div class="rname">${TT.esc(restaurantName)}</div>
+        <div class="tlabel">Table ${TT.esc(label)}</div>
+        <div class="qrbox">${svg}</div>
+        <div class="scan">📱 Scan karke order karo</div>
+        <div class="scan-en">Scan to see the menu &amp; order — no app needed</div>
+      </div>`;
+    const printCss = `
+      @page { size: A4; margin: 10mm; }
+      body{font-family:system-ui,sans-serif;margin:0;color:#111}
+      .sheet{display:grid;grid-template-columns:1fr 1fr;gap:8mm}
+      .qr-print-card{border:2px dashed #999;border-radius:14px;padding:18px 12px;text-align:center;page-break-inside:avoid}
+      .rname{font-size:20px;font-weight:800}
+      .tlabel{font-size:30px;font-weight:900;margin:4px 0 10px}
+      .qrbox svg{width:62mm;height:62mm}
+      .scan{font-size:19px;font-weight:800;margin-top:10px}
+      .scan-en{font-size:13px;color:#555;margin-top:2px}
+      @media print{ .noprint{display:none} }`;
+    const openPrint = (title, cardsHtml) => {
+      const win = window.open('', '_blank');
+      if (!win) throw new Error('Popup blocked — allow popups to print');
+      win.document.write(`<!doctype html><title>${TT.esc(title)}</title><style>${printCss}</style>
+        <div class="sheet">${cardsHtml}</div>
+        <script>window.onload=()=>setTimeout(()=>window.print(),300)<\/script>`);
+      win.document.close();
+    };
+    const fetchQrSvg = async (tableId) => {
+      const res = await fetch(`/staff/tables/${tableId}/qr.svg`, { headers: authHeaders() });
+      if (!res.ok) throw new Error('QR failed');
+      return res.text();
+    };
+
     $('view-slot').querySelectorAll('[data-print-qr]').forEach((btn) =>
       btn.addEventListener('click', async () => {
         try {
-          const res = await fetch(`/staff/tables/${btn.dataset.printQr}/qr.svg`, { headers: authHeaders() });
-          if (!res.ok) throw new Error('QR failed');
-          const svg = await res.text();
-          const win = window.open('', '_blank');
-          if (!win) throw new Error('Popup blocked — allow popups to print');
-          win.document.write(`<!doctype html><title>Table ${TT.esc(btn.dataset.label)} QR</title>
-            <style>body{font-family:sans-serif;text-align:center;padding:40px}
-            h1{font-size:28px;margin:0 0 6px}p{color:#555;margin:0 0 20px}
-            svg{width:320px;height:320px}</style>
-            <h1>Table ${TT.esc(btn.dataset.label)}</h1>
-            <p>Scan to see the menu and order</p>${svg}
-            <script>window.onload=()=>window.print()<\/script>`);
-          win.document.close();
+          const svg = await fetchQrSvg(btn.dataset.printQr);
+          openPrint(`Table ${btn.dataset.label} QR`, qrCardHtml(btn.dataset.label, svg));
         } catch (err) {
           TT.toast(err.message, true);
         }
       }),
     );
+
+    const printAllBtn = $('print-all-qr');
+    if (printAllBtn) {
+      printAllBtn.addEventListener('click', async () => {
+        printAllBtn.disabled = true;
+        try {
+          const cards = [];
+          for (const table of tables) {
+            cards.push(qrCardHtml(table.label, await fetchQrSvg(table.id)));
+          }
+          openPrint('All table QR codes', cards.join(''));
+        } catch (err) {
+          TT.toast(err.message, true);
+        } finally {
+          printAllBtn.disabled = false;
+        }
+      });
+    }
 
     $('view-slot').querySelectorAll('[data-price-save]').forEach((btn) =>
       btn.addEventListener('click', async () => {

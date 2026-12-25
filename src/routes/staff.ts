@@ -98,7 +98,8 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
           return { ...table, session, orders, bill, runningTotalPaise };
         }),
       );
-      res.json({ tables: enriched });
+      const restaurant = await store.getRestaurant(restaurantId);
+      res.json({ tables: enriched, restaurantName: restaurant?.name ?? 'Restaurant' });
     }),
   );
 
@@ -130,8 +131,8 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
     }),
   );
 
-  // Revoke a table's QR code and issue a fresh one (photo shared, code
-  // leaked, end of day). The old guest link stops working at once.
+  // Manual-only QR rotation (code leaked/misused). Printed QRs are
+  // permanent and never rotate on payment. Old link dies at once.
   router.post(
     '/tables/:id/rotate-qr',
     requireRole('admin'),
