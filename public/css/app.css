@@ -446,3 +446,53 @@ table.data td.r, table.data th.r { text-align: right; font-variant-numeric: tabu
   .floor-grid { grid-template-columns: repeat(2, 1fr); }
   input, select, textarea { font-size: 16px; } /* stop iOS/WebView zoom on focus */
 }
+
+/* ---------- modern delicious polish (25 Dec 2026) ---------- */
+:root {
+  --paper: #fff8ef;
+  --accent: #e4572e;
+  --accent-dark: #c7431f;
+  --accent-soft: #ffe9dd;
+  --radius: 18px;
+  --shadow: 0 2px 6px rgba(120,53,15,.06), 0 10px 28px rgba(120,53,15,.08);
+}
+body { background: linear-gradient(180deg,#fff3e2 0,#fff8ef 340px,#fffaf3 100%); }
+.topbar { background: linear-gradient(90deg,#2b1608,#4a2410); box-shadow: 0 4px 18px rgba(43,22,8,.25); }
+.brand { font-weight: 850; letter-spacing: -.01em; }
+.btn { border-radius: 999px; background: linear-gradient(135deg,#f06a2e,#d9481f); box-shadow: 0 6px 16px rgba(217,72,31,.28); transition: transform .12s ease, box-shadow .12s ease; }
+.btn:hover { background: linear-gradient(135deg,#e4572e,#c7431f); transform: translateY(-1px); }
+.btn:active { transform: scale(.98); }
+.btn.secondary { background:#fff; box-shadow:none; }
+.btn.success { background: linear-gradient(135deg,#22a04b,#177a38); }
+.card { border-color:#f3e2cc; }
+.guest-head {
+  background: linear-gradient(135deg,#3a1c0a,#7a3410 55%,#c7431f);
+  color:#fff7ec; border-radius:22px; padding:22px 20px; margin:4px 0 16px;
+  box-shadow: 0 14px 34px rgba(122,52,16,.30); position:relative; overflow:hidden;
+}
+.guest-head::after { content:"🍽"; position:absolute; right:14px; top:8px; font-size:52px; opacity:.22; }
+.guest-head h1 { font-size:29px; font-weight:850; letter-spacing:-.02em; }
+.guest-head .sub { color:#ffd9bd; font-weight:600; }
+.cat-bar { background:rgba(255,248,239,.92); backdrop-filter: blur(8px); }
+.cat-chip { padding:9px 16px; font-weight:700; box-shadow:0 2px 8px rgba(120,53,15,.07); }
+.cat-chip.active { background:linear-gradient(135deg,#f06a2e,#d9481f); border-color:transparent; color:#fff; }
+.menu-cat .section-title { font-size:17px; text-transform:none; letter-spacing:-.01em; color:var(--ink); font-weight:850; }
+.menu-item { border-radius:20px; padding:17px; transition:transform .12s ease, box-shadow .12s ease; }
+.menu-item:active { transform:scale(.995); }
+.menu-item .name { font-size:16.5px; font-weight:800; }
+.menu-item .desc { line-height:1.5; }
+.menu-item .price { color:var(--accent-dark); font-size:16px; font-weight:850; }
+.add-btn { border:none; color:#fff; background:linear-gradient(135deg,#22a04b,#177a38); padding:10px 22px; border-radius:999px; box-shadow:0 6px 14px rgba(23,122,56,.30); font-size:14px; }
+.add-btn:hover { background:linear-gradient(135deg,#1e9444,#146c31); }
+.stepper { background:var(--green-soft); border-radius:999px; padding:3px; }
+.stepper button { border:none; background:#fff; border-radius:50%; width:34px; height:34px; font-weight:800; box-shadow:0 2px 6px rgba(0,0,0,.10); }
+.cart-bar { background:linear-gradient(135deg,#22a04b,#146c31); border-radius:999px; padding:17px 22px; box-shadow:0 14px 34px rgba(20,108,49,.40); font-size:16px; }
+.sheet { border-radius:26px 26px 0 0; }
+.kot-col { background:#fff3e2; border-color:#f3e2cc; border-radius:20px; }
+.kot-card, .table-card, .stat-card { border-radius:18px; }
+.table-card .label { font-size:23px; }
+.tab.active { background:#fff3e2; }
+.login-card { border-radius:24px; padding:34px 28px; }
+.landing h1 { font-weight:880; letter-spacing:-.03em; }
+.qr-card { border-radius:20px; }
+@media (prefers-reduced-motion: reduce) { * { animation:none !important; transition:none !important; } }

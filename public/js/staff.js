@@ -586,7 +586,7 @@
                     <a class="btn secondary small" href="/t/${TT.esc(table.qrToken)}" target="_blank" rel="noopener">Open guest page</a>
                     <button type="button" class="btn secondary small" data-copy="${TT.esc(location.origin)}/t/${TT.esc(table.qrToken)}">Copy link</button>
                     <button type="button" class="btn secondary small" data-print-qr="${table.id}" data-label="${TT.esc(table.label)}">Print QR</button>
-                    <button type="button" class="btn secondary small danger" data-rotate-qr="${table.id}" data-label="${TT.esc(table.label)}">Rotate QR</button>
+                    <button type="button" class="btn secondary small danger" data-rotate-qr="${table.id}" data-label="${TT.esc(table.label)}">Change QR</button>
                   </div>
                   <div class="muted small" style="margin-top:8px">Permanent QR — print karke table par chipka do, bill ke baad bhi yahi chalega. Rotate sirf tab karo jab code leak/misuse ho.</div>
                 </div>`,
@@ -678,11 +678,11 @@
 
     $('view-slot').querySelectorAll('[data-rotate-qr]').forEach((btn) =>
       btn.addEventListener('click', async () => {
-        if (!confirm(`Rotate QR for Table ${btn.dataset.label}? The current code/link stops working immediately.`)) return;
+        if (!confirm(`Table ${btn.dataset.label} ka QR change karein? Purana printed QR turant band ho jayega, naya print karke chipkana padega.`)) return;
         btn.disabled = true;
         try {
           await staffApi(`/staff/tables/${btn.dataset.rotateQr}/rotate-qr`, { method: 'POST', body: '{}' });
-          TT.toast(`Table ${btn.dataset.label} QR rotated — print the fresh code`);
+          TT.toast(`Table ${btn.dataset.label} ka naya QR ban gaya — Print QR dabake naya wala chipka do`);
           await refresh();
         } catch (err) {
           TT.toast(err.message, true);
