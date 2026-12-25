@@ -18,12 +18,12 @@ jobs:
           cache: true
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '9.1.0'
+          gradle-version: '8.14'
       - name: Write local.properties
         run: echo "flutter.sdk=$(dirname $(dirname $(which flutter)))" > flutter-app/android/local.properties
       - name: Generate gradle wrapper
         working-directory: flutter-app/android
-        run: gradle wrapper --gradle-version 9.1.0
+        run: gradle wrapper --gradle-version 8.14
       - name: Build APK
         working-directory: flutter-app
         run: |
