@@ -148,7 +148,7 @@ class _MenuScreenState extends State<MenuScreen> {
                   ],
                 ),
                 value: isVeg,
-                activeThumbColor: const Color(0xFF16A34A),
+                activeColor: const Color(0xFF16A34A),
                 onChanged: (v) => setSheet(() => isVeg = v),
               ),
               const SizedBox(height: 12),
@@ -318,7 +318,7 @@ class _MenuScreenState extends State<MenuScreen> {
                             ),
                             Switch(
                               value: item.isAvailable,
-                              activeThumbColor: const Color(0xFF16A34A),
+                              activeColor: const Color(0xFF16A34A),
                               onChanged: (v) => _toggle(item, v),
                             ),
                           ] else
