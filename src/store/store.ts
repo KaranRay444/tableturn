@@ -29,6 +29,13 @@ export interface NewOrderItem {
   note: string | null;
 }
 
+/** Anti-mischief context for a guest order (see domain/sessionAccess). */
+export interface GuestOrderContext {
+  deviceToken?: string;
+  pin?: string;
+  clientOrderId?: string;
+}
+
 /**
  * Persistence boundary. Two implementations:
  *  - PgStore (production, Neon/Postgres)
@@ -45,6 +52,8 @@ export interface Store {
 
   createRestaurant(name: string, gstRateBps: number): Promise<Restaurant>;
   getRestaurant(id: string): Promise<Restaurant | null>;
+  /** Admin toggle for Table PIN mode. Null when restaurant unknown. */
+  setPinModeEnabled(restaurantId: string, enabled: boolean): Promise<Restaurant | null>;
 
   createTable(restaurantId: string, label: string): Promise<DiningTable>;
   listTables(restaurantId: string): Promise<DiningTable[]>;
@@ -80,14 +89,44 @@ export interface Store {
   listOrdersBySession(sessionId: string): Promise<Order[]>;
 
   /**
+   * Staff open a table (needed first in PIN mode): creates the session with
+   * a fresh PIN, or returns the existing open session. The PIN is shown in
+   * the staff app and told to the guest; it is never printed on the QR.
+   */
+  openTableSession(table: DiningTable): Promise<{ session: TableSession; created: boolean }>;
+
+  /**
+   * Staff approve new device(s) for a session: pending devices become
+   * allowed; when none are pending, a 5-minute join window opens so the
+   * next phone to scan can join. Null when the session is unknown/closed.
+   */
+  approveDeviceJoin(sessionId: string): Promise<TableSession | null>;
+
+  /** Fresh PIN for the session (old PIN stops working). Null if unknown. */
+  regenerateSessionPin(sessionId: string): Promise<TableSession | null>;
+
+  /**
+   * Staff close/kick a session instantly (fake order): cancels its unpaid
+   * orders, drops any unpaid bill, frees the table. Null if unknown.
+   */
+  closeSession(
+    sessionId: string,
+  ): Promise<{ session: TableSession; cancelledOrderIds: string[] } | null>;
+
+  /**
    * Atomically reuse the table's open session (or open a new one) and insert
-   * the order. Several guests scanning the same QR code land in one session
-   * with separate orders, never in duplicate sessions.
+   * the order, enforcing the anti-mischief session lock: the first device
+   * binds to the session, a different device is refused (error code
+   * TABLE_OCCUPIED, recorded as a pending join request) until staff approve
+   * it or it presents the session PIN. Other refusal codes: SESSION_BILLED,
+   * PIN_REQUIRED, PIN_INVALID, TABLE_NOT_OPEN. A repeated clientOrderId
+   * returns the original order with duplicate: true instead of re-ordering.
    */
   placeGuestOrder(
     table: DiningTable,
     items: NewOrderItem[],
-  ): Promise<{ session: TableSession; order: Order }>;
+    context?: GuestOrderContext,
+  ): Promise<{ session: TableSession; order: Order; duplicate: boolean }>;
 
   getOrder(id: string): Promise<Order | null>;
   updateOrderStatus(id: string, status: OrderStatus): Promise<Order>;

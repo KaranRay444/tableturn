@@ -100,3 +100,18 @@ CREATE TABLE IF NOT EXISTS webhook_events (
 ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS is_veg BOOLEAN NOT NULL DEFAULT true;
 ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS spice_level INTEGER;
 ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS prep_minutes INTEGER;
+
+-- Anti-mischief session lock + Table PIN (added 25 Dec 2026; idempotent).
+-- First guest device binds to the session (hash only); a different phone
+-- scanning the same QR is refused until staff approve it or it enters the
+-- session PIN. PIN regenerates every session and is never printed.
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS pin_mode_enabled BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS device_token_hashes TEXT[] NOT NULL DEFAULT '{}';
+ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS pending_device_token_hashes TEXT[] NOT NULL DEFAULT '{}';
+ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS join_window_until TIMESTAMPTZ;
+ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS pin TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS is_first_in_session BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS client_order_id TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS device_token_hash TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS orders_client_order_id_per_session
+  ON orders (session_id, client_order_id) WHERE client_order_id IS NOT NULL;

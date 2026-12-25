@@ -12,6 +12,24 @@
   let searchQuery = '';
   let vegOnly = false;
 
+  /* Anti-mischief: this phone's stable device token binds to the table
+     session on first order. Another phone scanning the same QR cannot
+     order until staff approve it (or it enters the table PIN). */
+  const DEVICE_KEY = 'tableturn.device';
+  let deviceToken = '';
+  try {
+    deviceToken = localStorage.getItem(DEVICE_KEY) || '';
+    if (!deviceToken) {
+      deviceToken = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()))
+        + '-' + Math.random().toString(36).slice(2, 12);
+      localStorage.setItem(DEVICE_KEY, deviceToken);
+    }
+  } catch { deviceToken = 'device-' + Math.random().toString(36).slice(2, 14); }
+  const deviceHeaders = () => ({ 'x-device-token': deviceToken });
+  let tablePin = '';
+  try { tablePin = sessionStorage.getItem(`tableturn.pin.${qrToken}`) || ''; } catch {}
+  let checkoutId = null; // idempotency key for the current cart checkout
+
   // Cart survives a page refresh / accidental tab close on the guest phone.
   function saveCart() {
     try {
@@ -49,12 +67,15 @@
     );
   }
   function orderingBlocked() {
-    return Boolean(state?.bill && state.bill.status === 'unpaid');
+    if (state?.bill && state.bill.status === 'unpaid') return true;
+    // Occupied by another phone / table not opened by staff yet.
+    if (state && state.canOrder === false) return true;
+    return false;
   }
 
   let cartRestored = false;
   async function refresh() {
-    state = await TT.api(`/guest/${encodeURIComponent(qrToken)}`);
+    state = await TT.api(`/guest/${encodeURIComponent(qrToken)}`, { headers: deviceHeaders() });
     if (!cartRestored) {
       restoreCart();
       cartRestored = true;
@@ -81,6 +102,16 @@
     if (paidBill) {
       slot.innerHTML = `<div class="banner ok"><strong>Payment received — thank you.</strong>
         Your table is settled (${TT.money(paidBill.totalPaise)}). You can order again any time.</div>`;
+    } else if (state.tableNotOpen) {
+      slot.innerHTML = `<div class="banner warn"><strong>Table abhi open nahi hai.</strong>
+        Staff ko bolo table open karke PIN de dein, phir yahin order ho jayega.</div>`;
+    } else if (state.tableOccupied && !state.deviceApproved && !state.needsPin) {
+      slot.innerHTML = `<div class="banner warn"><strong>Table occupied hai.</strong>
+        Dusre phone se order chal raha hai. Agar ye aapki hi table hai to staff se
+        confirm karo — wo "Allow new device" kar denge, phir refresh karo.</div>`;
+    } else if (state.needsPin && !state.deviceApproved) {
+      slot.innerHTML = `<div class="banner warn"><strong>Table PIN lagega.</strong>
+        Staff ne jo 4-digit PIN diya hai, order karte time wahi daalna hai. Ek baar hi lagega.</div>`;
     } else if (orderingBlocked()) {
       slot.innerHTML = `<div class="banner warn"><strong>Bill is ready.</strong>
         New orders are paused until this bill is paid.</div>`;
@@ -151,7 +182,7 @@
     try {
       const { razorpay } = await TT.api(
         `/guest/${encodeURIComponent(qrToken)}/bill/payment-order`,
-        { method: 'POST', body: '{}' },
+        { method: 'POST', body: '{}', headers: deviceHeaders() },
       );
       await TT.openRazorpayCheckout(razorpay, `Table ${state.table.label} bill`);
       // Checkout success is not proof of payment — the webhook is. Stay in
@@ -419,6 +450,12 @@
           <div class="totals">
             <div class="row grand"><span>Total</span><span class="num">${TT.money(cartTotalPaise())}</span></div>
           </div>
+          ${state.needsPin && !state.deviceApproved ? `
+          <div class="pin-box">
+            <label for="table-pin">Table PIN (staff se mila 4-digit)</label>
+            <input id="table-pin" inputmode="numeric" autocomplete="one-time-code"
+              maxlength="4" pattern="[0-9]{4}" placeholder="• • • •" value="${TT.esc(tablePin)}" />
+          </div>` : ''}
           <button class="btn block" id="place-order">Place order</button>
           <button class="btn secondary block" id="close-sheet" style="margin-top:10px">Back to menu</button>
         </div>
@@ -447,17 +484,37 @@
     const btn = $('place-order');
     btn.disabled = true;
     btn.textContent = 'Placing order…';
+    const pinInput = $('table-pin');
+    if (pinInput) {
+      tablePin = pinInput.value.trim();
+      try { sessionStorage.setItem(`tableturn.pin.${qrToken}`, tablePin); } catch {}
+      if (!/^\d{4}$/.test(tablePin)) {
+        TT.toast('Staff wala 4-digit Table PIN daalo', true);
+        btn.disabled = false;
+        btn.textContent = 'Place order';
+        pinInput.focus();
+        return;
+      }
+    }
+    if (!checkoutId) {
+      checkoutId = 'co-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
+    }
     try {
       await TT.api(`/guest/${encodeURIComponent(qrToken)}/orders`, {
         method: 'POST',
+        headers: deviceHeaders(),
         body: JSON.stringify({
           items: [...cart.entries()].map(([menuItemId, line]) => ({
             menuItemId,
             quantity: line.quantity,
             ...(line.note.trim() ? { note: line.note.trim() } : {}),
           })),
+          deviceToken,
+          clientOrderId: checkoutId,
+          ...(state.needsPin && !state.deviceApproved && tablePin ? { pin: tablePin } : {}),
         }),
       });
+      checkoutId = null;
       cart.clear();
       saveCart();
       $('sheet-slot').innerHTML = '';
@@ -499,7 +556,7 @@
   });
 
   function connectSocket() {
-    const socket = io({ auth: { qrToken } });
+    const socket = io({ auth: { qrToken, deviceToken } });
     socket.on('connect', () => {
       $('conn').classList.add('live');
       $('conn-text').textContent = 'Live';
@@ -518,6 +575,11 @@
       TT.toast('Your bill is ready.');
       onEvent();
     });
+    socket.on('device:approved', () => {
+      TT.toast('Staff ne approve kar diya — ab order kar sakte ho');
+      onEvent();
+    });
+    socket.on('session:closed', () => onEvent());
     socket.on('bill:paid', (bill) => {
       paidBill = bill;
       paying = false;
@@ -536,6 +598,7 @@
     try {
       await refresh();
       connectSocket();
+      setInterval(() => refresh().catch(() => {}), 20000);
     } catch (err) {
       $('loading').classList.add('hidden');
       $('fatal').classList.remove('hidden');

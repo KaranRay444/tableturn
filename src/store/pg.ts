@@ -5,6 +5,7 @@ import { Pool, type PoolClient } from 'pg';
 import { computeBill } from '../domain/billing';
 import { computeDaySummary, istDayRange } from '../domain/daySummary';
 import { KITCHEN_QUEUE_STATUSES } from '../domain/orderState';
+import { decideGuestAccess, generatePin, hashDeviceToken } from '../domain/sessionAccess';
 import type {
   Bill,
   DaySummary,
@@ -18,7 +19,11 @@ import type {
   StaffUser,
   TableSession,
 } from '../domain/types';
-import type { MenuItemInput, NewOrderItem, Store } from './store';
+import type { GuestOrderContext, MenuItemInput, NewOrderItem, Store } from './store';
+
+function codedError(code: string, message: string): Error {
+  return Object.assign(new Error(message), { code });
+}
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Row = Record<string, any>;
@@ -27,6 +32,7 @@ const toRestaurant = (r: Row): Restaurant => ({
   id: r.id,
   name: r.name,
   gstRateBps: r.gst_rate_bps,
+  pinModeEnabled: r.pin_mode_enabled ?? false,
   createdAt: new Date(r.created_at),
 });
 
@@ -68,6 +74,10 @@ const toSession = (r: Row): TableSession => ({
   status: r.status,
   openedAt: new Date(r.opened_at),
   closedAt: r.closed_at ? new Date(r.closed_at) : null,
+  deviceTokenHashes: r.device_token_hashes ?? [],
+  pendingDeviceTokenHashes: r.pending_device_token_hashes ?? [],
+  joinWindowUntil: r.join_window_until ? new Date(r.join_window_until) : null,
+  pin: r.pin ?? null,
 });
 
 const toBill = (r: Row): Bill => ({
@@ -126,6 +136,14 @@ export class PgStore implements Store {
 
   async getRestaurant(id: string): Promise<Restaurant | null> {
     return this.one('SELECT * FROM restaurants WHERE id = $1', [id], toRestaurant);
+  }
+
+  async setPinModeEnabled(restaurantId: string, enabled: boolean): Promise<Restaurant | null> {
+    return this.one(
+      'UPDATE restaurants SET pin_mode_enabled = $2 WHERE id = $1 RETURNING *',
+      [restaurantId, enabled],
+      toRestaurant,
+    );
   }
 
   async createTable(restaurantId: string, label: string): Promise<DiningTable> {
@@ -291,6 +309,9 @@ export class PgStore implements Store {
       tableId: r.table_id,
       status: r.status,
       items: itemsByOrder.get(r.id) ?? [],
+      isFirstInSession: r.is_first_in_session ?? false,
+      clientOrderId: r.client_order_id ?? null,
+      deviceTokenHash: r.device_token_hash ?? null,
       createdAt: new Date(r.created_at),
       updatedAt: new Date(r.updated_at),
     }));
@@ -304,45 +325,247 @@ export class PgStore implements Store {
     return this.hydrateOrders(rows);
   }
 
-  async placeGuestOrder(
+  async openTableSession(
     table: DiningTable,
-    items: NewOrderItem[],
-  ): Promise<{ session: TableSession; order: Order }> {
+  ): Promise<{ session: TableSession; created: boolean }> {
     const client: PoolClient = await this.pool.connect();
     try {
       await client.query('BEGIN');
-      // Lock the table row so concurrent guests serialise on session reuse.
       await client.query('SELECT id FROM dining_tables WHERE id = $1 FOR UPDATE', [table.id]);
       const existing = await client.query(
-        "SELECT * FROM table_sessions WHERE table_id = $1 AND status = 'open'",
+        "SELECT * FROM table_sessions WHERE table_id = $1 AND status <> 'closed'",
         [table.id],
       );
-      let session: TableSession;
       if (existing.rows.length) {
-        session = toSession(existing.rows[0]);
-      } else {
-        // A billed-but-unpaid session still occupies the table; guests who
-        // scan again start ordering only after it closes, so fail loudly
-        // instead of silently merging into a billed session.
-        const billed = await client.query(
-          "SELECT id FROM table_sessions WHERE table_id = $1 AND status = 'billed'",
-          [table.id],
-        );
-        if (billed.rows.length) {
-          throw Object.assign(new Error('Table bill is pending payment'), {
-            code: 'SESSION_BILLED',
-          });
+        let session = toSession(existing.rows[0]);
+        if (!session.pin) {
+          const updated = await client.query(
+            'UPDATE table_sessions SET pin = $2 WHERE id = $1 RETURNING *',
+            [session.id, generatePin()],
+          );
+          session = toSession(updated.rows[0]);
         }
-        const inserted = await client.query(
-          'INSERT INTO table_sessions (restaurant_id, table_id) VALUES ($1, $2) RETURNING *',
-          [table.restaurantId, table.id],
-        );
-        session = toSession(inserted.rows[0]);
+        await client.query('COMMIT');
+        return { session, created: false };
       }
+      const inserted = await client.query(
+        'INSERT INTO table_sessions (restaurant_id, table_id, pin) VALUES ($1, $2, $3) RETURNING *',
+        [table.restaurantId, table.id, generatePin()],
+      );
+      await client.query('COMMIT');
+      return { session: toSession(inserted.rows[0]), created: true };
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async approveDeviceJoin(sessionId: string): Promise<TableSession | null> {
+    const client: PoolClient = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const { rows } = await client.query(
+        "SELECT * FROM table_sessions WHERE id = $1 AND status <> 'closed' FOR UPDATE",
+        [sessionId],
+      );
+      if (!rows.length) {
+        await client.query('ROLLBACK');
+        return null;
+      }
+      const session = toSession(rows[0]);
+      let updated;
+      if (session.pendingDeviceTokenHashes.length) {
+        const allowed = [...new Set([...session.deviceTokenHashes, ...session.pendingDeviceTokenHashes])];
+        updated = await client.query(
+          `UPDATE table_sessions
+           SET device_token_hashes = $2, pending_device_token_hashes = '{}'
+           WHERE id = $1 RETURNING *`,
+          [sessionId, allowed],
+        );
+      } else {
+        updated = await client.query(
+          `UPDATE table_sessions
+           SET join_window_until = now() + interval '5 minutes'
+           WHERE id = $1 RETURNING *`,
+          [sessionId],
+        );
+      }
+      await client.query('COMMIT');
+      return toSession(updated.rows[0]);
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async regenerateSessionPin(sessionId: string): Promise<TableSession | null> {
+    return this.one(
+      "UPDATE table_sessions SET pin = $2 WHERE id = $1 AND status <> 'closed' RETURNING *",
+      [sessionId, generatePin()],
+      toSession,
+    );
+  }
+
+  async closeSession(
+    sessionId: string,
+  ): Promise<{ session: TableSession; cancelledOrderIds: string[] } | null> {
+    const client: PoolClient = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const { rows } = await client.query(
+        "SELECT * FROM table_sessions WHERE id = $1 AND status <> 'closed' FOR UPDATE",
+        [sessionId],
+      );
+      if (!rows.length) {
+        await client.query('ROLLBACK');
+        return null;
+      }
+      const cancelled = await client.query(
+        `UPDATE orders SET status = 'cancelled', updated_at = now()
+         WHERE session_id = $1 AND status NOT IN ('paid', 'cancelled') RETURNING id`,
+        [sessionId],
+      );
+      // Drop an unpaid bill so a kicked fake session never hits revenue.
+      await client.query("DELETE FROM bills WHERE session_id = $1 AND status = 'unpaid'", [
+        sessionId,
+      ]);
+      const updated = await client.query(
+        `UPDATE table_sessions
+         SET status = 'closed', closed_at = now(),
+             pending_device_token_hashes = '{}', join_window_until = NULL
+         WHERE id = $1 RETURNING *`,
+        [sessionId],
+      );
+      await client.query('COMMIT');
+      return {
+        session: toSession(updated.rows[0]),
+        cancelledOrderIds: cancelled.rows.map((r) => r.id),
+      };
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async placeGuestOrder(
+    table: DiningTable,
+    items: NewOrderItem[],
+    context: GuestOrderContext = {},
+  ): Promise<{ session: TableSession; order: Order; duplicate: boolean }> {
+    const client: PoolClient = await this.pool.connect();
+    let committed = false;
+    try {
+      await client.query('BEGIN');
+      // Lock the table row so concurrent guests serialise on session reuse
+      // and on the device-lock decision.
+      await client.query('SELECT id FROM dining_tables WHERE id = $1 FOR UPDATE', [table.id]);
+      const restaurantRow = await client.query(
+        'SELECT pin_mode_enabled FROM restaurants WHERE id = $1',
+        [table.restaurantId],
+      );
+      const pinModeEnabled = restaurantRow.rows[0]?.pin_mode_enabled ?? false;
+      const deviceTokenHash = context.deviceToken ? hashDeviceToken(context.deviceToken) : null;
+      const existing = await client.query(
+        "SELECT * FROM table_sessions WHERE table_id = $1 AND status <> 'closed'",
+        [table.id],
+      );
+      let session: TableSession | null = existing.rows.length
+        ? toSession(existing.rows[0])
+        : null;
+      const decision = decideGuestAccess({
+        session,
+        pinModeEnabled,
+        deviceTokenHash,
+        pin: context.pin,
+      });
+
+      switch (decision) {
+        case 'billed':
+          throw codedError('SESSION_BILLED', 'Table bill is pending payment');
+        case 'not-open':
+          throw codedError('TABLE_NOT_OPEN', 'Staff have not opened this table yet');
+        case 'pin-required':
+          throw codedError('PIN_REQUIRED', 'Table PIN required');
+        case 'pin-invalid':
+          throw codedError('PIN_INVALID', 'Wrong table PIN');
+        case 'occupied': {
+          // Record the join request and COMMIT it before refusing, so staff
+          // see "Allow new device" even though the order was rejected.
+          if (deviceTokenHash && session) {
+            await client.query(
+              `UPDATE table_sessions
+               SET pending_device_token_hashes = (
+                 SELECT ARRAY(SELECT DISTINCT unnest(pending_device_token_hashes || $2::text[]))
+               )
+               WHERE id = $1`,
+              [session.id, [deviceTokenHash]],
+            );
+          }
+          await client.query('COMMIT');
+          committed = true;
+          throw codedError('TABLE_OCCUPIED', 'Table is occupied by another device');
+        }
+        case 'create': {
+          const inserted = await client.query(
+            'INSERT INTO table_sessions (restaurant_id, table_id, pin) VALUES ($1, $2, $3) RETURNING *',
+            [table.restaurantId, table.id, generatePin()],
+          );
+          session = toSession(inserted.rows[0]);
+          break;
+        }
+        default:
+          break;
+      }
+      if (!session) throw codedError('TABLE_NOT_OPEN', 'No open session');
+
+      // Idempotent retry / double-tap: same clientOrderId, same order.
+      if (context.clientOrderId) {
+        const dup = await client.query(
+          'SELECT id FROM orders WHERE session_id = $1 AND client_order_id = $2',
+          [session.id, context.clientOrderId],
+        );
+        if (dup.rows.length) {
+          await client.query('COMMIT');
+          committed = true;
+          const order = await this.getOrder(dup.rows[0].id);
+          return { session, order: order!, duplicate: true };
+        }
+      }
+
+      // Bind this device to the session (first device / PIN join / window).
+      if (deviceTokenHash && !session.deviceTokenHashes.includes(deviceTokenHash)) {
+        const updated = await client.query(
+          `UPDATE table_sessions
+           SET device_token_hashes = device_token_hashes || $2::text[],
+               pending_device_token_hashes = array_remove(pending_device_token_hashes, $3)
+           WHERE id = $1 RETURNING *`,
+          [session.id, [deviceTokenHash], deviceTokenHash],
+        );
+        session = toSession(updated.rows[0]);
+      }
+
+      const prior = await client.query(
+        'SELECT count(*)::int AS n FROM orders WHERE session_id = $1',
+        [session.id],
+      );
       const orderRow = await client.query(
-        `INSERT INTO orders (restaurant_id, session_id, table_id)
-         VALUES ($1, $2, $3) RETURNING *`,
-        [table.restaurantId, session.id, table.id],
+        `INSERT INTO orders
+           (restaurant_id, session_id, table_id, is_first_in_session, client_order_id, device_token_hash)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+        [
+          table.restaurantId,
+          session.id,
+          table.id,
+          prior.rows[0].n === 0,
+          context.clientOrderId ?? null,
+          deviceTokenHash,
+        ],
       );
       const orderId = orderRow.rows[0].id;
       for (const item of items) {
@@ -353,10 +576,11 @@ export class PgStore implements Store {
         );
       }
       await client.query('COMMIT');
+      committed = true;
       const order = await this.getOrder(orderId);
-      return { session, order: order! };
+      return { session, order: order!, duplicate: false };
     } catch (err) {
-      await client.query('ROLLBACK');
+      if (!committed) await client.query('ROLLBACK').catch(() => undefined);
       throw err;
     } finally {
       client.release();

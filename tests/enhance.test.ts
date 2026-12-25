@@ -68,6 +68,9 @@ describe('IST business day', () => {
       items: [
         { id: 'i', orderId: 'o', menuItemId: 'm', name: 'Dosa', pricePaise: 10000, quantity: qty, note: null },
       ],
+      isFirstInSession: false,
+      clientOrderId: null,
+      deviceTokenHash: null,
       createdAt: new Date(createdAt),
       updatedAt: new Date(createdAt),
     });

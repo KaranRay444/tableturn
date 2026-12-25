@@ -10,6 +10,7 @@
   let view = 'floor';
   let tables = []; // enriched floor state from GET /staff/tables
   let restaurantName = 'Restaurant';
+  let pinModeEnabled = false;
   let orders = []; // active orders
   let menu = [];
   let socket = null;
@@ -165,6 +166,13 @@
     });
     socket.on('order:updated', onEvent);
     socket.on('bill:created', onEvent);
+    socket.on('device:join-request', (info) => {
+      TT.toast(`Table ${tableLabel(info.tableId)} par naya phone join maang raha hai — Floor me Allow karo`);
+      onEvent();
+    });
+    socket.on('session:closed', onEvent);
+    socket.on('session:opened', onEvent);
+    socket.on('device:approved', onEvent);
     socket.on('bill:paid', (bill) => {
       TT.toast(`Bill paid — ${TT.money(bill.totalPaise)}`);
       onEvent();
@@ -183,6 +191,7 @@
     ]);
     tables = tablesRes.tables;
     if (tablesRes.restaurantName) restaurantName = tablesRes.restaurantName;
+    pinModeEnabled = Boolean(tablesRes.pinModeEnabled);
     orders = ordersRes.orders;
     if (firstLoad) {
       knownOrderIds = new Set(orders.map((o) => o.id));
@@ -210,11 +219,13 @@
     const canCancel =
       CANCELLABLE.includes(order.status) && ['waiter', 'cashier', 'admin'].includes(role());
     const ageMin = (Date.now() - new Date(order.createdAt).getTime()) / 60000;
-    return `<article class="card kot-card ${newOrderIds.has(order.id) ? 'is-new' : ''}">
+    const verifyFirst = order.isFirstInSession && order.status === 'placed';
+    return `<article class="card kot-card ${newOrderIds.has(order.id) ? 'is-new' : ''} ${verifyFirst ? 'verify-first' : ''}">
       <div class="head">
-        <span class="table-label">Table ${TT.esc(tableLabel(order.tableId))}</span>
+        <span class="table-label ${verifyFirst ? 'big' : ''}">Table ${TT.esc(tableLabel(order.tableId))}</span>
         <span class="elapsed ${ageMin >= 15 ? 'late' : ''}" data-elapsed="${order.createdAt}">${TT.elapsed(order.createdAt)}</span>
       </div>
+      ${verifyFirst ? '<div class="verify-banner">⚠ New table session — pehle table par guest confirm karo, phir Accept dabao</div>' : ''}
       <ul>
         ${order.items
           .map(
@@ -226,7 +237,7 @@
       <div class="actions">
         ${
           canAdvance
-            ? `<button type="button" class="btn small" data-advance="${order.id}" data-status="${next.status}">${next.label}</button>`
+            ? `<button type="button" class="btn small" data-advance="${order.id}" data-status="${next.status}">${verifyFirst && next.status === 'accepted' ? 'Verify + Accept' : next.label}</button>`
             : next
               ? `<span class="muted small">Waiting for ${next.roles[0]}</span>`
               : ''
@@ -335,7 +346,9 @@
                      <div class="stats"><span>Orders</span><span class="num">${table.orders.length}${inFlight ? ` · ${inFlight} in kitchen` : ''}</span></div>
                      <div class="stats"><span>${table.bill ? 'Bill total' : 'Running total'}</span>
                        <span class="num"><strong>${TT.money(table.bill ? table.bill.totalPaise : table.runningTotalPaise)}</strong></span></div>
-                     ${ready ? `<div class="ready-flag">${ready} order${ready > 1 ? 's' : ''} ready to serve</div>` : ''}`
+                     ${ready ? `<div class="ready-flag">${ready} order${ready > 1 ? 's' : ''} ready to serve</div>` : ''}
+                     ${table.session.pendingDeviceCount ? `<div class="join-flag">📱 ${table.session.pendingDeviceCount} naya phone join maang raha hai — tap karke Allow karo</div>` : ''}
+                     ${pinModeEnabled && table.session.pin ? `<div class="stats"><span>Table PIN</span><span class="num"><strong>${TT.esc(table.session.pin)}</strong></span></div>` : ''}`
                   : '<div class="stats"><span class="muted">No guests seated</span></div>'
               }
             </button>`;
@@ -390,6 +403,31 @@
          </div>`
       : '';
 
+
+    // Anti-mischief controls: PIN, device approval, kick fake session.
+    const securityHtml = table.session
+      ? `<section class="security-box">
+           <h3>Table security</h3>
+           <div class="stats"><span>Table PIN ${pinModeEnabled ? '(guest ko batao)' : '(PIN mode off hai)'}</span>
+             <span class="num pin-big">${TT.esc(table.session.pin || '—')}</span></div>
+           <div class="stats"><span>Approved phones</span><span class="num">${table.session.deviceCount || 0}</span></div>
+           ${table.session.pendingDeviceCount ? `<div class="join-flag">📱 ${table.session.pendingDeviceCount} naya phone join maang raha hai. Table par wahi guest hai to Allow karo.</div>` : ''}
+           ${table.session.joinWindowUntil && new Date(table.session.joinWindowUntil) > new Date() ? '<div class="muted small">Join window khula hai — naya phone 5 min ke andar jud sakta hai.</div>' : ''}
+           <div class="actions">
+             <button type="button" class="btn secondary small" id="m-allow-device">Allow new device</button>
+             <button type="button" class="btn secondary small" id="m-regen-pin">New PIN</button>
+             <button type="button" class="btn secondary small danger" id="m-close-session">Close / kick session</button>
+           </div>
+           <p class="muted small" style="margin:8px 0 0">Fake order lage to Close dabao — session band, table free, unpaid bill hat jayega.</p>
+         </section>`
+      : `<section class="security-box">
+           <h3>Table security</h3>
+           <p class="muted small" style="margin:0 0 10px">${pinModeEnabled
+             ? 'PIN mode ON hai — table open karo, PIN guest ko batao, wo ek baar daal ke order karega.'
+             : 'Guest QR scan karke seedha order kar sakta hai. Pehla phone session lock kar dega; dusra phone bina approval order nahi kar payega.'}</p>
+           <button type="button" class="btn secondary small" id="m-open-session">Open table${pinModeEnabled ? ' + PIN banao' : ''}</button>
+         </section>`;
+
     $('modal-slot').innerHTML = `
       <div class="modal-backdrop" id="modal-backdrop">
         <div class="modal" role="dialog" aria-label="Table ${TT.esc(table.label)}">
@@ -433,6 +471,7 @@
               : '<div class="empty">This table is free. Guests order by scanning its QR code.</div>'
           }
           ${billHtml}
+          ${securityHtml}
           ${actions ? `<div class="actions">${actions}</div>` : ''}
         </div>
       </div>`;
@@ -442,6 +481,50 @@
       if (e.target.id === 'modal-backdrop') closeModal();
     });
     bindAdvanceButtons($('modal-slot'));
+
+
+    const openBtn = $('m-open-session');
+    if (openBtn)
+      openBtn.addEventListener('click', async () => {
+        openBtn.disabled = true;
+        try {
+          const res = await staffApi(`/staff/tables/${table.id}/open-session`, { method: 'POST', body: '{}' });
+          TT.toast(`Table ${table.label} open — PIN ${res.session.pin} guest ko bata do`);
+          await refresh();
+        } catch (err) { TT.toast(err.message, true); openBtn.disabled = false; }
+      });
+    const allowBtn = $('m-allow-device');
+    if (allowBtn)
+      allowBtn.addEventListener('click', async () => {
+        allowBtn.disabled = true;
+        try {
+          await staffApi(`/staff/sessions/${table.session.id}/allow-device`, { method: 'POST', body: '{}' });
+          TT.toast('Naya phone allow ho gaya — guest refresh karke order kare');
+          await refresh();
+        } catch (err) { TT.toast(err.message, true); allowBtn.disabled = false; }
+      });
+    const regenBtn = $('m-regen-pin');
+    if (regenBtn)
+      regenBtn.addEventListener('click', async () => {
+        regenBtn.disabled = true;
+        try {
+          const res = await staffApi(`/staff/sessions/${table.session.id}/regenerate-pin`, { method: 'POST', body: '{}' });
+          TT.toast(`Naya PIN ${res.session.pin} — purana band ho gaya`);
+          await refresh();
+        } catch (err) { TT.toast(err.message, true); regenBtn.disabled = false; }
+      });
+    const closeBtn = $('m-close-session');
+    if (closeBtn)
+      closeBtn.addEventListener('click', async () => {
+        if (!confirm(`Table ${table.label} ka session band karein? Saare unpaid order cancel ho jayenge aur table free ho jayegi.`)) return;
+        closeBtn.disabled = true;
+        try {
+          await staffApi(`/staff/sessions/${table.session.id}/close`, { method: 'POST', body: '{}' });
+          TT.toast(`Table ${table.label} free ho gayi`);
+          closeModal();
+          await refresh();
+        } catch (err) { TT.toast(err.message, true); closeBtn.disabled = false; }
+      });
 
     const billBtn = $('m-bill');
     if (billBtn)
@@ -597,6 +680,16 @@
       ${dashHead('Admin', 'Table QR print karo, menu aur price yahin se badlo.')}
       <div class="two-col">
         <section>
+          <div class="card security-box" style="margin-bottom:18px">
+            <h3>Table PIN mode ${pinModeEnabled ? '· ON' : '· OFF'}</h3>
+            <p class="muted small">ON karne par staff pehle table open karega aur guest ko 4-digit PIN dega.
+            Guest ek baar PIN daalega, phir usi phone se order chalega. Dusri table se koi QR scan
+            karke fake order nahi daal payega. Busy/mischief wale time ke liye best hai.</p>
+            <label class="switch-row">
+              <span>${pinModeEnabled ? 'PIN mode chalu hai' : 'PIN mode band hai'}</span>
+              <label class="switch"><input type="checkbox" id="pin-mode-toggle" ${pinModeEnabled ? 'checked' : ''} /><span class="track"></span></label>
+            </label>
+          </div>
           <h2 class="section-title">Tables &amp; QR codes</h2>
           <p class="muted small">Har table ka QR permanent hai — ek baar print karke chipka do, roz nahi badalna padega.</p>
           <button type="button" class="btn" id="print-all-qr" style="margin-bottom:14px">🖨 Print all table QRs (A4 sheet)</button>
@@ -677,6 +770,26 @@
           </form>
         </section>
       </div>`;
+
+
+    const pinToggle = $('pin-mode-toggle');
+    if (pinToggle)
+      pinToggle.addEventListener('change', async () => {
+        pinToggle.disabled = true;
+        try {
+          const res = await staffApi('/staff/settings/pin-mode', {
+            method: 'PATCH',
+            body: JSON.stringify({ enabled: pinToggle.checked }),
+          });
+          pinModeEnabled = res.pinModeEnabled;
+          TT.toast(pinModeEnabled ? 'Table PIN mode ON — staff table open karke PIN dega' : 'Table PIN mode OFF — seedha QR order chalega');
+          await refresh();
+        } catch (err) {
+          TT.toast(err.message, true);
+          pinToggle.checked = !pinToggle.checked;
+          pinToggle.disabled = false;
+        }
+      });
 
     // QR SVGs need the auth header, so fetch as blobs rather than <img src>.
     $('view-slot').querySelectorAll('img[data-qr]').forEach(async (img) => {

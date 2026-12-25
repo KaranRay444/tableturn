@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'crypto';
 import { computeBill } from '../domain/billing';
 import { computeDaySummary } from '../domain/daySummary';
 import { KITCHEN_QUEUE_STATUSES } from '../domain/orderState';
+import { decideGuestAccess, generatePin, hashDeviceToken } from '../domain/sessionAccess';
 import type {
   Bill,
   DaySummary,
@@ -14,7 +15,11 @@ import type {
   StaffUser,
   TableSession,
 } from '../domain/types';
-import type { MenuItemInput, NewOrderItem, Store } from './store';
+import type { GuestOrderContext, MenuItemInput, NewOrderItem, Store } from './store';
+
+function codedError(code: string, message: string): Error {
+  return Object.assign(new Error(message), { code });
+}
 
 /**
  * In-memory store for demo mode and tests. Data resets on restart; the
@@ -51,6 +56,7 @@ export class MemoryStore implements Store {
       id: randomUUID(),
       name,
       gstRateBps,
+      pinModeEnabled: false,
       createdAt: new Date(),
     };
     this.restaurants.set(restaurant.id, restaurant);
@@ -59,6 +65,13 @@ export class MemoryStore implements Store {
 
   async getRestaurant(id: string): Promise<Restaurant | null> {
     return this.restaurants.get(id) ?? null;
+  }
+
+  async setPinModeEnabled(restaurantId: string, enabled: boolean): Promise<Restaurant | null> {
+    const restaurant = this.restaurants.get(restaurantId);
+    if (!restaurant) return null;
+    restaurant.pinModeEnabled = enabled;
+    return restaurant;
   }
 
   async createTable(restaurantId: string, label: string): Promise<DiningTable> {
@@ -174,30 +187,142 @@ export class MemoryStore implements Store {
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
   }
 
+  private newSession(table: DiningTable): TableSession {
+    const session: TableSession = {
+      id: randomUUID(),
+      restaurantId: table.restaurantId,
+      tableId: table.id,
+      status: 'open',
+      openedAt: new Date(),
+      closedAt: null,
+      deviceTokenHashes: [],
+      pendingDeviceTokenHashes: [],
+      joinWindowUntil: null,
+      pin: generatePin(),
+    };
+    this.sessions.set(session.id, session);
+    return session;
+  }
+
+  async openTableSession(
+    table: DiningTable,
+  ): Promise<{ session: TableSession; created: boolean }> {
+    return this.withTableLock(table.id, async () => {
+      const existing = await this.getOpenSession(table.id);
+      if (existing) {
+        if (!existing.pin) existing.pin = generatePin();
+        return { session: existing, created: false };
+      }
+      return { session: this.newSession(table), created: true };
+    });
+  }
+
+  async approveDeviceJoin(sessionId: string): Promise<TableSession | null> {
+    const session = this.sessions.get(sessionId);
+    if (!session || session.status === 'closed') return null;
+    if (session.pendingDeviceTokenHashes.length) {
+      for (const hash of session.pendingDeviceTokenHashes) {
+        if (!session.deviceTokenHashes.includes(hash)) session.deviceTokenHashes.push(hash);
+      }
+      session.pendingDeviceTokenHashes = [];
+    } else {
+      // Nobody waiting yet — open a short window for the next phone.
+      session.joinWindowUntil = new Date(Date.now() + 5 * 60_000);
+    }
+    return session;
+  }
+
+  async regenerateSessionPin(sessionId: string): Promise<TableSession | null> {
+    const session = this.sessions.get(sessionId);
+    if (!session || session.status === 'closed') return null;
+    session.pin = generatePin();
+    return session;
+  }
+
+  async closeSession(
+    sessionId: string,
+  ): Promise<{ session: TableSession; cancelledOrderIds: string[] } | null> {
+    const session = this.sessions.get(sessionId);
+    if (!session || session.status === 'closed') return null;
+    const cancelledOrderIds: string[] = [];
+    for (const order of await this.listOrdersBySession(sessionId)) {
+      if (order.status !== 'paid' && order.status !== 'cancelled') {
+        await this.updateOrderStatus(order.id, 'cancelled');
+        cancelledOrderIds.push(order.id);
+      }
+    }
+    // Drop an unpaid bill so a kicked fake session never hits revenue.
+    const bill = await this.getBillBySession(sessionId);
+    if (bill && bill.status === 'unpaid') this.bills.delete(bill.id);
+    session.status = 'closed';
+    session.closedAt = new Date();
+    session.pendingDeviceTokenHashes = [];
+    session.joinWindowUntil = null;
+    return { session, cancelledOrderIds };
+  }
+
   async placeGuestOrder(
     table: DiningTable,
     items: NewOrderItem[],
-  ): Promise<{ session: TableSession; order: Order }> {
+    context: GuestOrderContext = {},
+  ): Promise<{ session: TableSession; order: Order; duplicate: boolean }> {
     return this.withTableLock(table.id, async () => {
+      const restaurant = await this.getRestaurant(table.restaurantId);
+      const deviceTokenHash = context.deviceToken ? hashDeviceToken(context.deviceToken) : null;
       let session = await this.getOpenSession(table.id);
-      if (session?.status === 'billed') {
-        // Same rule as PgStore: a billed-but-unpaid session still occupies
-        // the table, so fail loudly instead of opening a parallel session.
-        throw Object.assign(new Error('Table bill is pending payment'), {
-          code: 'SESSION_BILLED',
-        });
+      const decision = decideGuestAccess({
+        session,
+        pinModeEnabled: restaurant?.pinModeEnabled ?? false,
+        deviceTokenHash,
+        pin: context.pin,
+      });
+
+      switch (decision) {
+        case 'billed':
+          throw codedError('SESSION_BILLED', 'Table bill is pending payment');
+        case 'not-open':
+          throw codedError('TABLE_NOT_OPEN', 'Staff have not opened this table yet');
+        case 'pin-required':
+          throw codedError('PIN_REQUIRED', 'Table PIN required');
+        case 'pin-invalid':
+          throw codedError('PIN_INVALID', 'Wrong table PIN');
+        case 'occupied':
+          // Record the join request so staff see "Allow new device".
+          if (
+            deviceTokenHash &&
+            session &&
+            !session.pendingDeviceTokenHashes.includes(deviceTokenHash)
+          ) {
+            session.pendingDeviceTokenHashes.push(deviceTokenHash);
+          }
+          throw codedError('TABLE_OCCUPIED', 'Table is occupied by another device');
+        case 'create':
+          session = this.newSession(table);
+          break;
+        default:
+          break;
       }
-      if (!session) {
-        session = {
-          id: randomUUID(),
-          restaurantId: table.restaurantId,
-          tableId: table.id,
-          status: 'open',
-          openedAt: new Date(),
-          closedAt: null,
-        };
-        this.sessions.set(session.id, session);
+      if (!session) throw codedError('TABLE_NOT_OPEN', 'No open session');
+
+      // Idempotent retry / double-tap: same clientOrderId, same order.
+      if (context.clientOrderId) {
+        const existing = [...this.orders.values()].find(
+          (o) => o.sessionId === session!.id && o.clientOrderId === context.clientOrderId,
+        );
+        if (existing) return { session, order: existing, duplicate: true };
       }
+
+      // Bind this device to the session (first device / PIN join / window).
+      if (deviceTokenHash && !session.deviceTokenHashes.includes(deviceTokenHash)) {
+        session.deviceTokenHashes.push(deviceTokenHash);
+      }
+      if (deviceTokenHash) {
+        session.pendingDeviceTokenHashes = session.pendingDeviceTokenHashes.filter(
+          (h) => h !== deviceTokenHash,
+        );
+      }
+
+      const priorOrders = await this.listOrdersBySession(session.id);
       const orderId = randomUUID();
       const now = new Date();
       const order: Order = {
@@ -207,11 +332,14 @@ export class MemoryStore implements Store {
         tableId: table.id,
         status: 'placed',
         items: items.map((i) => ({ id: randomUUID(), orderId, ...i })),
+        isFirstInSession: priorOrders.length === 0,
+        clientOrderId: context.clientOrderId ?? null,
+        deviceTokenHash,
         createdAt: now,
         updatedAt: now,
       };
       this.orders.set(order.id, order);
-      return { session, order };
+      return { session, order, duplicate: false };
     });
   }
 

@@ -791,3 +791,22 @@ body{background:
 @media(max-width:560px){.hero-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
  .hero-stats strong{font-size:20px}.hero-stats span{font-size:11px}}
 .menu-tools .search-box input[type="search"]{border:none;padding:0;background:transparent}
+
+/* anti-mischief: session lock, PIN, first-order verify */
+.kot-card.verify-first{border:2px solid #e4572e;box-shadow:0 10px 28px rgba(228,87,46,.28)}
+.kot-card .table-label.big{font-size:26px;font-weight:900;letter-spacing:-.01em}
+.verify-banner{background:#fff1de;border:1px solid #f0c48a;color:#7a3c00;border-radius:12px;
+ padding:9px 11px;font-size:13px;font-weight:700;margin-bottom:10px;line-height:1.35}
+.join-flag{color:#b34700;font-weight:750;font-size:13px;margin-top:7px;line-height:1.35}
+.security-box{background:#fff8ef;border:1px solid #f0ddc4;border-radius:18px;padding:15px 16px;margin-top:16px}
+.security-box h3{margin:0 0 10px;font-size:15px}
+.security-box .stats{display:flex;justify-content:space-between;align-items:center;font-size:14px;color:var(--ink-2);padding:3px 0}
+.security-box .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.security-box .actions .btn{flex:1;min-width:130px}
+.pin-big{font-size:24px;font-weight:900;letter-spacing:.18em;color:var(--ink)}
+.switch-row{display:flex;justify-content:space-between;align-items:center;gap:14px;font-weight:700;margin-top:10px}
+.pin-box{margin:14px 0 4px}
+.pin-box label{display:block;font-size:13.5px;font-weight:700;margin-bottom:7px}
+.pin-box input{width:100%;padding:13px 14px;font-size:22px;font-weight:800;letter-spacing:.35em;
+ text-align:center;border:2px solid var(--line);border-radius:14px;background:var(--paper)}
+.pin-box input:focus{outline:none;border-color:#e4572e}

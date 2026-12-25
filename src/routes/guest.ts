@@ -1,7 +1,14 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { paymentsConfigured, type Config } from '../config';
-import { asyncHandler, badRequest, conflict, notFound } from '../errors';
+import {
+  decideGuestAccess,
+  deviceCanView,
+  hashDeviceToken,
+  publicOrder,
+  publicSessionForGuest,
+} from '../domain/sessionAccess';
+import { ApiError, asyncHandler, badRequest, conflict, notFound } from '../errors';
 import { createRazorpayOrder } from '../payments/razorpay';
 import type { Realtime } from '../realtime/socket';
 import { ipAndParam, rateLimit } from '../middleware/rateLimit';
@@ -18,12 +25,48 @@ const placeOrderSchema = z.object({
     )
     .min(1)
     .max(50),
+  /** Stable per-phone token (localStorage) that binds to the table session. */
+  deviceToken: z.string().min(8).max(128).optional(),
+  /** Table PIN, only needed once in PIN mode to bind this device. */
+  pin: z.string().regex(/^\d{4}$/).optional(),
+  /** Idempotency key so a double-tap/retry never double-orders. */
+  clientOrderId: z.string().min(8).max(128).optional(),
 });
 
+/** Device token from header (GET/payment) or body (order). */
+function deviceTokenOf(req: Request): string | undefined {
+  const header = req.get('x-device-token');
+  if (header && header.length >= 8 && header.length <= 128) return header;
+  const body = (req.body ?? {}) as { deviceToken?: unknown };
+  return typeof body.deviceToken === 'string' ? body.deviceToken : undefined;
+}
+
+const REFUSALS: Record<string, { status: number; message: string }> = {
+  SESSION_BILLED: {
+    status: 409,
+    message: 'This table has a bill pending payment. Please ask the cashier.',
+  },
+  TABLE_OCCUPIED: {
+    status: 403,
+    message:
+      'Table occupied hai — dusre phone se order chal raha hai. Agar ye aapki hi table hai to staff se confirm karo, wo "Allow new device" kar denge.',
+  },
+  PIN_REQUIRED: {
+    status: 403,
+    message: 'Table PIN daalo — staff ne jo 4-digit PIN diya hai wahi.',
+  },
+  PIN_INVALID: { status: 403, message: 'Galat PIN hai. Staff se sahi PIN confirm karo.' },
+  TABLE_NOT_OPEN: {
+    status: 409,
+    message: 'Table abhi staff ne open nahi ki hai. Staff ko bolo table open karke PIN de dein.',
+  },
+};
+
 /**
- * Guest routes are authorised by the table QR token alone — no signup, the
- * way table ordering has to work. The token is unguessable (128-bit random)
- * and only ever exposes that one table's session.
+ * Guest routes are authorised by the table QR token plus the anti-mischief
+ * session lock: the first device to order binds to the session, a different
+ * phone scanning the same QR cannot order (or see the bill) until staff
+ * approve it or it enters the session PIN.
  */
 export function guestRouter(store: Store, config: Config, realtime: Realtime): Router {
   const router = Router();
@@ -45,24 +88,42 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
         store.listMenu(table.restaurantId),
         store.getOpenSession(table.id),
       ]);
-      const orders = session ? await store.listOrdersBySession(session.id) : [];
-      const bill = session ? await store.getBillBySession(session.id) : null;
+      const deviceToken = deviceTokenOf(req);
+      const deviceTokenHash = deviceToken ? hashDeviceToken(deviceToken) : null;
+      const pinModeEnabled = restaurant?.pinModeEnabled ?? false;
+      const decision = decideGuestAccess({ session, pinModeEnabled, deviceTokenHash });
+      const canView = deviceCanView(session, deviceTokenHash);
+      const orders = session && canView ? await store.listOrdersBySession(session.id) : [];
+      const bill = session && canView ? await store.getBillBySession(session.id) : null;
       res.json({
         restaurant: restaurant ? { id: restaurant.id, name: restaurant.name } : null,
         table: { id: table.id, label: table.label },
         menu: menu.filter((m) => m.isAvailable),
-        session,
-        orders,
+        session: publicSessionForGuest(session),
+        orders: orders.map(publicOrder),
         bill,
-        // Lets the guest page show "pay online" vs "pay at counter" without
-        // probing the payment endpoint first.
         paymentsEnabled: paymentsConfigured(config),
+        // Anti-mischief state for the guest UI.
+        pinModeEnabled,
+        tableOccupied: Boolean(session && session.status !== 'closed'),
+        deviceApproved: canView && Boolean(session),
+        needsPin: decision === 'pin-required',
+        tableNotOpen: decision === 'not-open',
+        canOrder: ['create', 'allow', 'claim', 'join-with-pin', 'pin-required'].includes(decision),
       });
     }),
   );
 
   router.post(
     '/:qrToken/orders',
+    // Per-device spam cap: 10 orders/minute from one phone on one table.
+    rateLimit({
+      windowMs: 60_000,
+      max: 10,
+      keyFn: (req) => `${deviceTokenOf(req) || req.ip || 'unknown'}:${req.params.qrToken}`,
+      message: 'Bahut jaldi-jaldi order ho raha hai. Ek minute ruko ya staff ko bulao.',
+    }),
+    // Per-table/IP cap as a second layer.
     rateLimit({
       windowMs: 5 * 60_000,
       max: 30,
@@ -92,24 +153,46 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
 
       let result;
       try {
-        result = await store.placeGuestOrder(table, items);
+        result = await store.placeGuestOrder(table, items, {
+          deviceToken: body.deviceToken ?? deviceTokenOf(req),
+          pin: body.pin,
+          clientOrderId: body.clientOrderId,
+        });
       } catch (err) {
-        if ((err as { code?: string }).code === 'SESSION_BILLED') {
-          throw conflict('This table has a bill pending payment. Please ask the cashier.');
+        const code = (err as { code?: string }).code;
+        const refusal = code ? REFUSALS[code] : undefined;
+        if (code && refusal) {
+          if (code === 'TABLE_OCCUPIED') {
+            // Staff board lights up with the pending join request.
+            const session = await store.getOpenSession(table.id);
+            realtime.emitToRestaurant(table.restaurantId, 'device:join-request', {
+              tableId: table.id,
+              sessionId: session?.id ?? null,
+            });
+          }
+          throw new ApiError(refusal.status, code, refusal.message);
         }
         throw err;
       }
 
-      realtime.emitToRestaurant(table.restaurantId, 'order:created', result.order);
-      realtime.emitToTable(table.id, 'order:created', result.order);
-      res.status(201).json(result);
+      const order = publicOrder(result.order);
+      if (!result.duplicate) {
+        realtime.emitToRestaurant(table.restaurantId, 'order:created', order);
+        realtime.emitToTable(table.id, 'order:created', order);
+      }
+      res.status(result.duplicate ? 200 : 201).json({
+        session: publicSessionForGuest(result.session),
+        order,
+        duplicate: result.duplicate,
+      });
     }),
   );
 
   /**
    * Start online payment for this table's bill. Creates a Razorpay order
    * for the guest checkout; the bill is still marked paid only by the
-   * verified webhook, never by anything the browser reports.
+   * verified webhook, never by anything the browser reports. Only a
+   * device bound to the session may pay its bill.
    */
   router.post(
     '/:qrToken/bill/payment-order',
@@ -117,6 +200,15 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
     asyncHandler(async (req, res) => {
       const table = await resolveTable(req.params.qrToken);
       const session = await store.getOpenSession(table.id);
+      const deviceToken = deviceTokenOf(req);
+      const deviceTokenHash = deviceToken ? hashDeviceToken(deviceToken) : null;
+      if (session && session.deviceTokenHashes.length && !deviceCanView(session, deviceTokenHash)) {
+        throw new ApiError(
+          403,
+          'TABLE_OCCUPIED',
+          'Ye bill is phone ka nahi hai. Staff se confirm karo.',
+        );
+      }
       const bill = session ? await store.getBillBySession(session.id) : null;
       if (!bill) throw notFound('Bill');
       if (bill.status === 'paid') throw conflict('Bill is already paid');

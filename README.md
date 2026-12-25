@@ -49,6 +49,26 @@ Guest phone ──QR token──▶ POST /guest/:qrToken/orders
 | Cashier | Generate bills, start online payment, record cash, view day summary    |
 | Admin   | Everything above, plus manage tables and menu                          |
 
+### Anti-mischief (fake orders from another table)
+
+Someone scanning a different table's QR cannot order on it:
+
+1. **Session lock** — the first guest phone to order binds to the table
+   session (device token in localStorage, SHA-256 hash server-side). A
+   different phone gets "Table occupied — staff se confirm karo" and cannot
+   see the session's orders/bill. Staff tap **Allow new device** on the
+   floor view to approve family/friends (or open a 5-minute join window).
+2. **First-order verify** — a session's first order is highlighted on the
+   kitchen board with a big table number; waiter confirms the guest is
+   really at that table before Accept fires it.
+3. **Optional Table PIN mode** (admin toggle, default OFF) — staff open the
+   table and tell the guest a 4-digit PIN; the guest enters it once to bind
+   their phone. PIN regenerates every session and is never printed on the QR.
+4. **Rate limit + duplicate guard** — max 10 orders/minute per phone per
+   table, plus an idempotent `clientOrderId` so double-taps never double-order.
+5. **Kick** — staff can close a fake session instantly; unpaid orders cancel,
+   any unpaid bill is dropped, and the table frees up.
+
 ### Order lifecycle
 
 `placed → accepted → preparing → ready → served → billed → paid`, with
@@ -88,7 +108,10 @@ Guest (authorised by table QR token):
 
 - `GET /guest/:qrToken` — restaurant, table, menu, current session, orders,
   bill, and whether online payments are enabled
-- `POST /guest/:qrToken/orders` — place an order `{ items: [{ menuItemId, quantity, note? }] }`
+- `POST /guest/:qrToken/orders` — place an order
+  `{ items: [{ menuItemId, quantity, note? }], deviceToken, pin?, clientOrderId? }`
+  (session-lock refusals: `TABLE_OCCUPIED`, `PIN_REQUIRED`, `PIN_INVALID`,
+  `TABLE_NOT_OPEN`, `SESSION_BILLED`)
 - `POST /guest/:qrToken/bill/payment-order` — Razorpay order for the
   table's bill (the bill still confirms only via webhook)
 
@@ -106,6 +129,11 @@ Staff (JWT bearer token from `POST /staff/auth/login`):
 - `GET /staff/kitchen/queue` — orders needing kitchen attention, oldest first
 - `GET /staff/orders/active`
 - `PATCH /staff/orders/:id/status` — `{ status }`, role- and state-checked
+- `PATCH /staff/settings/pin-mode` (admin) — Table PIN mode on/off
+- `POST /staff/tables/:id/open-session` — staff open table, returns session PIN
+- `POST /staff/sessions/:id/allow-device` — approve waiting phone / join window
+- `POST /staff/sessions/:id/regenerate-pin` — fresh session PIN
+- `POST /staff/sessions/:id/close` — kick/close session, free the table
 - `POST /staff/sessions/:id/bill` (cashier/admin) — idempotent per session
 - `POST /staff/bills/:id/payment-order` (cashier/admin) — Razorpay order
 - `POST /staff/bills/:id/pay-cash` (cashier/admin)
@@ -120,7 +148,8 @@ Payments:
 All errors share one shape: `{ "error": { "code": "...", "message": "..." } }`.
 
 Real-time events over Socket.io: `order:created`, `order:updated`,
-`bill:created`, `bill:paid`. Staff sockets join `restaurant:<id>` with
+`bill:created`, `bill:paid`, `device:join-request`, `device:approved`,
+`session:opened`, `session:closed`. Staff sockets join `restaurant:<id>` with
 their JWT; guest sockets join `table:<id>` with the QR token.
 
 ## Running it

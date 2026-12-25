@@ -1,9 +1,10 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import QRCode from 'qrcode';
 import { z } from 'zod';
 import { requireAuth, requireRole, signStaffToken, verifyPassword } from '../auth/auth';
 import type { Config } from '../config';
 import { STAFF_SETTABLE, TRANSITION_ROLES, canTransition } from '../domain/orderState';
+import { publicOrder, publicSessionForStaff } from '../domain/sessionAccess';
 import type { OrderStatus } from '../domain/types';
 import { asyncHandler, conflict, forbidden, notFound, unauthorized } from '../errors';
 import { createRazorpayOrder } from '../payments/razorpay';
@@ -39,6 +40,8 @@ const menuItemPatchSchema = menuItemSchema.partial().refine(
 const tableSchema = z.object({ label: z.string().min(1).max(40) });
 
 const availabilitySchema = z.object({ isAvailable: z.boolean() });
+
+const pinModeSchema = z.object({ enabled: z.boolean() });
 
 export function staffRouter(store: Store, config: Config, realtime: Realtime): Router {
   const router = Router();
@@ -95,11 +98,21 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
                 sum + o.items.reduce((s, i) => s + i.pricePaise * i.quantity, 0),
               0,
             );
-          return { ...table, session, orders, bill, runningTotalPaise };
+          return {
+            ...table,
+            session: publicSessionForStaff(session),
+            orders: orders.map(publicOrder),
+            bill,
+            runningTotalPaise,
+          };
         }),
       );
       const restaurant = await store.getRestaurant(restaurantId);
-      res.json({ tables: enriched, restaurantName: restaurant?.name ?? 'Restaurant' });
+      res.json({
+        tables: enriched,
+        restaurantName: restaurant?.name ?? 'Restaurant',
+        pinModeEnabled: restaurant?.pinModeEnabled ?? false,
+      });
     }),
   );
 
@@ -142,6 +155,99 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
       if (!table) throw notFound('Table');
       const rotated = await store.rotateQrToken(table.id);
       res.json({ table: rotated });
+    }),
+  );
+
+  // --- Anti-mischief: Table PIN mode + device approval + session kick ---
+  router.patch(
+    '/settings/pin-mode',
+    requireRole('admin'),
+    asyncHandler(async (req, res) => {
+      const body = pinModeSchema.parse(req.body);
+      const restaurant = await store.setPinModeEnabled(req.staff!.restaurantId, body.enabled);
+      if (!restaurant) throw notFound('Restaurant');
+      res.json({ pinModeEnabled: restaurant.pinModeEnabled });
+    }),
+  );
+
+  // Staff open a table: creates the session + PIN shown in the staff app.
+  // In PIN mode the guest needs this PIN once to bind their phone.
+  router.post(
+    '/tables/:id/open-session',
+    requireRole('waiter', 'cashier', 'admin'),
+    asyncHandler(async (req, res) => {
+      const tables = await store.listTables(req.staff!.restaurantId);
+      const table = tables.find((t) => t.id === req.params.id);
+      if (!table) throw notFound('Table');
+      const { session, created } = await store.openTableSession(table);
+      realtime.emitToRestaurant(table.restaurantId, 'session:opened', {
+        tableId: table.id,
+        sessionId: session.id,
+      });
+      res.status(created ? 201 : 200).json({ session: publicSessionForStaff(session), created });
+    }),
+  );
+
+  async function resolveSession(req: Request) {
+    const session = await store.getSession(req.params.id);
+    if (!session || session.restaurantId !== req.staff!.restaurantId) {
+      throw notFound('Session');
+    }
+    return session;
+  }
+
+  // Approve a waiting phone (or open a 5-minute join window).
+  router.post(
+    '/sessions/:id/allow-device',
+    requireRole('waiter', 'cashier', 'admin'),
+    asyncHandler(async (req, res) => {
+      const session = await resolveSession(req);
+      const updated = await store.approveDeviceJoin(session.id);
+      if (!updated) throw conflict('Session is already closed');
+      realtime.emitToTable(session.tableId, 'device:approved', { sessionId: session.id });
+      realtime.emitToRestaurant(session.restaurantId, 'device:approved', {
+        tableId: session.tableId,
+        sessionId: session.id,
+      });
+      res.json({ session: publicSessionForStaff(updated) });
+    }),
+  );
+
+  router.post(
+    '/sessions/:id/regenerate-pin',
+    requireRole('waiter', 'cashier', 'admin'),
+    asyncHandler(async (req, res) => {
+      const session = await resolveSession(req);
+      const updated = await store.regenerateSessionPin(session.id);
+      if (!updated) throw conflict('Session is already closed');
+      res.json({ session: publicSessionForStaff(updated) });
+    }),
+  );
+
+  // Instantly close/kick a (fake) session and free the table.
+  router.post(
+    '/sessions/:id/close',
+    requireRole('waiter', 'cashier', 'admin'),
+    asyncHandler(async (req, res) => {
+      const session = await resolveSession(req);
+      const result = await store.closeSession(session.id);
+      if (!result) throw conflict('Session is already closed');
+      for (const orderId of result.cancelledOrderIds) {
+        const order = await store.getOrder(orderId);
+        if (order) {
+          realtime.emitToRestaurant(session.restaurantId, 'order:updated', publicOrder(order));
+          realtime.emitToTable(session.tableId, 'order:updated', publicOrder(order));
+        }
+      }
+      realtime.emitToRestaurant(session.restaurantId, 'session:closed', {
+        tableId: session.tableId,
+        sessionId: session.id,
+      });
+      realtime.emitToTable(session.tableId, 'session:closed', { sessionId: session.id });
+      res.json({
+        session: publicSessionForStaff(result.session),
+        cancelledOrderIds: result.cancelledOrderIds,
+      });
     }),
   );
 
@@ -205,14 +311,14 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
     '/kitchen/queue',
     requireRole('kitchen', 'waiter', 'cashier', 'admin'),
     asyncHandler(async (req, res) => {
-      res.json({ orders: await store.listKitchenQueue(req.staff!.restaurantId) });
+      res.json({ orders: (await store.listKitchenQueue(req.staff!.restaurantId)).map(publicOrder) });
     }),
   );
 
   router.get(
     '/orders/active',
     asyncHandler(async (req, res) => {
-      res.json({ orders: await store.listActiveOrders(req.staff!.restaurantId) });
+      res.json({ orders: (await store.listActiveOrders(req.staff!.restaurantId)).map(publicOrder) });
     }),
   );
 
@@ -234,7 +340,7 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
         throw conflict(`Order cannot move from ${order.status} to ${target}`);
       }
 
-      const updated = await store.updateOrderStatus(order.id, target);
+      const updated = publicOrder(await store.updateOrderStatus(order.id, target));
       realtime.emitToRestaurant(order.restaurantId, 'order:updated', updated);
       realtime.emitToTable(order.tableId, 'order:updated', updated);
       res.json({ order: updated });

@@ -18,6 +18,12 @@ export interface Restaurant {
   name: string;
   /** GST rate in basis points, e.g. 500 = 5%. Split evenly into CGST + SGST. */
   gstRateBps: number;
+  /**
+   * Optional Table PIN mode (admin toggle, default off). When on, staff
+   * open the table and tell the guest a 4-digit session PIN; the guest
+   * enters it once to bind their phone to the session.
+   */
+  pinModeEnabled: boolean;
   createdAt: Date;
 }
 
@@ -62,6 +68,20 @@ export interface TableSession {
   status: SessionStatus;
   openedAt: Date;
   closedAt: Date | null;
+  /**
+   * Anti-mischief session lock: SHA-256 hashes of guest device tokens
+   * allowed to order in this session. The first device to order binds
+   * itself; a different phone scanning the same QR cannot order until
+   * staff approve it (or it enters the session PIN). Hashes only —
+   * raw device tokens are never stored or returned.
+   */
+  deviceTokenHashes: string[];
+  /** Devices that tried to order and are waiting for staff approval. */
+  pendingDeviceTokenHashes: string[];
+  /** Staff "allow new device" window: new devices may join until then. */
+  joinWindowUntil: Date | null;
+  /** 4-digit PIN for this session only; regenerated every session. */
+  pin: string | null;
 }
 
 export interface OrderItem {
@@ -82,6 +102,12 @@ export interface Order {
   tableId: string;
   status: OrderStatus;
   items: OrderItem[];
+  /** First order of a table session — kitchen verifies the table before Accept. */
+  isFirstInSession: boolean;
+  /** Guest-generated idempotency key; a retry/double-tap returns this order. */
+  clientOrderId: string | null;
+  /** Internal: hash of the ordering device. Never serialised to clients. */
+  deviceTokenHash: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
