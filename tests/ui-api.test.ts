@@ -51,7 +51,7 @@ describe('browser pages', () => {
   it('serves landing, guest and staff pages', async () => {
     const landing = await request(app).get('/');
     expect(landing.status).toBe(200);
-    expect(landing.text).toContain('Paper KOTs, retired.');
+    expect(landing.text).toContain('Paper KOTs, <span class="grad">retired.</span>');
 
     const guest = await request(app).get(`/t/${qrToken}`);
     expect(guest.status).toBe(200);

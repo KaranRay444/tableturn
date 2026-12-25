@@ -240,6 +240,27 @@
     </article>`;
   }
 
+  function dashHead(title, sub) {
+    const occupied = tables.filter((t) => t.session).length;
+    const active = orders.filter((o) => ['placed', 'accepted', 'preparing'].includes(o.status)).length;
+    const ready = orders.filter((o) => o.status === 'ready').length;
+    const running = tables.reduce((s, t) => s + (t.bill ? t.bill.totalPaise : t.runningTotalPaise || 0), 0);
+    return `
+      <section class="dash-hero">
+        <img src="/img/hero-thali.svg" alt="" />
+        <div class="dash-hero-copy">
+          <span class="hero-pill small-pill">● ${TT.esc(restaurantName)} · live</span>
+          <h2>${title}</h2><p>${sub}</p>
+        </div>
+      </section>
+      <div class="stat-grid dash-stats">
+        <div class="card stat-card stat-orange"><div class="stat-ico">▦</div><div class="value num">${occupied}/${tables.length}</div><div class="label">Tables occupied</div></div>
+        <div class="card stat-card stat-teal"><div class="stat-ico">♨</div><div class="value num">${active}</div><div class="label">Orders in kitchen</div></div>
+        <div class="card stat-card stat-green"><div class="stat-ico">✓</div><div class="value num">${ready}</div><div class="label">Ready to serve</div></div>
+        <div class="card stat-card stat-violet"><div class="stat-ico">₹</div><div class="value num">${TT.money(running)}</div><div class="label">Running total (floor)</div></div>
+      </div>`;
+  }
+
   function renderKitchen() {
     const columns = [
       ['placed', 'New'],
@@ -248,7 +269,8 @@
       ['ready', 'Ready to serve'],
     ];
     $('view-slot').innerHTML = `
-      <h2 class="section-title">Kitchen board</h2>
+      ${dashHead('Kitchen board', 'Order aate hi yahan — Accept, prepare, ready.')}
+      <h2 class="section-title">Live KOT board</h2>
       <div class="kot-board">
         ${columns
           .map(([status, label]) => {
@@ -295,6 +317,7 @@
 
   function renderFloor() {
     $('view-slot').innerHTML = `
+      ${dashHead('Floor & billing', 'Table tap karo — orders, bill aur payment sab andar.')}
       <h2 class="section-title">Tables</h2>
       <div class="floor-grid">
         ${tables
@@ -304,8 +327,8 @@
             const inFlight = table.orders.filter((o) =>
               ['placed', 'accepted', 'preparing'].includes(o.status),
             ).length;
-            return `<button type="button" class="card table-card" data-table="${table.id}">
-              <div class="head"><span class="label">${TT.esc(table.label)}</span>${state.chip}</div>
+            return `<button type="button" class="card table-card is-${state.key}${ready ? ' has-ready' : ''}" data-table="${table.id}">
+              <div class="head"><span class="label"><span class="table-ico" aria-hidden="true">▦</span>${TT.esc(table.label)}</span>${state.chip}</div>
               ${
                 table.session
                   ? `<div class="stats"><span>Seated</span><span class="num">${TT.elapsed(table.session.openedAt)}</span></div>
@@ -483,8 +506,9 @@
 
   async function renderSummary() {
     $('view-slot').innerHTML = `
+      ${dashHead('Day summary', 'Din bhar ka hisaab — revenue, GST, item-wise sales.')}
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
-        <h2 class="section-title" style="margin:0">Day summary</h2>
+        <h2 class="section-title" style="margin:0">Report date</h2>
         <input type="date" id="summary-date" value="${summaryDate}"
           style="padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:var(--surface)" />
       </div>
@@ -570,6 +594,7 @@
     if (view !== 'admin') return;
 
     $('view-slot').innerHTML = `
+      ${dashHead('Admin', 'Table QR print karo, menu aur price yahin se badlo.')}
       <div class="two-col">
         <section>
           <h2 class="section-title">Tables &amp; QR codes</h2>
@@ -608,6 +633,7 @@
             ${menu
               .map(
                 (item) => `<div class="card menu-admin-row ${item.isAvailable ? '' : 'unavailable'}">
+                  <img class="admin-thumb" src="${TT.dishImg(item)}" alt="" loading="lazy" />
                   <div class="info">
                     <div class="name">${item.isVeg ? '<span class="mark veg"><span></span></span>' : '<span class="mark nonveg"><span></span></span>'}${TT.esc(item.name)}</div>
                     <div class="muted small">${TT.esc(item.category)}${item.prepMinutes ? ` · ${item.prepMinutes} min` : ''}${item.spiceLevel ? ` · spice ${item.spiceLevel}/3` : ''}</div>

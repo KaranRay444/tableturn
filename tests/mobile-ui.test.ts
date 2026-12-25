@@ -14,6 +14,25 @@ describe('mobile UI: zoom disabled + navigation guards', () => {
     });
   }
 
+  it('rich mix redesign: hero, dish cards, specials, bottom nav, local images only', () => {
+    const index = readFileSync(join(pub, 'index.html'), 'utf8');
+    const guest = readFileSync(join(pub, 'guest.html'), 'utf8');
+    const guestJs = readFileSync(join(pub, 'js', 'guest.js'), 'utf8');
+    const commonJs = readFileSync(join(pub, 'js', 'common.js'), 'utf8');
+    expect(index).toContain('/img/hero-thali.svg');
+    expect(index).toContain('preview-grid');
+    expect(index).toContain('feature-grid');
+    expect(guest).toContain('guest-hero');
+    expect(guest).toContain('bottom-nav');
+    expect(guestJs).toContain('renderSpecial');
+    expect(guestJs).toContain('dish-thumb');
+    expect(commonJs).toContain('dishImg');
+    // no hotlinked imagery anywhere in pages
+    for (const html of [index, guest]) {
+      expect(html).not.toMatch(/<img[^>]+src="https?:\/\//);
+    }
+  });
+
   it('css prevents input-focus zoom, horizontal scroll and small tap targets', () => {
     const css = readFileSync(join(pub, 'css', 'app.css'), 'utf8');
     expect(css).toContain('overflow-x:clip');

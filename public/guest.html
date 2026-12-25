@@ -10,7 +10,7 @@
 <body>
 <header class="topbar">
   <div class="topbar-inner">
-    <div class="brand">Table<span class="dot">Turn</span></div>
+    <div class="brand"><span class="brand-mark" aria-hidden="true">T</span>Table<span class="dot">Turn</span></div>
     <div class="spacer"></div>
     <span class="conn" id="conn"><span class="lamp"></span><span id="conn-text">Connecting</span></span>
   </div>
@@ -18,16 +18,26 @@
 
 <main class="guest-wrap" id="app">
   <div id="loading" aria-label="Loading menu">
-    <div class="skel skel-head"></div>
+    <div class="skel skel-hero"></div>
     <div class="skel skel-card"></div>
     <div class="skel skel-card"></div>
     <div class="skel skel-card"></div>
     <div class="skel skel-card"></div>
   </div>
   <div id="content" class="hidden">
-    <div class="guest-head">
-      <h1 id="restaurant-name">Restaurant</h1>
-      <div class="sub" id="table-sub">Table</div>
+    <div class="guest-hero">
+      <img src="/img/hero-thali.svg" alt="" fetchpriority="high" />
+      <div class="guest-hero-shade"></div>
+      <div class="guest-hero-copy">
+        <span class="hero-pill small-pill">● Table par baithe-baithe order</span>
+        <h1 id="restaurant-name">Restaurant</h1>
+        <div class="sub" id="table-sub">Table</div>
+        <div class="guest-hero-meta">
+          <span class="meta-chip">★ 4.8 rated</span>
+          <span class="meta-chip">♨ Fresh from kitchen</span>
+          <span class="meta-chip">₹ GST bill</span>
+        </div>
+      </div>
     </div>
 
     <div id="banner"></div>
@@ -35,8 +45,11 @@
     <div id="orders-slot"></div>
 
     <div class="menu-tools">
-      <input id="menu-search" type="search" placeholder="Search the menu…" autocomplete="off"
-        aria-label="Search the menu" />
+      <label class="search-box">
+        <span aria-hidden="true">⌕</span>
+        <input id="menu-search" type="search" placeholder="Search biryani, dosa, chai…" autocomplete="off"
+          aria-label="Search the menu" />
+      </label>
       <label class="veg-toggle" title="Show vegetarian items only">
         <span class="veg-dot" aria-hidden="true"></span> Veg only
         <span class="switch">
@@ -45,8 +58,15 @@
         </span>
       </label>
     </div>
+
+    <div id="special-slot"></div>
     <nav class="cat-bar" id="cat-bar" aria-label="Menu categories"></nav>
     <div id="menu-slot"></div>
+
+    <footer class="guest-foot">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">T</span>Table<span class="dot">Turn</span></div>
+      <p>Scan karke order karo — kitchen tak seedha, bina waiter ko bulaye.</p>
+    </footer>
   </div>
   <div id="fatal" class="hidden"></div>
 </main>
@@ -55,6 +75,12 @@
   <span id="cart-bar-label">View cart</span>
   <span class="total num" id="cart-bar-total"></span>
 </button>
+
+<nav class="bottom-nav" aria-label="Guest">
+  <button type="button" class="bnav active" data-nav="menu"><span>▦</span>Menu</button>
+  <button type="button" class="bnav" data-nav="orders"><span>♨</span>Orders</button>
+  <button type="button" class="bnav" data-nav="cart"><span>🛒</span>Cart <em id="bnav-cart-count" class="hidden">0</em></button>
+</nav>
 
 <div id="sheet-slot"></div>
 

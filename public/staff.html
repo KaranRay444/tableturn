@@ -10,7 +10,7 @@
 <body>
 <header class="topbar">
   <div class="topbar-inner">
-    <div class="brand">Table<span class="dot">Turn</span></div>
+    <div class="brand"><span class="brand-mark" aria-hidden="true">T</span>Table<span class="dot">Turn</span></div>
     <nav class="tabs hidden" id="tabs" aria-label="Staff views"></nav>
     <div class="spacer"></div>
     <span class="conn hidden" id="conn"><span class="lamp"></span><span id="conn-text">Connecting</span></span>
@@ -22,8 +22,14 @@
 <main id="app">
   <div class="login-wrap" id="login-view">
     <section class="card login-card">
-      <h1>Staff login</h1>
-      <p class="muted" style="margin:0 0 20px">Kitchen, floor and billing in one place.</p>
+      <div class="login-hero">
+        <img src="/img/hero-thali.jpg" alt="" />
+        <div class="login-hero-copy">
+          <span class="hero-pill small-pill">● Restaurant staff</span>
+          <h1>Staff login</h1>
+          <p>Kitchen, floor and billing — sab ek jagah.</p>
+        </div>
+      </div>
       <div class="form-error hidden" id="login-error"></div>
       <form id="login-form">
         <div class="field">

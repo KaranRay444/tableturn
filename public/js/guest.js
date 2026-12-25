@@ -71,6 +71,7 @@
     renderBanner();
     renderBill();
     renderOrders();
+    renderSpecial();
     renderMenu();
     renderCartBar();
   }
@@ -243,16 +244,75 @@
     return [...new Set(visibleMenu().map((m) => m.category))];
   }
 
+  const CAT_ICON = {
+    'South Indian': '◎', Main: '♨', Breads: '◍',
+    Chinese: '≋', Beverages: '☕', Desserts: '✿',
+  };
+
+  function controlHtml(item, blocked) {
+    const qty = cart.get(item.id)?.quantity || 0;
+    if (blocked) return '';
+    return qty === 0
+      ? `<button type="button" class="add-btn" data-add="${item.id}">Add +</button>`
+      : `<span class="stepper">
+           <button type="button" data-dec="${item.id}" aria-label="Remove one">−</button>
+           <span class="qty num">${qty}</span>
+           <button type="button" data-inc="${item.id}" aria-label="Add one">+</button>
+         </span>`;
+  }
+
+  function bindControls(root) {
+    root.querySelectorAll('[data-add],[data-inc]').forEach((btn) =>
+      btn.addEventListener('click', () => changeQty(btn.dataset.add || btn.dataset.inc, 1)),
+    );
+    root.querySelectorAll('[data-dec]').forEach((btn) =>
+      btn.addEventListener('click', () => changeQty(btn.dataset.dec, -1)),
+    );
+  }
+
+  /* Today's Special: priciest mains first — horizontal photo cards. */
+  function renderSpecial() {
+    const slot = $('special-slot');
+    if (!slot) return;
+    if (searchQuery.trim() || vegOnly) { slot.innerHTML = ''; return; }
+    const picks = [...state.menu]
+      .sort((a, b) => b.pricePaise - a.pricePaise)
+      .slice(0, 5);
+    if (!picks.length) { slot.innerHTML = ''; return; }
+    const blocked = orderingBlocked();
+    slot.innerHTML = `
+      <div class="special-head">
+        <h2>★ Today's Special</h2><span>chef ke favourite</span>
+      </div>
+      <div class="special-row">
+        ${picks.map((item) => `
+          <article class="special-card">
+            <img src="${TT.dishImg(item)}" alt="${TT.esc(item.name)}" loading="lazy" />
+            <span class="dish-badge">★ ${TT.dishRating(item)}</span>
+            <div class="special-body">
+              <div class="dish-name">${badgesHtml(item)}${TT.esc(item.name)}</div>
+              <div class="dish-foot">
+                <strong class="num">${TT.money(item.pricePaise)}</strong>
+                ${controlHtml(item, blocked)}
+              </div>
+            </div>
+          </article>`).join('')}
+      </div>`;
+    bindControls(slot);
+  }
+
   function renderMenu() {
     const cats = categories();
     $('cat-bar').innerHTML = cats
       .map(
-        (c) =>
-          `<button type="button" class="cat-chip" data-cat="${TT.esc(c)}">${TT.esc(c)}</button>`,
+        (c, i) =>
+          `<button type="button" class="cat-chip${i === 0 ? ' active' : ''}" data-cat="${TT.esc(c)}"><span aria-hidden="true">${CAT_ICON[c] || '✦'}</span>${TT.esc(c)}</button>`,
       )
       .join('');
     $('cat-bar').querySelectorAll('.cat-chip').forEach((chip) => {
       chip.addEventListener('click', () => {
+        $('cat-bar').querySelectorAll('.cat-chip').forEach((c) => c.classList.remove('active'));
+        chip.classList.add('active');
         document
           .getElementById(`cat-${CSS.escape(chip.dataset.cat)}`)
           ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -268,38 +328,28 @@
     $('menu-slot').innerHTML = cats
       .map((cat) => {
         const items = visibleMenu().filter((m) => m.category === cat);
-        return `<h2 class="section-title menu-cat" id="cat-${TT.esc(cat)}">${TT.esc(cat)}</h2>` +
+        return `<h2 class="section-title menu-cat" id="cat-${TT.esc(cat)}"><span class="cat-ico" aria-hidden="true">${CAT_ICON[cat] || '✦'}</span>${TT.esc(cat)}<span class="cat-count">${items.length}</span></h2>` +
           items
-            .map((item) => {
-              const qty = cart.get(item.id)?.quantity || 0;
-              const control = blocked
-                ? ''
-                : qty === 0
-                  ? `<button type="button" class="add-btn" data-add="${item.id}">Add</button>`
-                  : `<span class="stepper">
-                       <button type="button" data-dec="${item.id}" aria-label="Remove one">−</button>
-                       <span class="qty num">${qty}</span>
-                       <button type="button" data-inc="${item.id}" aria-label="Add one">+</button>
-                     </span>`;
-              return `<article class="card menu-item">
+            .map((item) => `
+              <article class="card menu-item">
+                <div class="dish-thumb">
+                  <img src="${TT.dishImg(item)}" alt="${TT.esc(item.name)}" loading="lazy" />
+                  <span class="dish-badge">★ ${TT.dishRating(item)}</span>
+                </div>
                 <div class="info">
                   <div class="name">${badgesHtml(item)}${TT.esc(item.name)}</div>
                   ${item.description ? `<div class="desc">${TT.esc(item.description)}</div>` : ''}
-                  <div class="price num">${TT.money(item.pricePaise)}</div>
+                  <div class="menu-foot">
+                    <span class="price num">${TT.money(item.pricePaise)}</span>
+                    ${controlHtml(item, blocked)}
+                  </div>
                 </div>
-                ${control}
-              </article>`;
-            })
+              </article>`)
             .join('');
       })
       .join('');
 
-    $('menu-slot').querySelectorAll('[data-add],[data-inc]').forEach((btn) =>
-      btn.addEventListener('click', () => changeQty(btn.dataset.add || btn.dataset.inc, 1)),
-    );
-    $('menu-slot').querySelectorAll('[data-dec]').forEach((btn) =>
-      btn.addEventListener('click', () => changeQty(btn.dataset.dec, -1)),
-    );
+    bindControls($('menu-slot'));
   }
 
   function changeQty(menuItemId, delta) {
@@ -309,6 +359,7 @@
     else cart.set(menuItemId, line);
     saveCart();
     paidBill = null;
+    renderSpecial();
     renderMenu();
     renderCartBar();
     if (!$('sheet-slot').innerHTML) return;
@@ -318,13 +369,18 @@
   function renderCartBar() {
     const bar = $('cart-bar');
     const count = cartCount();
+    const badge = $('bnav-cart-count');
+    if (badge) {
+      badge.textContent = count;
+      badge.classList.toggle('hidden', !count);
+    }
     if (!count || orderingBlocked()) {
       bar.classList.add('hidden');
       return;
     }
     bar.classList.remove('hidden');
-    $('cart-bar-label').textContent = `View cart · ${count} item${count > 1 ? 's' : ''}`;
-    $('cart-bar-total').textContent = TT.money(cartTotalPaise());
+    $('cart-bar-label').textContent = `🛒 View cart · ${count} item${count > 1 ? 's' : ''}`;
+    $('cart-bar-total').textContent = `${TT.money(cartTotalPaise())} →`;
   }
 
   function renderSheet() {
@@ -344,6 +400,7 @@
               .map(([id, line]) => {
                 const item = byId.get(id);
                 return `<div class="cart-line">
+                  <img class="cart-thumb" src="${TT.dishImg(item)}" alt="" loading="lazy" />
                   <div class="info">
                     <div><strong>${TT.esc(item.name)}</strong>
                       <span class="muted num">· ${TT.money(item.pricePaise * line.quantity)}</span></div>
@@ -416,13 +473,29 @@
   }
 
   $('cart-bar').addEventListener('click', renderSheet);
+  document.querySelectorAll('.bnav').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.bnav').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      if (btn.dataset.nav === 'cart') {
+        if (cartCount()) renderSheet();
+        else TT.toast('Cart khaali hai — kuchh delicious add karo');
+      } else if (btn.dataset.nav === 'orders') {
+        ($('orders-slot').firstElementChild || $('menu-slot'))
+          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (!state?.orders?.length) TT.toast('Abhi koi order nahi — menu se shuru karo');
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    }),
+  );
   $('menu-search').addEventListener('input', (e) => {
     searchQuery = e.target.value;
-    if (state) renderMenu();
+    if (state) { renderSpecial(); renderMenu(); }
   });
   $('veg-only').addEventListener('change', (e) => {
     vegOnly = e.target.checked;
-    if (state) renderMenu();
+    if (state) { renderSpecial(); renderMenu(); }
   });
 
   function connectSocket() {
