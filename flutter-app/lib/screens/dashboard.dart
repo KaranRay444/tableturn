@@ -67,10 +67,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading)
-      return const Center(child: CircularProgressIndicator(color: kOrange));
-    if (_error != null && _tables.isEmpty)
+    if (_loading) return const LoadingCards();
+    if (_error != null && _tables.isEmpty) {
       return ErrorState(message: _error!, onRetry: _load);
+    }
     final occupied = _tables.where((t) => t.occupied).length;
     final newOrders = _active.where((o) => o.status == 'placed').length;
     final cooking = _active
@@ -78,97 +78,140 @@ class _DashboardScreenState extends State<DashboardScreen> {
         .length;
     final ready = _active.where((o) => o.status == 'ready').length;
     final tableLabel = {for (final t in _tables) t.id: t.label};
+    final role = Api.instance.staff?.role ?? '';
 
     return RefreshIndicator(
-      color: kOrange,
+      color: kInk,
+      backgroundColor: Colors.white,
       onRefresh: _load,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+        padding: const EdgeInsets.fromLTRB(18, 14, 18, 28),
         children: [
-          Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [kOrange, Color(0xFFEA580C)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(22),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  Api.instance.restaurantName,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w900,
-                  ),
+          FadeSlideIn(
+            child: GreetingHeader(
+              title: 'Hi, ${Api.instance.restaurantName}',
+              subtitle: role.isEmpty ? 'TableTurn staff' : 'Role: $role',
+              actions: [
+                CircleIconButton(
+                  icon: Icons.notifications_none_rounded,
+                  badge: newOrders,
+                  onTap: () => widget.goTab(1),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  'Aaj ki kamai  •  ${_summary?.date ?? ''}',
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.85),
-                    fontSize: 13,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  _summary == null ? '—' : rupees(_summary!.revenuePaise),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 38,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    _pill(
-                      Icons.receipt_long,
-                      '${_summary?.billsPaid ?? 0} bills paid',
-                    ),
-                    _pill(
-                      Icons.payments_outlined,
-                      'Cash ${rupees(_summary?.cashPaise ?? 0)}',
-                    ),
-                    _pill(
-                      Icons.credit_card,
-                      'Online ${rupees(_summary?.onlinePaise ?? 0)}',
-                    ),
-                    _pill(
-                      Icons.shopping_bag_outlined,
-                      'Avg bill ${rupees(_summary?.avgBillPaise ?? 0)}',
-                    ),
-                  ],
+                const SizedBox(width: 10),
+                CircleIconButton(
+                  icon: Icons.refresh_rounded,
+                  dark: true,
+                  onTap: () => Api.instance.liveTick.value++,
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 20),
+          const FadeSlideIn(
+            index: 1,
+            child: TwoToneHeadline(black: 'Good food, ', grey: 'made fresh'),
+          ),
+          const SizedBox(height: 18),
+          FadeSlideIn(
+            index: 2,
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.payments_outlined,
+                          size: 18,
+                          color: kGreyText,
+                        ),
+                        const SizedBox(width: 7),
+                        Text(
+                          'Aaj ki kamai  •  ${_summary?.date ?? ''}',
+                          style: const TextStyle(
+                            color: kGreyText,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    if (_summary == null)
+                      const Text(
+                        '—',
+                        style: TextStyle(
+                          fontSize: 38,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: -0.8,
+                        ),
+                      )
+                    else
+                      AnimatedMoney(
+                        paise: _summary!.revenuePaise,
+                        style: const TextStyle(
+                          fontSize: 38,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: -0.8,
+                        ),
+                      ),
+                    const SizedBox(height: 14),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        _pill(
+                          Icons.receipt_long_rounded,
+                          '${_summary?.billsPaid ?? 0} bills paid',
+                        ),
+                        _pill(
+                          Icons.payments_outlined,
+                          'Cash ${rupees(_summary?.cashPaise ?? 0)}',
+                        ),
+                        _pill(
+                          Icons.credit_card_rounded,
+                          'Online ${rupees(_summary?.onlinePaise ?? 0)}',
+                        ),
+                        _pill(
+                          Icons.shopping_bag_outlined,
+                          'Avg bill ${rupees(_summary?.avgBillPaise ?? 0)}',
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
           Row(
             children: [
               Expanded(
-                child: _statCard(
-                  Icons.table_restaurant,
-                  '$occupied/${_tables.length}',
-                  'Tables occupied',
-                  kOrange,
-                  () => widget.goTab(2),
+                child: FadeSlideIn(
+                  index: 3,
+                  child: _statCard(
+                    Icons.table_restaurant_rounded,
+                    occupied,
+                    '/${_tables.length}',
+                    'Tables occupied',
+                    () => widget.goTab(2),
+                  ),
                 ),
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: _statCard(
-                  Icons.notifications_active,
-                  '$newOrders',
-                  'New orders',
-                  const Color(0xFFDC2626),
-                  () => widget.goTab(1),
+                child: FadeSlideIn(
+                  index: 4,
+                  child: _statCard(
+                    Icons.notifications_active_rounded,
+                    newOrders,
+                    '',
+                    'New orders',
+                    () => widget.goTab(1),
+                    accent: const Color(0xFFDC2626),
+                  ),
                 ),
               ),
             ],
@@ -177,38 +220,50 @@ class _DashboardScreenState extends State<DashboardScreen> {
           Row(
             children: [
               Expanded(
-                child: _statCard(
-                  Icons.soup_kitchen,
-                  '$cooking',
-                  'Kitchen me ban raha',
-                  kAmber,
-                  () => widget.goTab(1),
+                child: FadeSlideIn(
+                  index: 5,
+                  child: _statCard(
+                    Icons.soup_kitchen_rounded,
+                    cooking,
+                    '',
+                    'Kitchen me ban raha',
+                    () => widget.goTab(1),
+                    accent: kAmber,
+                  ),
                 ),
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: _statCard(
-                  Icons.room_service,
-                  '$ready',
-                  'Ready to serve',
-                  const Color(0xFF16A34A),
-                  () => widget.goTab(1),
+                child: FadeSlideIn(
+                  index: 6,
+                  child: _statCard(
+                    Icons.room_service_rounded,
+                    ready,
+                    '',
+                    'Ready to serve',
+                    () => widget.goTab(1),
+                    accent: const Color(0xFF16A34A),
+                  ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 22),
-          const Text(
-            'Live orders',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+          const SizedBox(height: 24),
+          const FadeSlideIn(
+            index: 7,
+            child: TwoToneHeadline(
+              black: 'Live orders, ',
+              grey: 'abhi ke',
+              size: 20,
+            ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           if (_active.isEmpty)
             const Card(
               child: Padding(
                 padding: EdgeInsets.all(8),
                 child: EmptyState(
-                  icon: Icons.restaurant_menu,
+                  icon: Icons.restaurant_menu_rounded,
                   title: 'Abhi koi live order nahi',
                   subtitle:
                       'Guest QR scan karke order karega to yahan live dikhega.',
@@ -216,80 +271,124 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             )
           else
-            ..._active
-                .take(8)
-                .map(
-                  (o) => Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
+            ..._active.take(8).toList().asMap().entries.map((e) {
+              final o = e.value;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: FadeSlideIn(
+                  index: e.key,
+                  child: PressScale(
+                    onTap: () => widget.goTab(1),
                     child: Card(
-                      child: ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor: statusColor(o.status)
-                              .withValues(alpha: 0.15),
-                          child: Text(
-                            tableLabel[o.tableId] ?? '?',
-                            style: TextStyle(
-                              color: statusColor(o.status),
-                              fontWeight: FontWeight.w800,
-                              fontSize: 12,
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 48,
+                              height: 48,
+                              decoration: BoxDecoration(
+                                color: statusColor(
+                                  o.status,
+                                ).withValues(alpha: 0.12),
+                                shape: BoxShape.circle,
+                              ),
+                              child: Center(
+                                child: Text(
+                                  tableLabel[o.tableId] ?? '?',
+                                  style: TextStyle(
+                                    color: statusColor(o.status),
+                                    fontWeight: FontWeight.w900,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                              ),
                             ),
-                          ),
+                            const SizedBox(width: 13),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    o.items
+                                        .map((i) => '${i.quantity}× ${i.name}')
+                                        .join(', '),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 14.5,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    '${timeAgo(o.createdAt)}  •  ${rupees(o.totalPaise)}',
+                                    style: const TextStyle(
+                                      color: kGreyText,
+                                      fontSize: 12.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            StatusChip(status: o.status),
+                          ],
                         ),
-                        title: Text(
-                          o.items
-                              .map((i) => '${i.quantity}× ${i.name}')
-                              .join(', '),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        subtitle: Text(
-                          '${timeAgo(o.createdAt)}  •  ${rupees(o.totalPaise)}',
-                        ),
-                        trailing: StatusChip(status: o.status),
-                        onTap: () => widget.goTab(1),
                       ),
                     ),
                   ),
                 ),
+              );
+            }),
           if (_summary != null && _summary!.topItems.isNotEmpty) ...[
-            const SizedBox(height: 14),
-            const Text(
-              'Aaj ke top items',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+            const SizedBox(height: 16),
+            const TwoToneHeadline(
+              black: 'Aaj ke top items, ',
+              grey: 'best sellers',
+              size: 20,
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
             Card(
               child: Column(
-                children: _summary!.topItems
-                    .asMap()
-                    .entries
-                    .map(
-                      (e) => ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor: kOrange.withValues(alpha: 0.12),
-                          child: Text(
-                            '${e.key + 1}',
-                            style: const TextStyle(
-                              color: kOrange,
-                              fontWeight: FontWeight.w800,
-                            ),
+                children: _summary!.topItems.asMap().entries.map((e) {
+                  final name = e.value['name'] as String;
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 10, 16, 10),
+                    child: Row(
+                      children: [
+                        FoodVisual(name: name, category: '', size: 46),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                name,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                '${e.value['quantity']} sold',
+                                style: const TextStyle(
+                                  color: kGreyText,
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        title: Text(
-                          e.value['name'] as String,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                        subtitle: Text('${e.value['quantity']} sold'),
-                        trailing: Text(
+                        Text(
                           rupees(
                             ((e.value['revenuePaise'] as num?) ?? 0).toInt(),
                           ),
-                          style: const TextStyle(fontWeight: FontWeight.w800),
+                          style: const TextStyle(fontWeight: FontWeight.w900),
                         ),
-                      ),
-                    )
-                    .toList(),
+                      ],
+                    ),
+                  );
+                }).toList(),
               ),
             ),
           ],
@@ -299,23 +398,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _pill(IconData icon, String text) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
     decoration: BoxDecoration(
-      color: Colors.white.withValues(alpha: 0.2),
-      borderRadius: BorderRadius.circular(20),
+      color: kCream,
+      borderRadius: BorderRadius.circular(999),
     ),
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 15, color: Colors.white),
+        Icon(icon, size: 15, color: kInk),
         const SizedBox(width: 6),
         Text(
           text,
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-          ),
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
         ),
       ],
     ),
@@ -323,35 +418,63 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Widget _statCard(
     IconData icon,
-    String value,
+    int value,
+    String suffix,
     String label,
-    Color color,
-    VoidCallback onTap,
-  ) => Card(
-    child: InkWell(
-      borderRadius: BorderRadius.circular(18),
-      onTap: onTap,
+    VoidCallback onTap, {
+    Color accent = kInk,
+  }) => PressScale(
+    onTap: onTap,
+    child: Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Container(
-              padding: const EdgeInsets.all(9),
+              width: 44,
+              height: 44,
               decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(12),
+                color: accent == kInk
+                    ? kInk
+                    : accent.withValues(alpha: 0.13),
+                shape: BoxShape.circle,
               ),
-              child: Icon(icon, color: color, size: 22),
+              child: Icon(
+                icon,
+                color: accent == kInk ? Colors.white : accent,
+                size: 22,
+              ),
             ),
-            const SizedBox(height: 12),
-            Text(
-              value,
-              style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900),
+            const SizedBox(height: 13),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                AnimatedCount(
+                  value: value,
+                  format: (v) => '$v',
+                  style: const TextStyle(
+                    fontSize: 27,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: -0.5,
+                  ),
+                ),
+                if (suffix.isNotEmpty)
+                  Text(
+                    suffix,
+                    style: const TextStyle(
+                      color: kGreyText,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+              ],
             ),
+            const SizedBox(height: 2),
             Text(
               label,
-              style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
+              style: const TextStyle(color: kGreyText, fontSize: 12.5),
             ),
           ],
         ),

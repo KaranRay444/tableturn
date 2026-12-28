@@ -17,6 +17,8 @@ class _MenuScreenState extends State<MenuScreen> {
   bool _loading = true;
   String _query = '';
   String? _category;
+  bool _onlyAvailable = false;
+  final Set<String> _favourites = {};
 
   @override
   void initState() {
@@ -34,11 +36,12 @@ class _MenuScreenState extends State<MenuScreen> {
         _loading = false;
       });
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           _error = e.toString();
           _loading = false;
         });
+      }
     }
   }
 
@@ -78,95 +81,197 @@ class _MenuScreenState extends State<MenuScreen> {
     );
     final category = TextEditingController(text: item?.category ?? 'Main');
     bool isVeg = item?.isVeg ?? true;
+    final categories = _items.map((i) => i.category).toSet().toList()..sort();
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheet) => Padding(
-          padding: EdgeInsets.fromLTRB(
-            20,
-            20,
-            20,
-            MediaQuery.of(ctx).viewInsets.bottom + 24,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                item == null ? 'Naya item add karo' : 'Item edit karo',
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: name,
-                decoration: const InputDecoration(labelText: 'Item name'),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: desc,
-                decoration: const InputDecoration(
-                  labelText: 'Description (optional)',
-                ),
-              ),
-              const SizedBox(height: 12),
-              Row(
+        builder: (ctx, setSheet) {
+          final pricePaise =
+              ((double.tryParse(price.text.trim()) ?? 0) * 100).round();
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              22,
+              14,
+              22,
+              MediaQuery.of(ctx).viewInsets.bottom + 24,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(
-                    child: TextField(
-                      controller: price,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Price ₹',
-                        prefixText: '₹ ',
+                  Center(
+                    child: Container(
+                      width: 44,
+                      height: 5,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE4DCCB),
+                        borderRadius: BorderRadius.circular(999),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TextField(
-                      controller: category,
-                      decoration: const InputDecoration(labelText: 'Category'),
+                  const SizedBox(height: 18),
+                  Center(
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween<double>(begin: 0.6, end: 1),
+                      duration: const Duration(milliseconds: 500),
+                      curve: Curves.elasticOut,
+                      builder: (_, s, child) =>
+                          Transform.scale(scale: s, child: child),
+                      child: FoodVisual(
+                        name: name.text.isEmpty ? 'dish' : name.text,
+                        category: category.text,
+                        size: 104,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  TwoToneHeadline(
+                    black: item == null ? 'Pick your plate, ' : 'Item edit, ',
+                    grey: item == null ? 'naya item' : 'details badlo',
+                    size: 22,
+                  ),
+                  const SizedBox(height: 18),
+                  TextField(
+                    controller: name,
+                    onChanged: (_) => setSheet(() {}),
+                    decoration: const InputDecoration(hintText: 'Item name'),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: desc,
+                    decoration: const InputDecoration(
+                      hintText: 'Description (optional)',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: price,
+                          keyboardType: TextInputType.number,
+                          onChanged: (_) => setSheet(() {}),
+                          decoration: const InputDecoration(
+                            hintText: 'Price',
+                            prefixText: '₹ ',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TextField(
+                          controller: category,
+                          decoration: const InputDecoration(
+                            hintText: 'Category',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (categories.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    const Text(
+                      'Category chuno',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(height: 9),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: categories.map((c) {
+                        final selected = category.text == c;
+                        return PressScale(
+                          onTap: () => setSheet(() => category.text = c),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 280),
+                            curve: Curves.easeOutCubic,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 15,
+                              vertical: 9,
+                            ),
+                            decoration: BoxDecoration(
+                              color: selected ? kInk : kCream,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              c,
+                              style: TextStyle(
+                                color: selected ? Colors.white : kInk,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _vegChip(
+                          label: 'Veg',
+                          isVeg: true,
+                          selected: isVeg,
+                          onTap: () => setSheet(() => isVeg = true),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _vegChip(
+                          label: 'Non-veg',
+                          isVeg: false,
+                          selected: !isVeg,
+                          onTap: () => setSheet(() => isVeg = false),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                  PressScale(
+                    child: FilledButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(item == null ? 'Add karo' : 'Save karo'),
+                          const SizedBox(width: 10),
+                          AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 250),
+                            transitionBuilder: (child, anim) =>
+                                ScaleTransition(scale: anim, child: child),
+                            child: Text(
+                              pricePaise > 0 ? rupees(pricePaise) : '₹0',
+                              key: ValueKey(pricePaise),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Row(
-                  children: [
-                    VegDot(isVeg: isVeg),
-                    const SizedBox(width: 10),
-                    Text(isVeg ? 'Veg' : 'Non-veg'),
-                  ],
-                ),
-                value: isVeg,
-                activeColor: const Color(0xFF16A34A),
-                onChanged: (v) => setSheet(() => isVeg = v),
-              ),
-              const SizedBox(height: 12),
-              FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: Text(item == null ? 'Add karo' : 'Save karo'),
-              ),
-            ],
-          ),
-        ),
+            ),
+          );
+        },
       ),
     );
     if (saved != true) return;
     final pricePaise = ((double.tryParse(price.text.trim()) ?? 0) * 100)
         .round();
     if (name.text.trim().isEmpty || pricePaise <= 0) {
-      if (mounted)
+      if (mounted) {
         showSnack(context, 'Name aur sahi price bharo.', error: true);
+      }
       return;
     }
     final body = {
@@ -183,23 +288,63 @@ class _MenuScreenState extends State<MenuScreen> {
         await Api.instance.updateMenuItem(item.id, body);
       }
       await _load();
-      if (mounted) showSnack(context, 'Menu update ho gaya.');
+      if (mounted) {
+        await showSuccessBox(
+          context,
+          title: 'Added to your menu',
+          subtitle: '${name.text.trim()}  •  ${rupees(pricePaise)}',
+        );
+      }
     } catch (e) {
       if (mounted) showSnack(context, e.toString(), error: true);
     }
   }
 
+  Widget _vegChip({
+    required String label,
+    required bool isVeg,
+    required bool selected,
+    required VoidCallback onTap,
+  }) => PressScale(
+    onTap: onTap,
+    child: AnimatedContainer(
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+      padding: const EdgeInsets.symmetric(vertical: 13),
+      decoration: BoxDecoration(
+        color: selected ? kInk : kCream,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          VegDot(isVeg: isVeg),
+          const SizedBox(width: 8),
+          Text(
+            label,
+            style: TextStyle(
+              color: selected ? Colors.white : kInk,
+              fontWeight: FontWeight.w800,
+              fontSize: 13.5,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
-    if (_loading)
-      return const Center(child: CircularProgressIndicator(color: kOrange));
-    if (_error != null && _items.isEmpty)
+    if (_loading) return const LoadingCards();
+    if (_error != null && _items.isEmpty) {
       return ErrorState(message: _error!, onRetry: _load);
+    }
     final categories = _items.map((i) => i.category).toSet().toList()..sort();
     final filtered = _items
         .where(
           (i) =>
               (_category == null || i.category == _category) &&
+              (!_onlyAvailable || i.isAvailable) &&
               i.name.toLowerCase().contains(_query.toLowerCase()),
         )
         .toList();
@@ -210,135 +355,372 @@ class _MenuScreenState extends State<MenuScreen> {
       floatingActionButton: isAdmin
           ? FloatingActionButton.extended(
               onPressed: () => _edit(),
-              backgroundColor: kOrange,
-              foregroundColor: Colors.white,
-              icon: const Icon(Icons.add),
-              label: const Text('Item'),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text(
+                'Item',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
             )
           : null,
       body: RefreshIndicator(
-        color: kOrange,
+        color: kInk,
+        backgroundColor: Colors.white,
         onRefresh: _load,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
-          children: [
-            TextField(
-              onChanged: (v) => setState(() => _query = v),
-              decoration: const InputDecoration(
-                hintText: 'Item search karo…',
-                prefixIcon: Icon(Icons.search),
+        child: CustomScrollView(
+          slivers: [
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
+              sliver: SliverList.list(
+                children: [
+                  FadeSlideIn(
+                    child: GreetingHeader(
+                      title: 'Menu',
+                      subtitle: '${_items.length} items  •  ${categories.length} categories',
+                      actions: [
+                        CircleIconButton(
+                          icon: Icons.refresh_rounded,
+                          dark: true,
+                          onTap: _load,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  const FadeSlideIn(
+                    index: 1,
+                    child: TwoToneHeadline(
+                      black: 'Good food, ',
+                      grey: 'made fresh',
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  FadeSlideIn(
+                    index: 2,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(color: kCardBorder),
+                            ),
+                            child: TextField(
+                              onChanged: (v) => setState(() => _query = v),
+                              decoration: const InputDecoration(
+                                hintText: 'Search the menu…',
+                                prefixIcon: Icon(
+                                  Icons.search_rounded,
+                                  color: kGreyText,
+                                ),
+                                fillColor: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        // Black circular filter button (reel signature).
+                        PressScale(
+                          onTap: () => setState(
+                            () => _onlyAvailable = !_onlyAvailable,
+                          ),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 300),
+                            curve: Curves.easeOutCubic,
+                            width: 54,
+                            height: 54,
+                            decoration: BoxDecoration(
+                              color: _onlyAvailable
+                                  ? const Color(0xFF16A34A)
+                                  : kInk,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              _onlyAvailable
+                                  ? Icons.check_rounded
+                                  : Icons.tune_rounded,
+                              color: Colors.white,
+                              size: 23,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_onlyAvailable)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 9, left: 6),
+                      child: Text(
+                        'Sirf available items dikh rahe hain',
+                        style: TextStyle(
+                          color: Color(0xFF16A34A),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 18),
+                  FadeSlideIn(
+                    index: 3,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _categoryTile(
+                            label: 'All',
+                            icon: Icons.grid_view_rounded,
+                            selected: _category == null,
+                            onTap: () => setState(() => _category = null),
+                          ),
+                          ...categories.map(
+                            (c) => _categoryTile(
+                              label: c,
+                              icon: foodIconFor('', c),
+                              selected: _category == c,
+                              onTap: () => setState(() => _category = c),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                ],
               ),
             ),
-            const SizedBox(height: 12),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  ChoiceChip(
-                    label: const Text('Sab'),
-                    selected: _category == null,
-                    onSelected: (_) => setState(() => _category = null),
-                    selectedColor: kOrange.withValues(alpha: 0.18),
+            if (filtered.isEmpty)
+              const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.only(top: 50),
+                  child: EmptyState(
+                    icon: Icons.restaurant_menu_rounded,
+                    title: 'Koi item nahi mila',
+                    subtitle: 'Search ya category badal ke dekho.',
                   ),
-                  ...categories.map(
-                    (c) => Padding(
-                      padding: const EdgeInsets.only(left: 8),
-                      child: ChoiceChip(
-                        label: Text(c),
-                        selected: _category == c,
-                        onSelected: (_) => setState(() => _category = c),
-                        selectedColor: kOrange.withValues(alpha: 0.18),
+                ),
+              )
+            else
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(18, 0, 18, 100),
+                sliver: SliverGrid.builder(
+                  gridDelegate:
+                      const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 2,
+                        mainAxisSpacing: 14,
+                        crossAxisSpacing: 14,
+                        childAspectRatio: 0.68,
+                      ),
+                  itemCount: filtered.length,
+                  itemBuilder: (_, i) => FadeSlideIn(
+                    index: i % 8,
+                    child: _itemCard(filtered[i], isAdmin),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _categoryTile({
+    required String label,
+    required IconData icon,
+    required bool selected,
+    required VoidCallback onTap,
+  }) => Padding(
+    padding: const EdgeInsets.only(right: 14),
+    child: PressScale(
+      onTap: onTap,
+      child: SizedBox(
+        width: 64,
+        child: Column(
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 320),
+              curve: Curves.easeOutCubic,
+              width: 62,
+              height: 62,
+              decoration: BoxDecoration(
+                color: selected ? kInk : Colors.white,
+                borderRadius: BorderRadius.circular(20),
+                border: selected ? null : Border.all(color: kCardBorder),
+              ),
+              child: Icon(
+                icon,
+                size: 27,
+                color: selected ? Colors.white : kInk,
+              ),
+            ),
+            const SizedBox(height: 7),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
+                color: selected ? kInk : kGreyText,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Widget _itemCard(MenuItem item, bool isAdmin) {
+    final fav = _favourites.contains(item.id);
+    return PressScale(
+      onTap: isAdmin ? () => _edit(item: item) : null,
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 16, 14, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Opacity(
+                  opacity: item.isAvailable ? 1 : 0.35,
+                  child: FoodVisual(
+                    name: item.name,
+                    category: item.category,
+                    size: 84,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 13),
+              Text(
+                item.name,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 15,
+                  letterSpacing: -0.2,
+                  color: item.isAvailable ? kInk : kGreyText,
+                  decoration: item.isAvailable
+                      ? null
+                      : TextDecoration.lineThrough,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  const Icon(
+                    Icons.local_fire_department_outlined,
+                    size: 13,
+                    color: kGreyText,
+                  ),
+                  const SizedBox(width: 3),
+                  Expanded(
+                    child: Text(
+                      '${item.category}${item.prepMinutes != null ? '  •  ${item.prepMinutes} min' : ''}${(item.spiceLevel ?? 0) > 0 ? '  •  ${'🌶' * item.spiceLevel!}' : ''}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: kGreyText,
+                        fontSize: 11.5,
                       ),
                     ),
                   ),
                 ],
               ),
-            ),
-            const SizedBox(height: 14),
-            if (filtered.isEmpty)
-              const EmptyState(
-                icon: Icons.restaurant_menu,
-                title: 'Koi item nahi mila',
-                subtitle: 'Search ya category badal ke dekho.',
-              )
-            else
-              ...filtered.map(
-                (item) => Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Card(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
-                      child: Row(
-                        children: [
-                          VegDot(isVeg: item.isVeg),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  item.name,
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 15,
-                                    color: item.isAvailable
-                                        ? null
-                                        : Colors.grey,
-                                    decoration: item.isAvailable
-                                        ? null
-                                        : TextDecoration.lineThrough,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  '${item.category}  •  ${rupees(item.pricePaise)}${item.prepMinutes != null ? '  •  ${item.prepMinutes} min' : ''}${(item.spiceLevel ?? 0) > 0 ? '  •  ${'🌶' * item.spiceLevel!}' : ''}',
-                                  style: TextStyle(
-                                    color: Colors.grey.shade600,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                                if (item.description != null &&
-                                    item.description!.isNotEmpty)
-                                  Text(
-                                    item.description!,
-                                    style: TextStyle(
-                                      color: Colors.grey.shade600,
-                                      fontSize: 12,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                              ],
-                            ),
-                          ),
-                          if (isAdmin) ...[
-                            IconButton(
-                              icon: const Icon(Icons.edit_outlined, size: 20),
-                              onPressed: () => _edit(item: item),
-                            ),
-                            Switch(
-                              value: item.isAvailable,
-                              activeColor: const Color(0xFF16A34A),
-                              onChanged: (v) => _toggle(item, v),
-                            ),
-                          ] else
-                            Chip(
-                              label: Text(
-                                item.isAvailable ? 'Available' : 'Band hai',
-                              ),
-                              backgroundColor:
-                                  (item.isAvailable
-                                          ? Colors.green
-                                          : Colors.grey)
-                                      .withValues(alpha: 0.12),
-                            ),
-                        ],
+              const Spacer(),
+              Row(
+                children: [
+                  Text(
+                    rupees(item.pricePaise),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w900,
+                      fontSize: 16,
+                    ),
+                  ),
+                  const Spacer(),
+                  VegDot(isVeg: item.isVeg),
+                  const SizedBox(width: 9),
+                  GestureDetector(
+                    onTap: () => setState(() {
+                      if (fav) {
+                        _favourites.remove(item.id);
+                      } else {
+                        _favourites.add(item.id);
+                      }
+                    }),
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 320),
+                      transitionBuilder: (child, anim) =>
+                          ScaleTransition(scale: anim, child: child),
+                      child: Icon(
+                        fav
+                            ? Icons.favorite_rounded
+                            : Icons.favorite_border_rounded,
+                        key: ValueKey(fav),
+                        size: 21,
+                        color: fav ? kHeartRed : kGreyText,
                       ),
                     ),
                   ),
-                ),
+                ],
               ),
-          ],
+              const SizedBox(height: 9),
+              if (isAdmin)
+                Row(
+                  children: [
+                    Icon(
+                      Icons.edit_outlined,
+                      size: 15,
+                      color: kGreyText,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      item.isAvailable ? 'Available' : 'Band hai',
+                      style: TextStyle(
+                        color: item.isAvailable
+                            ? const Color(0xFF16A34A)
+                            : kGreyText,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const Spacer(),
+                    SizedBox(
+                      height: 28,
+                      child: Switch(
+                        value: item.isAvailable,
+                        onChanged: (v) => _toggle(item, v),
+                      ),
+                    ),
+                  ],
+                )
+              else
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: (item.isAvailable
+                            ? const Color(0xFF16A34A)
+                            : Colors.grey)
+                        .withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    item.isAvailable ? 'Available' : 'Band hai',
+                    style: TextStyle(
+                      color: item.isAvailable
+                          ? const Color(0xFF16A34A)
+                          : Colors.grey,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

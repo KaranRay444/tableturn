@@ -41,42 +41,39 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            colors: [kCharcoal, Color(0xFF431407)],
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-          ),
-        ),
-        child: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                children: [
-                  const LogoMark(size: 92),
-                  const SizedBox(height: 18),
-                  const Text(
-                    'TableTurn',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 34,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 0.3,
-                    ),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(22, 24, 22, 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const FadeSlideIn(child: LogoMark(size: 72)),
+                const SizedBox(height: 22),
+                const FadeSlideIn(
+                  index: 1,
+                  child: TwoToneHeadline(
+                    black: 'Good food, ',
+                    grey: 'made fresh',
+                    size: 32,
                   ),
-                  const SizedBox(height: 6),
-                  Text(
+                ),
+                const SizedBox(height: 8),
+                const FadeSlideIn(
+                  index: 2,
+                  child: Text(
                     'Restaurant staff app — kitchen, tables, billing',
-                    style: TextStyle(
-                      color: Colors.orange.shade100,
-                      fontSize: 14,
-                    ),
-                    textAlign: TextAlign.center,
+                    style: TextStyle(color: kGreyText, fontSize: 14),
                   ),
-                  const SizedBox(height: 32),
-                  Card(
+                ),
+                const SizedBox(height: 28),
+                FadeSlideIn(
+                  index: 3,
+                  child: Card(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(28),
+                      side: const BorderSide(color: kCardBorder),
+                    ),
                     child: Padding(
                       padding: const EdgeInsets.all(22),
                       child: Column(
@@ -87,89 +84,106 @@ class _LoginScreenState extends State<LoginScreen> {
                             style: TextStyle(
                               fontSize: 20,
                               fontWeight: FontWeight.w800,
+                              letterSpacing: -0.3,
                             ),
                           ),
                           const SizedBox(height: 4),
-                          Text(
+                          const Text(
                             'Demo: admin@tableturn.demo / demo1234',
-                            style: TextStyle(
-                              color: Colors.grey.shade600,
-                              fontSize: 13,
-                            ),
+                            style: TextStyle(color: kGreyText, fontSize: 13),
                           ),
-                          const SizedBox(height: 18),
+                          const SizedBox(height: 20),
                           TextField(
                             controller: _email,
                             keyboardType: TextInputType.emailAddress,
                             decoration: const InputDecoration(
-                              labelText: 'Email',
-                              prefixIcon: Icon(Icons.mail_outline),
+                              hintText: 'Email',
+                              prefixIcon: Icon(Icons.mail_outline_rounded),
                             ),
                           ),
-                          const SizedBox(height: 14),
+                          const SizedBox(height: 12),
                           TextField(
                             controller: _password,
                             obscureText: !_showPass,
                             onSubmitted: (_) => _login(),
                             decoration: InputDecoration(
-                              labelText: 'Password',
-                              prefixIcon: const Icon(Icons.lock_outline),
+                              hintText: 'Password',
+                              prefixIcon: const Icon(
+                                Icons.lock_outline_rounded,
+                              ),
                               suffixIcon: IconButton(
                                 icon: Icon(
                                   _showPass
-                                      ? Icons.visibility_off
-                                      : Icons.visibility,
+                                      ? Icons.visibility_off_rounded
+                                      : Icons.visibility_rounded,
                                 ),
                                 onPressed: () =>
                                     setState(() => _showPass = !_showPass),
                               ),
                             ),
                           ),
-                          if (_error != null) ...[
-                            const SizedBox(height: 14),
-                            Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: Colors.red.shade50,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Text(
-                                _error!,
-                                style: TextStyle(
-                                  color: Colors.red.shade800,
-                                  fontSize: 13,
-                                ),
+                          AnimatedSize(
+                            duration: const Duration(milliseconds: 300),
+                            curve: Curves.easeOutCubic,
+                            child: _error == null
+                                ? const SizedBox.shrink()
+                                : Padding(
+                                    padding: const EdgeInsets.only(top: 14),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 16,
+                                        vertical: 12,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFFDECEC),
+                                        borderRadius: BorderRadius.circular(18),
+                                      ),
+                                      child: Text(
+                                        _error!,
+                                        style: const TextStyle(
+                                          color: Color(0xFFB42318),
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                          ),
+                          const SizedBox(height: 20),
+                          PressScale(
+                            child: FilledButton(
+                              onPressed: _busy ? null : _login,
+                              child: AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 250),
+                                child: _busy
+                                    ? const SizedBox(
+                                        key: ValueKey('busy'),
+                                        width: 22,
+                                        height: 22,
+                                        child: CircularProgressIndicator(
+                                          color: Colors.white,
+                                          strokeWidth: 2.5,
+                                        ),
+                                      )
+                                    : const Text(
+                                        'Login karo',
+                                        key: ValueKey('login'),
+                                      ),
                               ),
                             ),
-                          ],
-                          const SizedBox(height: 20),
-                          FilledButton(
-                            onPressed: _busy ? null : _login,
-                            child: _busy
-                                ? const SizedBox(
-                                    width: 22,
-                                    height: 22,
-                                    child: CircularProgressIndicator(
-                                      color: Colors.white,
-                                      strokeWidth: 2.5,
-                                    ),
-                                  )
-                                : const Text('Login karo'),
                           ),
                         ],
                       ),
                     ),
                   ),
-                  const SizedBox(height: 16),
-                  Text(
+                ),
+                const SizedBox(height: 18),
+                Center(
+                  child: Text(
                     Api.instance.baseUrl,
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.55),
-                      fontSize: 12,
-                    ),
+                    style: const TextStyle(color: kGreyText, fontSize: 12),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),

@@ -20,6 +20,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
   bool _loading = true;
   final Set<String> _busy = {};
   Timer? _timer;
+  String _filter = 'all';
 
   @override
   void initState() {
@@ -93,8 +94,9 @@ class _KitchenScreenState extends State<KitchenScreen> {
   bool _canAdvance(Order o, String next) {
     final role = Api.instance.staff?.role;
     if (role == 'admin') return true;
-    if (['accepted', 'preparing', 'ready'].contains(next))
+    if (['accepted', 'preparing', 'ready'].contains(next)) {
       return role == 'kitchen';
+    }
     if (next == 'served') return role == 'waiter';
     return false;
   }
@@ -106,6 +108,15 @@ class _KitchenScreenState extends State<KitchenScreen> {
     try {
       await Api.instance.setOrderStatus(o.id, next);
       await _load(silent: true);
+      if (mounted && (next == 'accepted' || next == 'served')) {
+        await showSuccessBox(
+          context,
+          title: next == 'accepted'
+              ? 'Order accept ho gaya'
+              : 'Serve ho gaya',
+          subtitle: 'Table ${_labels[o.tableId] ?? ''}  •  #${o.shortId}',
+        );
+      }
     } catch (e) {
       if (mounted) showSnack(context, e.toString(), error: true);
     } finally {
@@ -142,196 +153,359 @@ class _KitchenScreenState extends State<KitchenScreen> {
     }
   }
 
+  List<Order> get _visible => switch (_filter) {
+    'new' => _orders.where((o) => o.status == 'placed').toList(),
+    'cooking' =>
+      _orders
+          .where((o) => o.status == 'accepted' || o.status == 'preparing')
+          .toList(),
+    'ready' => _orders.where((o) => o.status == 'ready').toList(),
+    _ => _orders,
+  };
+
   @override
   Widget build(BuildContext context) {
-    if (_loading)
-      return const Center(child: CircularProgressIndicator(color: kOrange));
-    if (_error != null && _orders.isEmpty)
+    if (_loading) return const LoadingCards();
+    if (_error != null && _orders.isEmpty) {
       return ErrorState(message: _error!, onRetry: _load);
-    if (_orders.isEmpty) {
-      return RefreshIndicator(
-        color: kOrange,
-        onRefresh: _load,
-        child: ListView(
-          children: const [
-            SizedBox(height: 120),
-            EmptyState(
-              icon: Icons.soup_kitchen_outlined,
-              title: 'Kitchen khaali hai',
-              subtitle: 'Naya order aate hi yahan KOT card ban jayega. Neeche kheench ke refresh bhi kar sakte ho.',
-            ),
-          ],
-        ),
-      );
     }
+    final visible = _visible;
     return RefreshIndicator(
-      color: kOrange,
+      color: kInk,
+      backgroundColor: Colors.white,
       onRefresh: _load,
-      child: ListView.builder(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-        itemCount: _orders.length,
-        itemBuilder: (_, i) {
-          final o = _orders[i];
-          final next = _nextStatus(o);
-          final isNew = o.status == 'placed';
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 14),
-            child: Card(
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
-                side: isNew
-                    ? const BorderSide(color: Color(0xFFDC2626), width: 2)
-                    : BorderSide.none,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(18, 14, 18, 28),
+        children: [
+          FadeSlideIn(
+            child: GreetingHeader(
+              title: 'Kitchen board',
+              subtitle: '${_orders.length} live order chal rahe hain',
+              actions: [
+                CircleIconButton(
+                  icon: Icons.refresh_rounded,
+                  dark: true,
+                  onTap: () => Api.instance.liveTick.value++,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+          const FadeSlideIn(
+            index: 1,
+            child: TwoToneHeadline(black: 'Fresh orders, ', grey: 'garam garam'),
+          ),
+          const SizedBox(height: 16),
+          FadeSlideIn(
+            index: 2,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _filterTile(
+                    'all',
+                    Icons.grid_view_rounded,
+                    'Sab',
+                    _orders.length,
+                  ),
+                  _filterTile(
+                    'new',
+                    Icons.notifications_active_rounded,
+                    'New',
+                    _orders.where((o) => o.status == 'placed').length,
+                  ),
+                  _filterTile(
+                    'cooking',
+                    Icons.soup_kitchen_rounded,
+                    'Ban raha',
+                    _orders
+                        .where(
+                          (o) =>
+                              o.status == 'accepted' ||
+                              o.status == 'preparing',
+                        )
+                        .length,
+                  ),
+                  _filterTile(
+                    'ready',
+                    Icons.room_service_rounded,
+                    'Ready',
+                    _orders.where((o) => o.status == 'ready').length,
+                  ),
+                ],
               ),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 7,
-                          ),
-                          decoration: BoxDecoration(
-                            color: kCharcoal,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            'Table ${_labels[o.tableId] ?? '?'}',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
+            ),
+          ),
+          const SizedBox(height: 18),
+          if (visible.isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(top: 60),
+              child: EmptyState(
+                icon: Icons.soup_kitchen_outlined,
+                title: 'Kitchen khaali hai',
+                subtitle:
+                    'Naya order aate hi yahan KOT card ban jayega. Neeche kheench ke refresh bhi kar sakte ho.',
+              ),
+            )
+          else
+            ...visible.asMap().entries.map((e) {
+              final o = e.value;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: FadeSlideIn(
+                  index: e.key,
+                  child: _orderCard(o),
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
+  /// Category-tile style filter: selected = black tile, white icon.
+  Widget _filterTile(String key, IconData icon, String label, int count) {
+    final selected = _filter == key;
+    return Padding(
+      padding: const EdgeInsets.only(right: 14),
+      child: PressScale(
+        onTap: () => setState(() => _filter = key),
+        child: Column(
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 320),
+              curve: Curves.easeOutCubic,
+              width: 62,
+              height: 62,
+              decoration: BoxDecoration(
+                color: selected ? kInk : Colors.white,
+                borderRadius: BorderRadius.circular(20),
+                border: selected
+                    ? null
+                    : Border.all(color: kCardBorder),
+              ),
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Icon(
+                    icon,
+                    size: 26,
+                    color: selected ? Colors.white : kInk,
+                  ),
+                  if (count > 0)
+                    Positioned(
+                      top: 6,
+                      right: 6,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1,
                         ),
-                        const SizedBox(width: 10),
-                        Text(
-                          '#${o.shortId}  •  ${timeAgo(o.createdAt)}',
+                        decoration: BoxDecoration(
+                          color: selected ? Colors.white : kInk,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '$count',
                           style: TextStyle(
-                            color: Colors.grey.shade600,
-                            fontSize: 13,
+                            color: selected ? kInk : Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w900,
                           ),
-                        ),
-                        const Spacer(),
-                        StatusChip(status: o.status),
-                      ],
-                    ),
-                    const Divider(height: 24),
-                    ...o.items.map(
-                      (item) => Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Container(
-                              width: 30,
-                              height: 30,
-                              decoration: BoxDecoration(
-                                color: kOrange.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Center(
-                                child: Text(
-                                  '${item.quantity}×',
-                                  style: const TextStyle(
-                                    color: kOrange,
-                                    fontWeight: FontWeight.w900,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    item.name,
-                                    style: const TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  if (item.note != null &&
-                                      item.note!.isNotEmpty)
-                                    Text(
-                                      'Note: ${item.note}',
-                                      style: TextStyle(
-                                        color: Colors.deepOrange.shade700,
-                                        fontSize: 13,
-                                        fontStyle: FontStyle.italic,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                            Text(
-                              rupees(item.totalPaise),
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
                         ),
                       ),
                     ),
-                    const Divider(height: 20),
-                    Row(
-                      children: [
-                        Text(
-                          'Total ${rupees(o.totalPaise)}',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 15,
-                          ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 7),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
+                color: selected ? kInk : kGreyText,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _orderCard(Order o) {
+    final next = _nextStatus(o);
+    final isNew = o.status == 'placed';
+    return Card(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+        side: isNew
+            ? const BorderSide(color: Color(0xFFDC2626), width: 1.6)
+            : const BorderSide(color: kCardBorder),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(17),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 13,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: kInk,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    'Table ${_labels[o.tableId] ?? '?'}',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    '#${o.shortId}  •  ${timeAgo(o.createdAt)}',
+                    style: const TextStyle(color: kGreyText, fontSize: 12.5),
+                  ),
+                ),
+                StatusChip(status: o.status),
+              ],
+            ),
+            const Divider(height: 26),
+            ...o.items.map(
+              (item) => Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    FoodVisual(name: item.name, category: '', size: 42),
+                    const SizedBox(width: 11),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: kCream,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '${item.quantity}×',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 12.5,
                         ),
-                        const Spacer(),
-                        if (o.status == 'placed' || o.status == 'accepted')
-                          TextButton(
-                            onPressed: _busy.contains(o.id)
-                                ? null
-                                : () => _cancel(o),
-                            child: const Text(
-                              'Cancel',
-                              style: TextStyle(color: Colors.red),
-                            ),
-                          ),
-                        if (next != null && _canAdvance(o, next))
-                          FilledButton.icon(
-                            onPressed: _busy.contains(o.id)
-                                ? null
-                                : () => _advance(o),
-                            icon: _busy.contains(o.id)
-                                ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(
-                                      color: Colors.white,
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : const Icon(Icons.arrow_forward, size: 18),
-                            label: Text(_nextLabel(next)),
-                          )
-                        else if (next != null)
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
                           Text(
-                            '${_nextLabel(next)} — dusra role karega',
-                            style: TextStyle(
-                              color: Colors.grey.shade600,
-                              fontSize: 12,
+                            item.name,
+                            style: const TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
-                      ],
+                          if (item.note != null && item.note!.isNotEmpty)
+                            Text(
+                              'Note: ${item.note}',
+                              style: const TextStyle(
+                                color: Color(0xFFC2410C),
+                                fontSize: 12.5,
+                                fontStyle: FontStyle.italic,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    Text(
+                      rupees(item.totalPaise),
+                      style: const TextStyle(fontWeight: FontWeight.w800),
                     ),
                   ],
                 ),
               ),
             ),
-          );
-        },
+            const Divider(height: 22),
+            Row(
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Total',
+                      style: TextStyle(color: kGreyText, fontSize: 11.5),
+                    ),
+                    AnimatedMoney(
+                      paise: o.totalPaise,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 17,
+                      ),
+                    ),
+                  ],
+                ),
+                const Spacer(),
+                if (o.status == 'placed' || o.status == 'accepted')
+                  TextButton(
+                    onPressed: _busy.contains(o.id) ? null : () => _cancel(o),
+                    child: const Text(
+                      'Cancel',
+                      style: TextStyle(color: Color(0xFFDC2626)),
+                    ),
+                  ),
+                if (next != null && _canAdvance(o, next))
+                  PressScale(
+                    child: FilledButton.icon(
+                      onPressed: _busy.contains(o.id)
+                          ? null
+                          : () => _advance(o),
+                      icon: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        child: _busy.contains(o.id)
+                            ? const SizedBox(
+                                key: ValueKey('busy'),
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  color: Colors.white,
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(
+                                Icons.arrow_forward_rounded,
+                                size: 18,
+                                key: ValueKey('go'),
+                              ),
+                      ),
+                      label: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 220),
+                        child: Text(
+                          _nextLabel(next),
+                          key: ValueKey(next),
+                        ),
+                      ),
+                    ),
+                  )
+                else if (next != null)
+                  Text(
+                    '${_nextLabel(next)} — dusra role karega',
+                    style: const TextStyle(color: kGreyText, fontSize: 12),
+                  ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -65,7 +65,7 @@ class _TablesScreenState extends State<TablesScreen> {
           controller: ctrl,
           autofocus: true,
           decoration: const InputDecoration(
-            labelText: 'Table label (jaise T9)',
+            hintText: 'Table label (jaise T9)',
           ),
         ),
         actions: [
@@ -84,11 +84,12 @@ class _TablesScreenState extends State<TablesScreen> {
     try {
       await Api.instance.createTable(label);
       await _load();
-      if (mounted)
+      if (mounted) {
         showSnack(
           context,
           'Table $label add ho gayi, QR tab me QR mil jayega.',
         );
+      }
     } catch (e) {
       if (mounted) showSnack(context, e.toString(), error: true);
     }
@@ -96,149 +97,258 @@ class _TablesScreenState extends State<TablesScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading)
-      return const Center(child: CircularProgressIndicator(color: kOrange));
-    if (_error != null && _tables.isEmpty)
+    if (_loading) return const LoadingCards();
+    if (_error != null && _tables.isEmpty) {
       return ErrorState(message: _error!, onRetry: _load);
+    }
+    final occupied = _tables.where((t) => t.occupied).length;
     return Scaffold(
       backgroundColor: Colors.transparent,
       floatingActionButton: (Api.instance.staff?.isAdmin ?? false)
           ? FloatingActionButton.extended(
               onPressed: _addTable,
-              backgroundColor: kOrange,
-              foregroundColor: Colors.white,
-              icon: const Icon(Icons.add),
-              label: const Text('Table'),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text(
+                'Table',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
             )
           : null,
       body: RefreshIndicator(
-        color: kOrange,
+        color: kInk,
+        backgroundColor: Colors.white,
         onRefresh: _load,
-        child: GridView.builder(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            mainAxisSpacing: 14,
-            crossAxisSpacing: 14,
-            childAspectRatio: 0.92,
-          ),
-          itemCount: _tables.length,
-          itemBuilder: (_, i) {
-            final t = _tables[i];
-            final live = t.liveOrders;
-            final readyCount = live.where((o) => o.status == 'ready').length;
-            return Card(
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
-                side: t.occupied
-                    ? const BorderSide(color: kOrange, width: 1.6)
-                    : BorderSide.none,
+        child: CustomScrollView(
+          slivers: [
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
+              sliver: SliverList.list(
+                children: [
+                  FadeSlideIn(
+                    child: GreetingHeader(
+                      title: 'Tables',
+                      subtitle:
+                          '$occupied occupied  •  ${_tables.length - occupied} free',
+                      actions: [
+                        CircleIconButton(
+                          icon: Icons.refresh_rounded,
+                          dark: true,
+                          onTap: () => Api.instance.liveTick.value++,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  const FadeSlideIn(
+                    index: 1,
+                    child: TwoToneHeadline(
+                      black: 'Pick a table, ',
+                      grey: 'live status',
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                ],
               ),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(18),
-                onTap: () async {
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => TableDetailScreen(tableId: t.id),
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, 100),
+              sliver: SliverGrid.builder(
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  mainAxisSpacing: 14,
+                  crossAxisSpacing: 14,
+                  childAspectRatio: 0.78,
+                ),
+                itemCount: _tables.length,
+                itemBuilder: (_, i) {
+                  final t = _tables[i];
+                  final live = t.liveOrders;
+                  final readyCount = live
+                      .where((o) => o.status == 'ready')
+                      .length;
+                  final statusColorT = t.occupied
+                      ? kOrange
+                      : const Color(0xFF16A34A);
+                  return FadeSlideIn(
+                    index: i % 8,
+                    child: PressScale(
+                      onTap: () async {
+                        await Navigator.push(
+                          context,
+                          PageRouteBuilder<void>(
+                            transitionDuration: const Duration(
+                              milliseconds: 380,
+                            ),
+                            pageBuilder: (_, __, ___) =>
+                                TableDetailScreen(tableId: t.id),
+                            transitionsBuilder: (_, anim, __, child) {
+                              final curved = CurvedAnimation(
+                                parent: anim,
+                                curve: Curves.easeOutCubic,
+                              );
+                              return FadeTransition(
+                                opacity: curved,
+                                child: SlideTransition(
+                                  position: Tween<Offset>(
+                                    begin: const Offset(0.06, 0),
+                                    end: Offset.zero,
+                                  ).animate(curved),
+                                  child: child,
+                                ),
+                              );
+                            },
+                          ),
+                        );
+                        _load(silent: true);
+                      },
+                      child: Card(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(24),
+                          side: t.occupied
+                              ? const BorderSide(color: kOrange, width: 1.6)
+                              : const BorderSide(color: kCardBorder),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(15),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  AnimatedContainer(
+                                    duration: const Duration(
+                                      milliseconds: 350,
+                                    ),
+                                    curve: Curves.easeOutCubic,
+                                    width: 52,
+                                    height: 52,
+                                    decoration: BoxDecoration(
+                                      color: t.occupied
+                                          ? kInk
+                                          : kCream,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: Icon(
+                                      Icons.table_restaurant_rounded,
+                                      color: t.occupied
+                                          ? Colors.white
+                                          : kInk,
+                                      size: 25,
+                                    ),
+                                  ),
+                                  const Spacer(),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 9,
+                                      vertical: 5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: statusColorT.withValues(
+                                        alpha: 0.12,
+                                      ),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (t.occupied)
+                                          PulseDot(color: statusColorT)
+                                        else
+                                          Container(
+                                            width: 7,
+                                            height: 7,
+                                            decoration: BoxDecoration(
+                                              color: statusColorT,
+                                              shape: BoxShape.circle,
+                                            ),
+                                          ),
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          t.occupied ? 'Occupied' : 'Free',
+                                          style: TextStyle(
+                                            color: statusColorT,
+                                            fontWeight: FontWeight.w800,
+                                            fontSize: 11.5,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 13),
+                              Text(
+                                'Table ${t.label}',
+                                style: const TextStyle(
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: -0.3,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              if (t.occupied) ...[
+                                Text(
+                                  '${live.length} live order${live.length == 1 ? '' : 's'}',
+                                  style: const TextStyle(
+                                    color: kGreyText,
+                                    fontSize: 12.5,
+                                  ),
+                                ),
+                                if (readyCount > 0)
+                                  Text(
+                                    '$readyCount ready to serve',
+                                    style: const TextStyle(
+                                      color: Color(0xFF16A34A),
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 12.5,
+                                    ),
+                                  ),
+                              ] else
+                                const Text(
+                                  'QR scan ka wait kar raha hai',
+                                  style: TextStyle(
+                                    color: kGreyText,
+                                    fontSize: 12.5,
+                                  ),
+                                ),
+                              const Spacer(),
+                              if (t.occupied) ...[
+                                AnimatedMoney(
+                                  paise: t.runningTotalPaise,
+                                  style: const TextStyle(
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                                if (t.bill != null)
+                                  Text(
+                                    t.bill!.isPaid
+                                        ? 'Bill paid'
+                                        : 'Bill bana hai — payment baki',
+                                    style: TextStyle(
+                                      color: t.bill!.isPaid
+                                          ? const Color(0xFF16A34A)
+                                          : const Color(0xFFC2410C),
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                              ] else
+                                const Icon(
+                                  Icons.qr_code_2_rounded,
+                                  color: kGreyText,
+                                  size: 20,
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
                     ),
                   );
-                  _load(silent: true);
                 },
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Text(
-                            t.label,
-                            style: const TextStyle(
-                              fontSize: 26,
-                              fontWeight: FontWeight.w900,
-                            ),
-                          ),
-                          const Spacer(),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 9,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color:
-                                  (t.occupied
-                                          ? kOrange
-                                          : const Color(0xFF16A34A))
-                                      .withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: Text(
-                              t.occupied ? 'Occupied' : 'Free',
-                              style: TextStyle(
-                                color: t.occupied
-                                    ? kOrange
-                                    : const Color(0xFF16A34A),
-                                fontWeight: FontWeight.w800,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const Spacer(),
-                      if (t.occupied) ...[
-                        Text(
-                          '${live.length} live order${live.length == 1 ? '' : 's'}',
-                          style: TextStyle(
-                            color: Colors.grey.shade700,
-                            fontSize: 13,
-                          ),
-                        ),
-                        if (readyCount > 0)
-                          Text(
-                            '$readyCount ready to serve',
-                            style: const TextStyle(
-                              color: Color(0xFF16A34A),
-                              fontWeight: FontWeight.w700,
-                              fontSize: 13,
-                            ),
-                          ),
-                        const SizedBox(height: 4),
-                        Text(
-                          rupees(t.runningTotalPaise),
-                          style: const TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                        if (t.bill != null)
-                          Text(
-                            t.bill!.isPaid
-                                ? 'Bill paid'
-                                : 'Bill bana hai — payment baki',
-                            style: TextStyle(
-                              color: t.bill!.isPaid
-                                  ? Colors.green
-                                  : Colors.deepOrange,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                      ] else
-                        Text(
-                          'QR scan ka wait kar raha hai',
-                          style: TextStyle(
-                            color: Colors.grey.shade600,
-                            fontSize: 13,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
               ),
-            );
-          },
+            ),
+          ],
         ),
       ),
     );
@@ -325,7 +435,13 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     try {
       await Api.instance.payCash(bill.id);
       await _load();
-      if (mounted) showSnack(context, 'Payment ho gaya. Table free hai.');
+      if (mounted) {
+        await showSuccessBox(
+          context,
+          title: 'Payment ho gaya',
+          subtitle: 'Table free hai  •  ${rupees(bill.totalPaise)}',
+        );
+      }
     } catch (e) {
       if (mounted) showSnack(context, e.toString(), error: true);
     } finally {
@@ -337,141 +453,195 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
   Widget build(BuildContext context) {
     final t = _table;
     return Scaffold(
-      appBar: AppBar(title: Text(t == null ? 'Table' : 'Table ${t.label}')),
-      body: Column(
-        children: [
-          const OfflineBanner(),
-          Expanded(
-            child: t == null
-                ? (_error != null
-                      ? ErrorState(message: _error!, onRetry: _load)
-                      : const Center(
-                          child: CircularProgressIndicator(color: kOrange),
-                        ))
-                : RefreshIndicator(
-                    color: kOrange,
-                    onRefresh: _load,
-                    child: ListView(
-                      padding: const EdgeInsets.all(16),
-                      children: [
-                        if (!t.occupied)
-                          const Card(
-                            child: Padding(
-                              padding: EdgeInsets.all(8),
-                              child: EmptyState(
-                                icon: Icons.table_restaurant,
-                                title: 'Table free hai',
-                                subtitle: 'Guest table ka QR scan karke order karega to session yahan khul jayega.',
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 12, 18, 4),
+              child: Row(
+                children: [
+                  CircleIconButton(
+                    icon: Icons.arrow_back_rounded,
+                    onTap: () => Navigator.pop(context),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: TwoToneHeadline(
+                      black: t == null ? 'Table, ' : 'Table ${t.label}, ',
+                      grey: t != null && t.occupied ? 'live hai' : 'free hai',
+                      size: 23,
+                    ),
+                  ),
+                  CircleIconButton(
+                    icon: Icons.refresh_rounded,
+                    dark: true,
+                    onTap: _load,
+                  ),
+                ],
+              ),
+            ),
+            const OfflineBanner(),
+            Expanded(
+              child: t == null
+                  ? (_error != null
+                        ? ErrorState(message: _error!, onRetry: _load)
+                        : const LoadingCards())
+                  : RefreshIndicator(
+                      color: kInk,
+                      backgroundColor: Colors.white,
+                      onRefresh: _load,
+                      child: ListView(
+                        padding: const EdgeInsets.fromLTRB(18, 14, 18, 28),
+                        children: [
+                          if (!t.occupied)
+                            const Card(
+                              child: Padding(
+                                padding: EdgeInsets.all(8),
+                                child: EmptyState(
+                                  icon: Icons.table_restaurant_rounded,
+                                  title: 'Table free hai',
+                                  subtitle:
+                                      'Guest table ka QR scan karke order karega to session yahan khul jayega.',
+                                ),
                               ),
+                            )
+                          else ...[
+                            const TwoToneHeadline(
+                              black: 'Orders, ',
+                              grey: 'is table ke',
+                              size: 20,
                             ),
-                          )
-                        else ...[
-                          const Text(
-                            'Orders',
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          ...t.orders
-                              .where((o) => o.status != 'cancelled')
-                              .map(
-                                (o) => Padding(
-                                  padding: const EdgeInsets.only(bottom: 10),
-                                  child: Card(
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(14),
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Row(
+                            const SizedBox(height: 12),
+                            ...t.orders
+                                .where((o) => o.status != 'cancelled')
+                                .toList()
+                                .asMap()
+                                .entries
+                                .map(
+                                  (e) => Padding(
+                                    padding: const EdgeInsets.only(bottom: 10),
+                                    child: FadeSlideIn(
+                                      index: e.key,
+                                      child: Card(
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(15),
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
                                             children: [
-                                              Text(
-                                                '#${o.shortId}  •  ${timeAgo(o.createdAt)}',
-                                                style: TextStyle(
-                                                  color: Colors.grey.shade600,
-                                                  fontSize: 13,
-                                                ),
-                                              ),
-                                              const Spacer(),
-                                              StatusChip(status: o.status),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 8),
-                                          ...o.items.map(
-                                            (i) => Padding(
-                                              padding: const EdgeInsets.only(
-                                                bottom: 4,
-                                              ),
-                                              child: Row(
+                                              Row(
                                                 children: [
-                                                  Expanded(
-                                                    child: Text(
-                                                      '${i.quantity}× ${i.name}${i.note != null && i.note!.isNotEmpty ? ' (${i.note})' : ''}',
+                                                  Text(
+                                                    '#${e.value.shortId}  •  ${timeAgo(e.value.createdAt)}',
+                                                    style: const TextStyle(
+                                                      color: kGreyText,
+                                                      fontSize: 12.5,
                                                     ),
                                                   ),
-                                                  Text(rupees(i.totalPaise)),
+                                                  const Spacer(),
+                                                  StatusChip(
+                                                    status: e.value.status,
+                                                  ),
                                                 ],
                                               ),
-                                            ),
+                                              const SizedBox(height: 10),
+                                              ...e.value.items.map(
+                                                (i) => Padding(
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                        bottom: 6,
+                                                      ),
+                                                  child: Row(
+                                                    children: [
+                                                      FoodVisual(
+                                                        name: i.name,
+                                                        category: '',
+                                                        size: 34,
+                                                      ),
+                                                      const SizedBox(width: 9),
+                                                      Expanded(
+                                                        child: Text(
+                                                          '${i.quantity}× ${i.name}${i.note != null && i.note!.isNotEmpty ? ' (${i.note})' : ''}',
+                                                          style:
+                                                              const TextStyle(
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w600,
+                                                              ),
+                                                        ),
+                                                      ),
+                                                      Text(
+                                                        rupees(i.totalPaise),
+                                                        style: const TextStyle(
+                                                          fontWeight:
+                                                              FontWeight.w800,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
                                           ),
-                                        ],
+                                        ),
                                       ),
                                     ),
                                   ),
                                 ),
-                              ),
-                          const SizedBox(height: 8),
-                          if (t.bill == null) ...[
-                            Card(
-                              child: Padding(
-                                padding: const EdgeInsets.all(16),
-                                child: Row(
-                                  children: [
-                                    const Text(
-                                      'Running total',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w700,
+                            const SizedBox(height: 8),
+                            if (t.bill == null) ...[
+                              Card(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(17),
+                                  child: Row(
+                                    children: [
+                                      const Text(
+                                        'Running total',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                        ),
                                       ),
-                                    ),
-                                    const Spacer(),
-                                    Text(
-                                      rupees(t.runningTotalPaise),
-                                      style: const TextStyle(
-                                        fontSize: 20,
-                                        fontWeight: FontWeight.w900,
+                                      const Spacer(),
+                                      AnimatedMoney(
+                                        paise: t.runningTotalPaise,
+                                        style: const TextStyle(
+                                          fontSize: 21,
+                                          fontWeight: FontWeight.w900,
+                                        ),
                                       ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
-                            ),
-                            const SizedBox(height: 14),
-                            if (Api.instance.staff?.canBill ?? false)
-                              FilledButton.icon(
-                                onPressed: _busy ? null : _makeBill,
-                                icon: const Icon(Icons.receipt_long),
-                                label: const Text(
-                                  'GST bill banao (sab served hone par)',
+                              const SizedBox(height: 14),
+                              if (Api.instance.staff?.canBill ?? false)
+                                PressScale(
+                                  child: FilledButton.icon(
+                                    onPressed: _busy ? null : _makeBill,
+                                    icon: const Icon(
+                                      Icons.receipt_long_rounded,
+                                    ),
+                                    label: const Text(
+                                      'GST bill banao (sab served hone par)',
+                                    ),
+                                  ),
                                 ),
-                              ),
-                          ] else
-                            _billCard(t.bill!),
+                            ] else
+                              _billCard(t.bill!),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
-                  ),
-          ),
-        ],
+            ),
+          ],
+        ),
       ),
     );
   }
 
   Widget _billCard(Bill bill) {
     Widget row(String label, int paise, {bool bold = false}) => Padding(
-      padding: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.only(bottom: 7),
       child: Row(
         children: [
           Text(
@@ -479,71 +649,92 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
             style: TextStyle(
               fontWeight: bold ? FontWeight.w800 : FontWeight.w500,
               fontSize: bold ? 17 : 14,
+              color: bold ? kInk : const Color(0xFF55524B),
             ),
           ),
           const Spacer(),
           Text(
             rupees(paise),
             style: TextStyle(
-              fontWeight: bold ? FontWeight.w900 : FontWeight.w600,
-              fontSize: bold ? 19 : 14,
+              fontWeight: bold ? FontWeight.w900 : FontWeight.w700,
+              fontSize: bold ? 20 : 14,
             ),
           ),
         ],
       ),
     );
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.receipt_long, color: kOrange),
-                const SizedBox(width: 10),
-                const Text(
-                  'GST Bill',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-                ),
-                const Spacer(),
-                StatusChip(status: bill.isPaid ? 'paid' : 'billed'),
-              ],
-            ),
-            const Divider(height: 26),
-            row('Subtotal', bill.subtotalPaise),
-            row('CGST (2.5%)', bill.cgstPaise),
-            row('SGST (2.5%)', bill.sgstPaise),
-            const Divider(height: 22),
-            row('Total', bill.totalPaise, bold: true),
-            if (bill.isPaid)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  'Paid via ${bill.paymentMethod ?? ''}',
-                  style: const TextStyle(
-                    color: Colors.green,
-                    fontWeight: FontWeight.w700,
+    return FadeSlideIn(
+      child: Card(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(28),
+          side: const BorderSide(color: kCardBorder),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(19),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: const BoxDecoration(
+                      color: kInk,
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.receipt_long_rounded,
+                      color: Colors.white,
+                      size: 21,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  const Text(
+                    'GST Bill',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                  ),
+                  const Spacer(),
+                  StatusChip(status: bill.isPaid ? 'paid' : 'billed'),
+                ],
+              ),
+              const Divider(height: 28),
+              row('Subtotal', bill.subtotalPaise),
+              row('CGST (2.5%)', bill.cgstPaise),
+              row('SGST (2.5%)', bill.sgstPaise),
+              const Divider(height: 24),
+              row('Total', bill.totalPaise, bold: true),
+              if (bill.isPaid)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    'Paid via ${bill.paymentMethod ?? ''}',
+                    style: const TextStyle(
+                      color: Color(0xFF16A34A),
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                )
+              else if (Api.instance.staff?.canBill ?? false) ...[
+                const SizedBox(height: 14),
+                PressScale(
+                  child: FilledButton.icon(
+                    onPressed: _busy ? null : _payCash,
+                    icon: const Icon(Icons.payments_rounded),
+                    label: Text(
+                      'Cash mila — ${rupees(bill.totalPaise)} paid mark karo',
+                    ),
                   ),
                 ),
-              )
-            else if (Api.instance.staff?.canBill ?? false) ...[
-              const SizedBox(height: 12),
-              FilledButton.icon(
-                onPressed: _busy ? null : _payCash,
-                icon: const Icon(Icons.payments),
-                label: Text(
-                  'Cash mila — ${rupees(bill.totalPaise)} paid mark karo',
+                const SizedBox(height: 9),
+                const Text(
+                  'Online payment guest apne phone se QR page par kar sakta hai (Razorpay configured ho to).',
+                  style: TextStyle(color: kGreyText, fontSize: 12),
+                  textAlign: TextAlign.center,
                 ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Online payment guest apne phone se QR page par kar sakta hai (Razorpay configured ho to).',
-                style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
-                textAlign: TextAlign.center,
-              ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

@@ -37,11 +37,12 @@ class _QrScreenState extends State<QrScreen> {
         _loading = false;
       });
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           _error = e.toString();
           _loading = false;
         });
+      }
     }
   }
 
@@ -66,52 +67,93 @@ class _QrScreenState extends State<QrScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading)
-      return const Center(child: CircularProgressIndicator(color: kOrange));
-    if (_error != null && _tables.isEmpty)
+    if (_loading) return const LoadingCards();
+    if (_error != null && _tables.isEmpty) {
       return ErrorState(message: _error!, onRetry: _load);
+    }
     return Scaffold(
       backgroundColor: Colors.transparent,
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _tables.isEmpty ? null : _printAll,
-        backgroundColor: kCharcoal,
-        foregroundColor: Colors.white,
-        icon: const Icon(Icons.print),
-        label: const Text('Sab QR print'),
+        icon: const Icon(Icons.print_rounded),
+        label: const Text(
+          'Sab QR print',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
       ),
       body: RefreshIndicator(
-        color: kOrange,
+        color: kInk,
+        backgroundColor: Colors.white,
         onRefresh: _load,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 100),
           children: [
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: kOrange.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: const Row(
-                children: [
-                  Icon(Icons.qr_code_2, color: kOrange, size: 30),
-                  SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      'Har table ka apna permanent QR hai. Print karke table par chipka do — bill ke baad bhi wahi QR chalega. QR sirf tab change karo jab leak/misuse ho.',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 13,
-                      ),
-                    ),
+            FadeSlideIn(
+              child: GreetingHeader(
+                title: 'Table QR codes',
+                subtitle: '${_tables.length} tables ke permanent QR',
+                actions: [
+                  CircleIconButton(
+                    icon: Icons.refresh_rounded,
+                    dark: true,
+                    onTap: _load,
                   ),
                 ],
               ),
             ),
+            const SizedBox(height: 20),
+            const FadeSlideIn(
+              index: 1,
+              child: TwoToneHeadline(
+                black: 'Scan karo, ',
+                grey: 'order karo',
+              ),
+            ),
+            const SizedBox(height: 18),
+            FadeSlideIn(
+              index: 2,
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(17),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 50,
+                        height: 50,
+                        decoration: const BoxDecoration(
+                          color: kInk,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.qr_code_2_rounded,
+                          color: Colors.white,
+                          size: 25,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      const Expanded(
+                        child: Text(
+                          'Har table ka apna permanent QR hai. Print karke table par chipka do — bill ke baad bhi wahi QR chalega. QR sirf tab change karo jab leak/misuse ho.',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 13,
+                            height: 1.35,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
             const SizedBox(height: 16),
-            ..._tables.map(
-              (t) => Padding(
+            ..._tables.asMap().entries.map(
+              (e) => Padding(
                 padding: const EdgeInsets.only(bottom: 14),
-                child: _QrCard(table: t, onChanged: _load),
+                child: FadeSlideIn(
+                  index: e.key % 8,
+                  child: _QrCard(table: e.value, onChanged: _load),
+                ),
               ),
             ),
           ],
@@ -174,8 +216,9 @@ class _QrCardState extends State<_QrCard> {
     try {
       await Api.instance.rotateQr(widget.table.id);
       widget.onChanged();
-      if (mounted)
+      if (mounted) {
         showSnack(context, 'QR change ho gaya. Naya QR print kar lo.');
+      }
     } catch (e) {
       if (mounted) showSnack(context, e.toString(), error: true);
     } finally {
@@ -187,22 +230,23 @@ class _QrCardState extends State<_QrCard> {
   Widget build(BuildContext context) {
     final t = widget.table;
     return Card(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(28),
+        side: const BorderSide(color: kCardBorder),
+      ),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(17),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             RepaintBoundary(
               key: _key,
               child: Container(
-                padding: const EdgeInsets.all(10),
+                padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: Colors.white,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: kOrange.withValues(alpha: 0.4),
-                    width: 1.6,
-                  ),
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: kCardBorder, width: 1.4),
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -214,19 +258,19 @@ class _QrCardState extends State<_QrCard> {
                         fontSize: 15,
                       ),
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 7),
                     QrImageView(
                       data: Api.instance.guestUrl(t),
                       size: 118,
                       backgroundColor: Colors.white,
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 7),
                     const Text(
                       'Scan to order',
                       style: TextStyle(
                         fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: kOrange,
+                        fontWeight: FontWeight.w800,
+                        color: kInk,
                       ),
                     ),
                   ],
@@ -243,36 +287,39 @@ class _QrCardState extends State<_QrCard> {
                     style: const TextStyle(
                       fontSize: 20,
                       fontWeight: FontWeight.w900,
+                      letterSpacing: -0.3,
                     ),
                   ),
                   const SizedBox(height: 4),
                   Text(
                     Api.instance.guestUrl(t),
-                    style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+                    style: const TextStyle(color: kGreyText, fontSize: 11),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 15),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      FilledButton.icon(
-                        onPressed: _share,
-                        icon: const Icon(Icons.share, size: 17),
-                        label: const Text('Share / Print'),
+                      PressScale(
+                        child: FilledButton.icon(
+                          onPressed: _share,
+                          icon: const Icon(Icons.share_rounded, size: 17),
+                          label: const Text('Share / Print'),
+                        ),
                       ),
                       if (Api.instance.staff?.isAdmin ?? false)
                         OutlinedButton.icon(
                           onPressed: _busy ? null : _rotate,
                           icon: const Icon(
-                            Icons.autorenew,
+                            Icons.autorenew_rounded,
                             size: 17,
-                            color: Colors.red,
+                            color: Color(0xFFDC2626),
                           ),
                           label: const Text(
                             'QR change',
-                            style: TextStyle(color: Colors.red),
+                            style: TextStyle(color: Color(0xFFDC2626)),
                           ),
                         ),
                     ],

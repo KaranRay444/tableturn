@@ -51,36 +51,32 @@ class _RootScreenState extends State<RootScreen> {
   @override
   Widget build(BuildContext context) {
     if (_splash) {
-      return Scaffold(
-        body: Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              colors: [kCharcoal, Color(0xFF431407)],
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-            ),
-          ),
-          child: const Center(
+      return const Scaffold(
+        body: SafeArea(
+          child: Center(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                LogoMark(size: 104),
-                SizedBox(height: 20),
-                Text(
-                  'TableTurn',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 36,
-                    fontWeight: FontWeight.w900,
+                FadeSlideIn(child: LogoMark(size: 104)),
+                SizedBox(height: 22),
+                FadeSlideIn(
+                  index: 1,
+                  child: TwoToneHeadline(
+                    black: 'Table',
+                    grey: 'Turn',
+                    size: 38,
                   ),
                 ),
                 SizedBox(height: 8),
-                Text(
-                  'QR ordering  •  Kitchen  •  Billing',
-                  style: TextStyle(
-                    color: Colors.orangeAccent,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
+                FadeSlideIn(
+                  index: 2,
+                  child: Text(
+                    'QR ordering  •  Kitchen  •  Billing',
+                    style: TextStyle(
+                      color: kGreyText,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ],
@@ -93,14 +89,6 @@ class _RootScreenState extends State<RootScreen> {
       return LoginScreen(onLoggedIn: () => setState(() => _tab = 0));
     }
 
-    final titles = [
-      'Dashboard',
-      'Kitchen Board',
-      'Tables',
-      'Table QR Codes',
-      'Menu',
-      'Settings',
-    ];
     final screens = [
       DashboardScreen(goTab: (t) => setState(() => _tab = t)),
       const KitchenScreen(),
@@ -110,85 +98,135 @@ class _RootScreenState extends State<RootScreen> {
       SettingsScreen(onLoggedOut: () => setState(() => _tab = 0)),
     ];
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Row(
-          children: [
-            const LogoMark(size: 34),
-            const SizedBox(width: 12),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(titles[_tab], style: const TextStyle(fontSize: 18)),
-                Text(
-                  '${Api.instance.restaurantName}  •  ${Api.instance.staff?.role ?? ''}',
-                  style: TextStyle(
-                    color: Colors.orange.shade200,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-          ],
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark,
+      child: Scaffold(
+        body: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              const OfflineBanner(),
+              Expanded(
+                child: IndexedStack(index: _tab, children: screens),
+              ),
+            ],
+          ),
         ),
-        actions: [
-          ValueListenableBuilder<int>(
-            valueListenable: Api.instance.liveTick,
-            builder: (_, __, ___) => IconButton(
-              icon: const Icon(Icons.refresh),
-              tooltip: 'Refresh',
-              onPressed: () => Api.instance.liveTick.value++,
-            ),
-          ),
-        ],
-        systemOverlayStyle: SystemUiOverlayStyle.light,
-      ),
-      body: Column(
-        children: [
-          const OfflineBanner(),
-          Expanded(
-            child: IndexedStack(index: _tab, children: screens),
-          ),
-        ],
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (i) => setState(() => _tab = i),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.dashboard_outlined),
-            selectedIcon: Icon(Icons.dashboard, color: kOrange),
-            label: 'Home',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.soup_kitchen_outlined),
-            selectedIcon: Icon(Icons.soup_kitchen, color: kOrange),
-            label: 'Kitchen',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.table_restaurant_outlined),
-            selectedIcon: Icon(Icons.table_restaurant, color: kOrange),
-            label: 'Tables',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.qr_code_2_outlined),
-            selectedIcon: Icon(Icons.qr_code_2, color: kOrange),
-            label: 'QR',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.restaurant_menu_outlined),
-            selectedIcon: Icon(Icons.restaurant_menu, color: kOrange),
-            label: 'Menu',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings, color: kOrange),
-            label: 'Settings',
-          ),
-        ],
+        bottomNavigationBar: _FloatingNav(
+          index: _tab,
+          onTap: (i) => setState(() => _tab = i),
+        ),
       ),
     );
   }
+}
+
+/// Signature element from the reel: floating black pill bar.
+/// Selected tab = expanding white pill (icon + label),
+/// the rest = dark grey circles with icon only.
+class _FloatingNav extends StatelessWidget {
+  final int index;
+  final void Function(int) onTap;
+  const _FloatingNav({required this.index, required this.onTap});
+
+  static const _items = <(IconData, String)>[
+    (Icons.home_rounded, 'Home'),
+    (Icons.soup_kitchen_rounded, 'Kitchen'),
+    (Icons.table_restaurant_rounded, 'Tables'),
+    (Icons.qr_code_2_rounded, 'QR'),
+    (Icons.restaurant_menu_rounded, 'Menu'),
+    (Icons.person_rounded, 'Settings'),
+  ];
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    top: false,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
+      child: Container(
+        padding: const EdgeInsets.all(7),
+        decoration: BoxDecoration(
+          color: kInk,
+          borderRadius: BorderRadius.circular(999),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.22),
+              blurRadius: 24,
+              offset: const Offset(0, 10),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            for (var i = 0; i < _items.length; i++)
+              _NavItem(
+                icon: _items[i].$1,
+                label: _items[i].$2,
+                selected: i == index,
+                onTap: () => onTap(i),
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class _NavItem extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  const _NavItem({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    onTap: onTap,
+    behavior: HitTestBehavior.opaque,
+    child: AnimatedContainer(
+      duration: const Duration(milliseconds: 380),
+      curve: Curves.easeOutCubic,
+      height: 46,
+      padding: EdgeInsets.symmetric(horizontal: selected ? 16 : 0),
+      constraints: BoxConstraints(minWidth: selected ? 0 : 46),
+      decoration: BoxDecoration(
+        color: selected ? Colors.white : const Color(0xFF2E2E2E),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(
+            icon,
+            size: 21,
+            color: selected ? kInk : const Color(0xFFB8B2A6),
+          ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 380),
+            curve: Curves.easeOutCubic,
+            child: selected
+                ? Padding(
+                    padding: const EdgeInsets.only(left: 7),
+                    child: Text(
+                      label,
+                      style: const TextStyle(
+                        color: kInk,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ],
+      ),
+    ),
+  );
 }

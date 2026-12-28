@@ -19,121 +19,211 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!url.startsWith('http')) url = 'https://$url';
     await Api.instance.setBaseUrl(url);
     Api.instance.connectSocket();
-    if (mounted)
+    if (mounted) {
       showSnack(context, 'Server URL save ho gaya: ${Api.instance.baseUrl}');
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final staff = Api.instance.staff;
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 28),
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Row(
-              children: [
-                const LogoMark(size: 56),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        Api.instance.restaurantName,
-                        style: const TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                      Text(
-                        staff?.email ?? '',
-                        style: TextStyle(color: Colors.grey.shade700),
-                      ),
-                      const SizedBox(height: 6),
-                      Chip(
-                        label: Text(
-                          (staff?.role ?? '').toUpperCase(),
+        const FadeSlideIn(
+          child: GreetingHeader(
+            title: 'Settings',
+            subtitle: 'Account aur server',
+          ),
+        ),
+        const SizedBox(height: 20),
+        const FadeSlideIn(
+          index: 1,
+          child: TwoToneHeadline(black: 'Your place, ', grey: 'your rules'),
+        ),
+        const SizedBox(height: 18),
+        FadeSlideIn(
+          index: 2,
+          child: Card(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(28),
+              side: const BorderSide(color: kCardBorder),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(19),
+              child: Row(
+                children: [
+                  const LogoMark(size: 58),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          Api.instance.restaurantName,
                           style: const TextStyle(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 11,
+                            fontSize: 19,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: -0.3,
                           ),
                         ),
-                        backgroundColor: kOrange.withValues(alpha: 0.14),
-                        visualDensity: VisualDensity.compact,
+                        const SizedBox(height: 2),
+                        Text(
+                          staff?.email ?? '',
+                          style: const TextStyle(color: kGreyText),
+                        ),
+                        const SizedBox(height: 9),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 11,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: kInk,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            (staff?.role ?? '').toUpperCase(),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w900,
+                              fontSize: 11,
+                              letterSpacing: 0.6,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        FadeSlideIn(
+          index: 3,
+          child: Card(
+            child: Padding(
+              padding: const EdgeInsets.all(19),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Server URL',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'TableTurn backend ka address. Default live server hai.',
+                    style: TextStyle(color: kGreyText, fontSize: 13),
+                  ),
+                  const SizedBox(height: 15),
+                  TextField(
+                    controller: _url,
+                    keyboardType: TextInputType.url,
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.dns_outlined),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  PressScale(
+                    child: FilledButton(
+                      onPressed: _saveUrl,
+                      child: const Text('Save karo'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        FadeSlideIn(
+          index: 4,
+          child: Card(
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(17, 14, 17, 14),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 44,
+                        height: 44,
+                        decoration: const BoxDecoration(
+                          color: kCream,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.info_outline_rounded,
+                          color: kInk,
+                        ),
+                      ),
+                      const SizedBox(width: 13),
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'TableTurn Restaurant',
+                              style: TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                            Text(
+                              'Version 1.1.0  •  in.karanrajbhar.tableturn',
+                              style: TextStyle(color: kGreyText, fontSize: 12.5),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
                 ),
+                const Divider(height: 1, indent: 74),
+                PressScale(
+                  onTap: () async {
+                    await Api.instance.logout();
+                    widget.onLoggedOut();
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(17, 14, 17, 14),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFDC2626).withValues(
+                              alpha: 0.1,
+                            ),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.logout_rounded,
+                            color: Color(0xFFDC2626),
+                          ),
+                        ),
+                        const SizedBox(width: 13),
+                        const Text(
+                          'Logout',
+                          style: TextStyle(
+                            color: Color(0xFFDC2626),
+                            fontWeight: FontWeight.w800,
+                            fontSize: 15,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
         ),
-        const SizedBox(height: 16),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  'Server URL',
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'TableTurn backend ka address. Default live server hai.',
-                  style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
-                ),
-                const SizedBox(height: 14),
-                TextField(
-                  controller: _url,
-                  keyboardType: TextInputType.url,
-                  decoration: const InputDecoration(
-                    prefixIcon: Icon(Icons.dns_outlined),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                FilledButton(
-                  onPressed: _saveUrl,
-                  child: const Text('Save karo'),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 16),
-        Card(
-          child: Column(
-            children: [
-              const ListTile(
-                leading: Icon(Icons.info_outline, color: kOrange),
-                title: Text('TableTurn Restaurant'),
-                subtitle: Text('Version 1.0.0  •  in.karanrajbhar.tableturn'),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.logout, color: Colors.red),
-                title: const Text(
-                  'Logout',
-                  style: TextStyle(
-                    color: Colors.red,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                onTap: () async {
-                  await Api.instance.logout();
-                  widget.onLoggedOut();
-                },
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-        Text(
+        const SizedBox(height: 18),
+        const Text(
           'Demo logins: admin / waiter / kitchen / cashier @tableturn.demo, password demo1234. Role ke hisaab se buttons dikhte hain.',
-          style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+          style: TextStyle(color: kGreyText, fontSize: 12),
           textAlign: TextAlign.center,
         ),
       ],
