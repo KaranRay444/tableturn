@@ -58,7 +58,7 @@
       const valid = new Set(state.menu.map((m) => m.id));
       for (const [id, line] of saved) {
         if (valid.has(id) && line.quantity > 0) {
-          cart.set(id, { quantity: Math.min(50, line.quantity), note: line.note || '' });
+          cart.set(id, { quantity: Math.min(100, line.quantity), note: line.note || '' });
         }
       }
     } catch { /* ignore corrupt storage */ }
@@ -421,7 +421,17 @@
            ${paying ? 'Confirming payment…' : `Pay ${TT.money(bill.totalPaise)} online (Razorpay)`}
          </button>`
       : '';
-    const payArea = `<div class="g-pay">
+    const splits = state.splits || [];
+    const splitHtml = splits.length
+      ? `<div class="g-upi-box" style="margin-top:14px">
+           <h4 class="g-pay-title">Bill split — 2 hisse</h4>
+           ${splits.map((s) => `<div class="g-row"><span>${TT.esc(s.label)}</span>
+             <span class="num"><strong>${TT.money(s.amountPaise)}</strong> · ${s.status === 'paid' ? 'paid ✓' : 'baki hai'}</span></div>`).join('')}
+           <p class="g-muted" style="margin:8px 0 0">UPI QR bache hue hisse ke amount ka hai.
+             Dono hisse milte hi bill paid ho jayega.</p>
+         </div>`
+      : '';
+    const payArea = `${splitHtml}<div class="g-pay">
         <h4 class="g-pay-title">Payment method chuno</h4>
         <div class="g-pay-methods">${methodChips}</div>
         ${methodBody}
@@ -555,13 +565,24 @@
       $('orders-to-menu')?.addEventListener('click', () => setView('menu'));
       return;
     }
-    slot.innerHTML = orders
-      .map((order) => {
+    const liveOrders = orders.filter((o) => o.status !== 'cancelled');
+    const canMoreOrder = !state.bill || state.bill.status === 'paid';
+    slot.innerHTML = `
+      <section class="g-panel">
+        <div class="g-order-head">
+          <strong>Tumhare orders (${liveOrders.length})</strong>
+          <span class="g-muted">Bill bane tak aur order kar sakte ho</span>
+        </div>
+        ${canMoreOrder
+          ? '<button type="button" class="g-btn orange block" id="orders-more" style="margin-top:10px">Aur order karo</button>'
+          : '<p class="g-muted" style="margin:10px 0 0">Bill ban gaya hai — payment ke baad naya order hoga.</p>'}
+      </section>` + orders
+      .map((order, idx) => {
         const waitingVerify = order.isFirstInSession && order.status === 'placed';
         return `
           <article class="g-panel">
             <div class="g-order-head">
-              <span class="g-muted">${TT.elapsed(order.createdAt)} ago · ${TT.money(TT.orderTotalPaise(order))}</span>
+              <span class="g-muted">Order #${orders.length - idx} · ${TT.elapsed(order.createdAt)} ago · ${TT.money(TT.orderTotalPaise(order))}</span>
               <span class="g-chip ${TT.esc(order.status)}">${TT.esc(TT.STATUS_LABEL[order.status] || order.status)}</span>
             </div>
             ${order.items
@@ -578,6 +599,7 @@
           </article>`;
       })
       .join('');
+    $('orders-more')?.addEventListener('click', () => setView('menu'));
   }
 
   /* ---------------- menu ---------------- */
@@ -759,6 +781,11 @@
     requestAnimationFrame(tick);
   }
 
+  const orderLimits = () => state.restaurant?.limits || {
+    maxQtyPerItem: 20, maxItemsPerOrder: 20, maxQtyPerOrder: 60,
+    maxActiveOrdersPerTable: 10, minOrderAmountPaise: null,
+  };
+
   function renderSheet() {
     if (!sheet) return;
     const item = state.menu.find((m) => m.id === sheet.itemId);
@@ -820,7 +847,13 @@
     });
     $('sheet-close').addEventListener('click', closeSheet);
     $('sheet-inc').addEventListener('click', () => {
-      sheet.qty = Math.min(50, sheet.qty + 1);
+      const maxQty = orderLimits().maxQtyPerItem;
+      const inBagNow = cart.get(item.id)?.quantity || 0;
+      if (inBagNow + sheet.qty >= maxQty) {
+        TT.toast(`Ek order me ye item zyada se zyada ${maxQty} hi ho sakta hai`, true);
+        return;
+      }
+      sheet.qty = Math.min(maxQty, sheet.qty + 1);
       $('sheet-qty').textContent = sheet.qty;
       animateSheetTotal();
     });
@@ -845,7 +878,11 @@
 
   function addToCart(menuItemId, qty, note) {
     const line = cart.get(menuItemId) || { quantity: 0, note: '' };
-    line.quantity = Math.max(0, Math.min(50, line.quantity + qty));
+    const maxQty = orderLimits().maxQtyPerItem;
+    if (line.quantity + qty > maxQty) {
+      TT.toast(`Ek order me ye item zyada se zyada ${maxQty} hi ho sakta hai`, true);
+    }
+    line.quantity = Math.max(0, Math.min(maxQty, line.quantity + qty));
     if (note && note.trim()) line.note = note.trim();
     if (line.quantity === 0) cart.delete(menuItemId);
     else cart.set(menuItemId, line);

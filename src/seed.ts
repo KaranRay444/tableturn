@@ -94,3 +94,110 @@ async function backfillDemoMenu(store: Store, restaurantId: string): Promise<voi
     if (Object.keys(patch).length) await store.updateMenuItem(item.id, patch);
   }
 }
+
+export interface DemoResetResult {
+  restaurantId: string;
+  cleared: { bills: number; orders: number; sessions: number; smsEvidence: number };
+  menuItems: number;
+  tables: number;
+  staff: number;
+}
+
+/**
+ * Demo data reset (owner-only route calls this). ONLY the demo restaurant
+ * (identified by the demo admin login, never by a client-supplied id) is
+ * touched: orders/bills/claims/sessions/SMS evidence clear, menu/tables/
+ * staff wapas seed state me. Real restaurants bilkul untouched.
+ * Returns null when no demo restaurant exists.
+ */
+export async function resetDemoData(store: Store): Promise<DemoResetResult | null> {
+  const demoAdmin = await store.getStaffByEmail(DEMO_STAFF[0].email);
+  if (!demoAdmin) return null;
+  const restaurantId = demoAdmin.restaurantId;
+  const restaurant = await store.getRestaurant(restaurantId);
+  if (!restaurant) return null;
+
+  const cleared = await store.resetRestaurantData(restaurantId);
+
+  // Menu: seed items wapas (price/description bhi seed wale), extra items hatao.
+  const menu = await store.listMenu(restaurantId);
+  const seedNames = new Set(DEMO_MENU.map((m) => m.name));
+  for (const item of menu) {
+    if (!seedNames.has(item.name)) await store.deleteMenuItem(item.id);
+  }
+  for (const demo of DEMO_MENU) {
+    const item = menu.find((m) => m.name === demo.name);
+    if (!item) await store.createMenuItem(restaurantId, demo);
+    else await store.updateMenuItem(item.id, { ...demo });
+  }
+  // Availability wapas on (updateMenuItem availability nahi badalta).
+  for (const item of await store.listMenu(restaurantId)) {
+    if (!item.isAvailable) await store.setMenuItemAvailability(item.id, true);
+  }
+
+  // Tables: sirf T1..T6. Extra tables hatao, missing banao.
+  const tables = await store.listTables(restaurantId);
+  const seedLabels = new Set(['T1', 'T2', 'T3', 'T4', 'T5', 'T6']);
+  for (const table of tables) {
+    if (!seedLabels.has(table.label)) await store.deleteTable(table.id);
+  }
+  const keptLabels = new Set(
+    (await store.listTables(restaurantId)).map((t) => t.label),
+  );
+  for (const label of seedLabels) {
+    if (!keptLabels.has(label)) await store.createTable(restaurantId, label);
+  }
+
+  // Staff: sirf 4 demo login, password wapas demo wala.
+  const staff = await store.listStaff(restaurantId);
+  const seedEmails = new Set(DEMO_STAFF.map((s) => s.email));
+  for (const member of staff) {
+    if (!seedEmails.has(member.email)) await store.deleteStaff(member.id);
+  }
+  for (const demo of DEMO_STAFF) {
+    const member = staff.find((s) => s.email === demo.email);
+    if (!member) {
+      await store.createStaff(
+        restaurantId, demo.email, await hashPassword(demo.password), demo.role,
+      );
+    } else {
+      await store.updateStaffPassword(member.id, await hashPassword(demo.password));
+    }
+  }
+
+  // Restaurant profile wapas seed defaults (UPI/branding/SMS token saaf —
+  // demo par kisi ka asli UPI nahi rehna chahiye).
+  await store.updateRestaurant(restaurantId, {
+    name: 'Demo Restaurant',
+    gstRateBps: 500,
+    isActive: true,
+    isOpen: true,
+    openingHoursNote: null,
+    planStatus: 'demo',
+    upiId: null,
+    acceptUpi: false,
+    acceptCash: true,
+    acceptCard: true,
+    logoUrl: null,
+    receiptFooter: null,
+    gstin: null,
+    smsWebhookToken: null,
+    lastSmsAt: null,
+    lastSmsStatus: null,
+    subscriptionAmountPaise: null,
+    subscriptionStatus: 'trial',
+    subscriptionStartDate: null,
+    subscriptionRenewalDate: null,
+    subscriptionLastPaidDate: null,
+    subscriptionLastPaidMethod: null,
+  });
+  await store.setPinModeEnabled(restaurantId, false);
+
+  return {
+    restaurantId,
+    cleared,
+    menuItems: (await store.listMenu(restaurantId)).length,
+    tables: (await store.listTables(restaurantId)).length,
+    staff: (await store.listStaff(restaurantId)).length,
+  };
+}

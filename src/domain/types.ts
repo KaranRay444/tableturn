@@ -87,6 +87,22 @@ export interface Restaurant {
   receiptFooter: string | null;
   gstin: string | null;
   smsWebhookToken: string | null;
+  /** Printing + order-limit settings (malik/admin, 29 Dec 2026). */
+  printPaperSize: '58' | '80' | 'a4';
+  printAutoBill: boolean;
+  printAutoKot: boolean;
+  printCopies: number;
+  receiptHeader: string | null;
+  printShowLogo: boolean;
+  printShowGstin: boolean;
+  printShowTableOrder: boolean;
+  printDuplicateWatermark: boolean;
+  maxBillPrints: number;
+  maxQtyPerItem: number;
+  maxItemsPerOrder: number;
+  maxQtyPerOrder: number;
+  maxActiveOrdersPerTable: number;
+  minOrderAmountPaise: number | null;
   lastSmsAt: Date | null;
   /** Human status of the last forwarded SMS, e.g. auto-matched/evidence. */
   lastSmsStatus: string | null;
@@ -109,11 +125,45 @@ export interface PaymentSmsEvidence {
   receivedAt: Date;
 }
 
+/** Ek print ka log — bill ya KOT, reprint reason ke saath (29 Dec 2026). */
+export interface PrintLog {
+  id: string;
+  restaurantId: string;
+  kind: 'bill' | 'kot';
+  refId: string;
+  printNumber: number;
+  reason: string | null;
+  printedByStaffId: string | null;
+  printedByEmail: string | null;
+  override: boolean;
+  createdAt: Date;
+}
+
+/** One hissa of a split bill (2 hisse, staff-collected). Bill paid jab dono hisse paid. */
+export interface BillSplit {
+  id: string;
+  billId: string;
+  restaurantId: string;
+  label: string;
+  amountPaise: number;
+  status: 'pending' | 'paid';
+  method: PaymentMethod | null;
+  paidAt: Date | null;
+  collectedByStaffId: string | null;
+  createdAt: Date;
+}
+
 export interface DiningTable {
   id: string;
   restaurantId: string;
   label: string;
   qrToken: string;
+  /** Kitne log baith sakte hain (malik setting, optional). */
+  capacity: number | null;
+  /** Section/area, jaise "AC", "Baher", "Family" (optional). */
+  section: string | null;
+  /** Band table par guest order nahi hoga (malik toggle). */
+  isActive: boolean;
   createdAt: Date;
 }
 
@@ -264,4 +314,11 @@ export interface DaySummary {
     itemsLabel: string;
     totalPaise: number;
   }>;
+  /** Bill/KOT reprints that day (2nd print onwards) + reasons. */
+  reprints: {
+    count: number;
+    billCount: number;
+    kotCount: number;
+    reasons: Array<{ reason: string; count: number }>;
+  };
 }

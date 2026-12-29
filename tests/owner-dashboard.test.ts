@@ -266,7 +266,7 @@ describe('GET /owner/api/restaurants/:id detail', () => {
 });
 
 describe('GET /owner/api/settings', () => {
-  it('honest facts: env password, defaults, demo, DB type, no guide link', async () => {
+  it('honest facts: env password, defaults, demo, DB type, guide download available', async () => {
     const res = await request(app).get('/owner/api/settings').set(auth(ownerToken));
     expect(res.status).toBe(200);
     expect(res.body.ownerEmail).toBe('owner@dash.example');
@@ -274,7 +274,7 @@ describe('GET /owner/api/settings', () => {
     expect(res.body.defaults).toMatchObject({ gstRateBps: 500, language: 'en' });
     expect(res.body.demo).toMatchObject({ name: 'Demo Restaurant', isActive: true });
     expect(res.body.system.database).toBe('memory');
-    expect(res.body.guide.available).toBe(false);
+    expect(res.body.guide.available).toBe(true);
     expect(JSON.stringify(res.body)).not.toContain('owner-secret-123');
   });
 });

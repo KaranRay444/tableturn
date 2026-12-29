@@ -12,6 +12,8 @@ import { createRazorpayOrder } from '../payments/razorpay';
 import type { Realtime } from '../realtime/socket';
 import { istDateString } from '../domain/daySummary';
 import { isValidUpiId, isValidUtr, normalizeUtr, paymentSettingsOf } from '../domain/payments';
+import { sendGuidePdf } from '../guide';
+import { printingSettingsOf } from '../domain/printing';
 import { subscriptionView } from '../domain/subscription';
 import { parseCreditSms } from '../domain/smsParser';
 import { badRequest } from '../errors';
@@ -60,7 +62,17 @@ const menuItemPatchSchema = menuItemSchema.partial().refine(
   { message: 'Nothing to update' },
 );
 
-const tableSchema = z.object({ label: z.string().min(1).max(40) });
+const tableSchema = z.object({
+  label: z.string().trim().min(1).max(40),
+  capacity: z.number().int().min(1).max(100).nullable().optional(),
+  section: z.string().trim().max(40).nullable().optional(),
+});
+const tablePatchSchema = z.object({
+  label: z.string().trim().min(1).max(40).optional(),
+  capacity: z.number().int().min(1).max(100).nullable().optional(),
+  section: z.string().trim().max(40).nullable().optional(),
+  isActive: z.boolean().optional(),
+}).refine((b) => Object.keys(b).length > 0, { message: 'Nothing to update' });
 
 const availabilitySchema = z.object({ isAvailable: z.boolean() });
 
@@ -186,6 +198,8 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
           const session = sessionByTable.get(table.id) ?? null;
           const orders = session ? await store.listOrdersBySession(session.id) : [];
           const bill = session ? await store.getBillBySession(session.id) : null;
+          const splits = bill ? await store.listBillSplits(bill.id) : [];
+          const printCount = bill ? (await store.listPrintLogs('bill', bill.id)).length : 0;
           const runningTotalPaise = orders
             .filter((o) => o.status !== 'cancelled')
             .reduce(
@@ -198,6 +212,8 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
             session: publicSessionForStaff(session),
             orders: orders.map(publicOrder),
             bill,
+            splits,
+            printCount,
             runningTotalPaise,
           };
         }),
@@ -217,14 +233,18 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
               card: restaurant.acceptCard,
             }
           : { upi: false, cash: true, card: true },
+        printing: restaurant ? printingSettingsOf(restaurant) : null,
       });
     }),
   );
 
   // Printable QR code for a table, as SVG. Encodes the guest page URL on
   // this origin so a printed code works wherever the app is deployed.
+  // QR dekhna/print/change — sirf malik (admin). Waiter/kitchen/cashier ko
+  // QR link nahi milta, warna koi bhi table ka code share kar sakta hai.
   router.get(
     '/tables/:id/qr.svg',
+    requireRole('admin'),
     asyncHandler(async (req, res) => {
       const tables = await store.listTables(req.staff!.restaurantId);
       const table = tables.find((t) => t.id === req.params.id);
@@ -244,8 +264,73 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
     requireRole('admin'),
     asyncHandler(async (req, res) => {
       const body = tableSchema.parse(req.body);
-      const table = await store.createTable(req.staff!.restaurantId, body.label);
+      const table = await store.createTable(req.staff!.restaurantId, body.label, {
+        capacity: body.capacity ?? null,
+        section: body.section?.trim() || null,
+      });
       res.status(201).json({ table });
+    }),
+  );
+
+  // Bulk tables (malik): ek saath 1-20 table, number apne aap aage badhta hai.
+  router.post(
+    '/tables/bulk',
+    requireRole('admin'),
+    asyncHandler(async (req, res) => {
+      const body = z.object({
+        count: z.number().int().min(1).max(20),
+        prefix: z.string().trim().max(10).optional().default('T'),
+        capacity: z.number().int().min(1).max(100).nullable().optional(),
+        section: z.string().trim().max(40).nullable().optional(),
+      }).parse(req.body ?? {});
+      const existing = await store.listTables(req.staff!.restaurantId);
+      const labels = new Set(existing.map((t) => t.label.toLowerCase()));
+      const created = [];
+      let n = 1;
+      while (created.length < body.count) {
+        const label = `${body.prefix || 'T'}${n}`;
+        n += 1;
+        if (labels.has(label.toLowerCase())) continue;
+        labels.add(label.toLowerCase());
+        created.push(await store.createTable(req.staff!.restaurantId, label, {
+          capacity: body.capacity ?? null,
+          section: body.section?.trim() || null,
+        }));
+      }
+      res.status(201).json({ tables: created });
+    }),
+  );
+
+  // Table edit (malik): naam/number, capacity, section, active/band.
+  router.patch(
+    '/tables/:id',
+    requireRole('admin'),
+    asyncHandler(async (req, res) => {
+      const tables = await store.listTables(req.staff!.restaurantId);
+      const table = tables.find((t) => t.id === req.params.id);
+      if (!table) throw notFound('Table');
+      const body = tablePatchSchema.parse(req.body ?? {});
+      const patch = { ...body };
+      if (typeof patch.section === 'string') patch.section = patch.section.trim() || null;
+      const updated = await store.updateTable(table.id, patch);
+      res.json({ table: updated });
+    }),
+  );
+
+  // Table hatao (malik): occupied table delete blocked — pehle bill/session band.
+  router.delete(
+    '/tables/:id',
+    requireRole('admin'),
+    asyncHandler(async (req, res) => {
+      const tables = await store.listTables(req.staff!.restaurantId);
+      const table = tables.find((t) => t.id === req.params.id);
+      if (!table) throw notFound('Table');
+      const session = await store.getOpenSession(table.id);
+      if (session) {
+        throw conflict('Ye table occupied hai — pehle bill/payment karke session band karo, phir table hatao');
+      }
+      await store.deleteTable(table.id);
+      res.json({ deleted: true, id: table.id });
     }),
   );
 
@@ -528,6 +613,142 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
     }),
   );
 
+  // Printing + order-limit settings (malik/admin edit; staff padh sakta hai
+  // taaki receipt/KOT sahi size me print ho aur limits dikhein).
+  const printingSchema = z.object({
+    printPaperSize: z.enum(['58', '80', 'a4']).optional(),
+    printAutoBill: z.boolean().optional(),
+    printAutoKot: z.boolean().optional(),
+    printCopies: z.number().int().min(1).max(5).optional(),
+    receiptHeader: z.string().max(120).nullable().optional(),
+    receiptFooter: z.string().max(120).nullable().optional(),
+    printShowLogo: z.boolean().optional(),
+    printShowGstin: z.boolean().optional(),
+    printShowTableOrder: z.boolean().optional(),
+    printDuplicateWatermark: z.boolean().optional(),
+    maxBillPrints: z.number().int().min(1).max(10).optional(),
+    maxQtyPerItem: z.number().int().min(1).max(100).optional(),
+    maxItemsPerOrder: z.number().int().min(1).max(50).optional(),
+    maxQtyPerOrder: z.number().int().min(1).max(500).optional(),
+    maxActiveOrdersPerTable: z.number().int().min(1).max(50).optional(),
+    minOrderAmountPaise: z.number().int().min(0).nullable().optional(),
+  }).refine((b) => Object.keys(b).length > 0, { message: 'Nothing to update' });
+
+  router.get(
+    '/settings/printing',
+    asyncHandler(async (req, res) => {
+      const restaurant = await store.getRestaurant(req.staff!.restaurantId);
+      if (!restaurant) throw notFound('Restaurant');
+      res.json({
+        printing: {
+          ...printingSettingsOf(restaurant),
+          receiptFooter: restaurant.receiptFooter,
+          logoUrl: restaurant.logoUrl,
+          gstin: restaurant.gstin,
+          restaurantName: restaurant.name,
+        },
+      });
+    }),
+  );
+
+  router.patch(
+    '/settings/printing',
+    requireRole('admin'),
+    asyncHandler(async (req, res) => {
+      const body = printingSchema.parse(req.body ?? {});
+      const patch = { ...body };
+      if (typeof patch.receiptHeader === 'string') patch.receiptHeader = patch.receiptHeader.trim() || null;
+      if (typeof patch.receiptFooter === 'string') patch.receiptFooter = patch.receiptFooter.trim() || null;
+      if (patch.minOrderAmountPaise === 0) patch.minOrderAmountPaise = null;
+      const updated = await store.updateRestaurant(req.staff!.restaurantId, patch);
+      if (!updated) throw notFound('Restaurant');
+      res.json({
+        printing: {
+          ...printingSettingsOf(updated),
+          receiptFooter: updated.receiptFooter,
+          logoUrl: updated.logoUrl,
+          gstin: updated.gstin,
+          restaurantName: updated.name,
+        },
+      });
+    }),
+  );
+
+  // Print register: har bill/KOT print server par log hota hai.
+  // 1st print free, 2nd se reason mandatory, malik ki max limit ke baad
+  // blocked — sirf admin override (reason ke saath) kar sakta hai.
+  const printSchema = z.object({
+    reason: z.string().min(3).max(200).optional(),
+    override: z.boolean().optional(),
+  });
+
+  async function registerPrint(
+    req: Request, kind: 'bill' | 'kot', refId: string, restaurantId: string,
+  ) {
+    const body = printSchema.parse(req.body ?? {});
+    const restaurant = await store.getRestaurant(restaurantId);
+    if (!restaurant) throw notFound('Restaurant');
+    const max = printingSettingsOf(restaurant).maxBillPrints;
+    const logs = await store.listPrintLogs(kind, refId);
+    const nextNumber = logs.length + 1;
+    if (nextNumber > 1 && !body.reason?.trim()) {
+      throw new ApiError(400, 'REPRINT_REASON_REQUIRED',
+        'Reprint ka reason zaroor do — customer ne manga, printer jam, bill kho gaya, ya other likho');
+    }
+    const isOverride = nextNumber > max;
+    if (isOverride && !(body.override && req.staff!.role === 'admin')) {
+      throw new ApiError(403, 'PRINT_LIMIT',
+        `Print limit khatam — is ${kind === 'bill' ? 'bill' : 'KOT'} ke ${max} print ho chuke hain. Aur print sirf malik (admin) override se hoga.`);
+    }
+    const log = await store.recordPrint({
+      restaurantId, kind, refId,
+      reason: body.reason?.trim() || null,
+      printedByStaffId: req.staff!.sub,
+      printedByEmail: req.staff!.email,
+      override: isOverride,
+    });
+    return { log, printCount: log.printNumber, maxPrints: max, isReprint: log.printNumber > 1 };
+  }
+
+  router.post(
+    '/bills/:id/print',
+    requireRole('waiter', 'cashier', 'admin'),
+    asyncHandler(async (req, res) => {
+      const bill = await store.getBill(req.params.id);
+      if (!bill || bill.restaurantId !== req.staff!.restaurantId) throw notFound('Bill');
+      res.json(await registerPrint(req, 'bill', bill.id, bill.restaurantId));
+    }),
+  );
+
+  router.get(
+    '/bills/:id/prints',
+    requireRole('waiter', 'cashier', 'admin'),
+    asyncHandler(async (req, res) => {
+      const bill = await store.getBill(req.params.id);
+      if (!bill || bill.restaurantId !== req.staff!.restaurantId) throw notFound('Bill');
+      const logs = await store.listPrintLogs('bill', bill.id);
+      const restaurant = await store.getRestaurant(bill.restaurantId);
+      res.json({
+        printCount: logs.length,
+        maxPrints: restaurant ? printingSettingsOf(restaurant).maxBillPrints : 3,
+        logs,
+      });
+    }),
+  );
+
+  router.post(
+    '/orders/:id/print',
+    requireRole('waiter', 'kitchen', 'cashier', 'admin'),
+    asyncHandler(async (req, res) => {
+      const order = await store.getOrder(req.params.id);
+      if (!order || order.restaurantId !== req.staff!.restaurantId) throw notFound('Order');
+      res.json(await registerPrint(req, 'kot', order.id, order.restaurantId));
+    }),
+  );
+
+  // Onboarding guide PDF (restaurant admin only — waiter/kitchen ko nahi).
+  router.get('/guide.pdf', requireRole('admin'), (_req, res) => sendGuidePdf(res));
+
   // --- SMS auto-verification settings (restaurant admin only) -------------
   // The webhook secret is shown ONLY here (admin login) — never to staff
   // roles, never in owner lists. Generated on first view.
@@ -540,11 +761,24 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
           smsWebhookToken: randomBytes(24).toString('hex'),
         })) ?? restaurant;
     }
+    const [lastEvidence] = await store.listPaymentSmsEvidence(restaurant.id, 1);
     return {
       webhookPath: `/webhooks/payment-sms/${restaurant.id}`,
       token: restaurant.smsWebhookToken,
       lastSmsAt: restaurant.lastSmsAt,
       lastSmsStatus: restaurant.lastSmsStatus,
+      // Last-match status (existing evidence data se): kab aaya, match hua
+      // ya nahi, kis bill se. Admin SMS card me dikhta hai.
+      lastMatch: lastEvidence
+        ? {
+            receivedAt: lastEvidence.receivedAt,
+            status: lastEvidence.status,
+            amountPaise: lastEvidence.amountPaise,
+            matchedBillId: lastEvidence.matchedBillId,
+            bank: lastEvidence.bank,
+            sender: lastEvidence.sender,
+          }
+        : null,
     };
   }
 
@@ -866,6 +1100,72 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
     }),
   );
 
+  // Split bill: 2 hisse (staff side). Pehla hissa amount staff deta hai,
+  // dusra = total - pehla. Dono hisse collect hone par bill paid + session
+  // band. Customer payment screen par hisse dikhte hain, QR pending hisse
+  // ke amount ka banta hai.
+  router.post(
+    '/bills/:id/split',
+    requireRole('waiter', 'cashier', 'admin'),
+    asyncHandler(async (req, res) => {
+      const bill = await store.getBill(req.params.id);
+      if (!bill || bill.restaurantId !== req.staff!.restaurantId) throw notFound('Bill');
+      if (bill.status === 'paid') throw conflict('Bill already paid hai — split nahi ho sakta');
+      const body = z
+        .object({ firstAmountPaise: z.number().int().positive() })
+        .parse(req.body ?? {});
+      if (body.firstAmountPaise >= bill.totalPaise) {
+        throw conflict('Pehla hissa total se kam rakho — dusra hissa bhi banna hai');
+      }
+      const splits = await store.createBillSplits(bill.id, [
+        body.firstAmountPaise,
+        bill.totalPaise - body.firstAmountPaise,
+      ]);
+      realtime.emitToRestaurant(bill.restaurantId, 'bill:split', { billId: bill.id, splits });
+      const session = await store.getSession(bill.sessionId);
+      if (session) realtime.emitToTable(session.tableId, 'bill:split', { billId: bill.id, splits });
+      res.status(201).json({ bill, splits });
+    }),
+  );
+
+  router.post(
+    '/bills/:id/splits/:splitId/collect',
+    requireRole('waiter', 'cashier', 'admin'),
+    asyncHandler(async (req, res) => {
+      const bill = await store.getBill(req.params.id);
+      if (!bill || bill.restaurantId !== req.staff!.restaurantId) throw notFound('Bill');
+      const { method } = payMethodSchema.parse(req.body ?? {});
+      if (bill.status !== 'paid') {
+        const restaurant = await store.getRestaurant(bill.restaurantId);
+        if (restaurant) {
+          const methods = paymentSettingsOf(restaurant);
+          const allowed =
+            method === 'upi' ? methods.acceptUpi && Boolean(methods.upiId)
+            : method === 'cash' ? methods.acceptCash
+            : methods.acceptCard;
+          if (!allowed) {
+            throw conflict(`${method.toUpperCase()} payment is restaurant me band hai — Admin settings me on karo ya dusra method chuno`);
+          }
+        }
+      }
+      const splits = await store.listBillSplits(bill.id);
+      if (!splits.some((s) => s.id === req.params.splitId)) throw notFound('Hissa');
+      const result = await store.payBillSplit(req.params.splitId, method, req.staff!.sub);
+      if (!result) throw notFound('Hissa');
+      const nextSplits = await store.listBillSplits(bill.id);
+      realtime.emitToRestaurant(bill.restaurantId, 'bill:split', { billId: bill.id, splits: nextSplits });
+      const session = await store.getSession(bill.sessionId);
+      if (session) {
+        realtime.emitToTable(session.tableId, 'bill:split', { billId: bill.id, splits: nextSplits });
+        if (result.billPaid) {
+          realtime.emitToTable(session.tableId, 'bill:paid', result.bill);
+          realtime.emitToRestaurant(bill.restaurantId, 'bill:paid', result.bill);
+        }
+      }
+      res.json({ bill: result.bill, splits: nextSplits, billPaid: result.billPaid });
+    }),
+  );
+
   // Pending UPI payment claims for the staff board (badge + list).
   router.get(
     '/payment-claims',
@@ -1000,6 +1300,9 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
           restaurantName: restaurant?.name ?? 'Restaurant',
           gstRateBps: restaurant?.gstRateBps ?? 0,
           tableLabel: tables.find((t) => t.id === session?.tableId)?.label ?? '',
+          logoUrl: restaurant?.logoUrl ?? null,
+          receiptFooter: restaurant?.receiptFooter ?? null,
+          gstin: restaurant?.gstin ?? null,
           orders: orders.filter((o) => o.status !== 'cancelled').map(publicOrder),
         },
       });
@@ -1024,6 +1327,9 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
           restaurantName: restaurant?.name ?? 'Restaurant',
           gstRateBps: restaurant?.gstRateBps ?? 0,
           tableLabel: tables.find((t) => t.id === session?.tableId)?.label ?? '',
+          logoUrl: restaurant?.logoUrl ?? null,
+          receiptFooter: restaurant?.receiptFooter ?? null,
+          gstin: restaurant?.gstin ?? null,
           orders: orders.filter((o) => o.status !== 'cancelled').map(publicOrder),
         },
       });
@@ -1089,6 +1395,15 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
           .slice(0, 5),
         cancelledOrders: daily.flatMap((d) =>
           d.cancelledOrders.map((o) => ({ ...o, date: d.date }))),
+        reprints: {
+          count: sum((d) => d.reprints?.count ?? 0),
+          billCount: sum((d) => d.reprints?.billCount ?? 0),
+          kotCount: sum((d) => d.reprints?.kotCount ?? 0),
+          reasons: Object.entries(
+            daily.flatMap((d) => d.reprints?.reasons ?? [])
+              .reduce((acc: Record<string, number>, r) => ({ ...acc, [r.reason]: (acc[r.reason] ?? 0) + r.count }), {}),
+          ).map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count),
+        },
       });
     }),
   );

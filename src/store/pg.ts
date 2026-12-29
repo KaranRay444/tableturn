@@ -8,6 +8,8 @@ import { KITCHEN_QUEUE_STATUSES } from '../domain/orderState';
 import { decideGuestAccess, generatePin, hashDeviceToken } from '../domain/sessionAccess';
 import type {
   Bill,
+  BillSplit,
+  PrintLog,
   DaySummary,
   DiningTable,
   MenuItem,
@@ -60,6 +62,22 @@ const toRestaurant = (r: Row): Restaurant => ({
   receiptFooter: r.receipt_footer ?? null,
   gstin: r.gstin ?? null,
   smsWebhookToken: r.sms_webhook_token ?? null,
+  printPaperSize: r.print_paper_size ?? '80',
+  printAutoBill: r.print_auto_bill ?? false,
+  printAutoKot: r.print_auto_kot ?? false,
+  printCopies: r.print_copies ?? 1,
+  receiptHeader: r.receipt_header ?? null,
+  printShowLogo: r.print_show_logo ?? true,
+  printShowGstin: r.print_show_gstin ?? true,
+  printShowTableOrder: r.print_show_table_order ?? true,
+  printDuplicateWatermark: r.print_duplicate_watermark ?? true,
+  maxBillPrints: r.max_bill_prints ?? 3,
+  maxQtyPerItem: r.max_qty_per_item ?? 20,
+  maxItemsPerOrder: r.max_items_per_order ?? 20,
+  maxQtyPerOrder: r.max_qty_per_order ?? 60,
+  maxActiveOrdersPerTable: r.max_active_orders_per_table ?? 10,
+  minOrderAmountPaise: r.min_order_amount_paise ?? null,
+
   lastSmsAt: r.last_sms_at ? new Date(r.last_sms_at) : null,
   lastSmsStatus: r.last_sms_status ?? null,
   createdAt: new Date(r.created_at),
@@ -84,6 +102,9 @@ const toTable = (r: Row): DiningTable => ({
   restaurantId: r.restaurant_id,
   label: r.label,
   qrToken: r.qr_token,
+  capacity: r.capacity ?? null,
+  section: r.section ?? null,
+  isActive: r.is_active ?? true,
   createdAt: new Date(r.created_at),
 });
 
@@ -146,6 +167,32 @@ const toBill = (r: Row): Bill => ({
   lastPaymentRejectReason: r.last_payment_reject_reason ?? null,
   createdAt: new Date(r.created_at),
   paidAt: r.paid_at ? new Date(r.paid_at) : null,
+});
+
+const toBillSplit = (r: Row): BillSplit => ({
+  id: r.id,
+  billId: r.bill_id,
+  restaurantId: r.restaurant_id,
+  label: r.label,
+  amountPaise: r.amount_paise,
+  status: r.status,
+  method: r.method ?? null,
+  paidAt: r.paid_at ? new Date(r.paid_at) : null,
+  collectedByStaffId: r.collected_by_staff_id ?? null,
+  createdAt: new Date(r.created_at),
+});
+
+const toPrintLog = (r: Row): PrintLog => ({
+  id: r.id,
+  restaurantId: r.restaurant_id,
+  kind: r.kind,
+  refId: r.ref_id,
+  printNumber: r.print_number,
+  reason: r.reason ?? null,
+  printedByStaffId: r.printed_by_staff_id ?? null,
+  printedByEmail: r.printed_by_email ?? null,
+  override: r.override ?? false,
+  createdAt: new Date(r.created_at),
 });
 
 export class PgStore implements Store {
@@ -212,6 +259,22 @@ export class PgStore implements Store {
       receiptFooter: 'receipt_footer',
       gstin: 'gstin',
       smsWebhookToken: 'sms_webhook_token',
+      printPaperSize: 'print_paper_size',
+      printAutoBill: 'print_auto_bill',
+      printAutoKot: 'print_auto_kot',
+      printCopies: 'print_copies',
+      receiptHeader: 'receipt_header',
+      printShowLogo: 'print_show_logo',
+      printShowGstin: 'print_show_gstin',
+      printShowTableOrder: 'print_show_table_order',
+      printDuplicateWatermark: 'print_duplicate_watermark',
+      maxBillPrints: 'max_bill_prints',
+      maxQtyPerItem: 'max_qty_per_item',
+      maxItemsPerOrder: 'max_items_per_order',
+      maxQtyPerOrder: 'max_qty_per_order',
+      maxActiveOrdersPerTable: 'max_active_orders_per_table',
+      minOrderAmountPaise: 'min_order_amount_paise',
+
       lastSmsAt: 'last_sms_at',
       lastSmsStatus: 'last_sms_status',
     };
@@ -243,13 +306,42 @@ export class PgStore implements Store {
     );
   }
 
-  async createTable(restaurantId: string, label: string): Promise<DiningTable> {
+  async createTable(
+    restaurantId: string, label: string,
+    opts?: { capacity?: number | null; section?: string | null },
+  ): Promise<DiningTable> {
     const row = await this.one(
-      'INSERT INTO dining_tables (restaurant_id, label, qr_token) VALUES ($1, $2, $3) RETURNING *',
-      [restaurantId, label, randomBytes(16).toString('hex')],
+      `INSERT INTO dining_tables (restaurant_id, label, qr_token, capacity, section)
+       VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+      [restaurantId, label, randomBytes(16).toString('hex'),
+       opts?.capacity ?? null, opts?.section ?? null],
       toTable,
     );
     return row!;
+  }
+
+  async updateTable(
+    id: string,
+    patch: { label?: string; capacity?: number | null; section?: string | null; isActive?: boolean },
+  ): Promise<DiningTable | null> {
+    const columns: Record<string, string> = {
+      label: 'label', capacity: 'capacity', section: 'section', isActive: 'is_active',
+    };
+    const sets: string[] = [];
+    const values: unknown[] = [id];
+    for (const [field, column] of Object.entries(columns)) {
+      if (field in patch) {
+        values.push((patch as Record<string, unknown>)[field]);
+        sets.push(`${column} = $${values.length}`);
+      }
+    }
+    if (!sets.length) {
+      return this.one('SELECT * FROM dining_tables WHERE id = $1', [id], toTable);
+    }
+    return this.one(
+      `UPDATE dining_tables SET ${sets.join(', ')} WHERE id = $1 RETURNING *`,
+      values, toTable,
+    );
   }
 
   async listTables(restaurantId: string): Promise<DiningTable[]> {
@@ -1058,7 +1150,112 @@ export class PgStore implements Store {
       [restaurantId, start.toISOString(), end.toISOString()],
       toBill,
     );
-    return computeDaySummary(date, orders, bills);
+    const printLogs = await this.many(
+      `SELECT * FROM print_logs
+       WHERE restaurant_id = $1 AND created_at >= $2 AND created_at < $3`,
+      [restaurantId, start.toISOString(), end.toISOString()],
+      toPrintLog,
+    );
+    return computeDaySummary(date, orders, bills, printLogs);
+  }
+
+  async resetRestaurantData(restaurantId: string) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('DELETE FROM print_logs WHERE restaurant_id = $1', [restaurantId]);
+      const sms = await client.query(
+        'DELETE FROM payment_sms_evidence WHERE restaurant_id = $1', [restaurantId]);
+      const bills = await client.query(
+        'DELETE FROM bills WHERE restaurant_id = $1', [restaurantId]);
+      const orders = await client.query(
+        'DELETE FROM orders WHERE restaurant_id = $1', [restaurantId]);
+      const sessions = await client.query(
+        'DELETE FROM table_sessions WHERE restaurant_id = $1', [restaurantId]);
+      await client.query('COMMIT');
+      return {
+        bills: bills.rowCount ?? 0, orders: orders.rowCount ?? 0,
+        sessions: sessions.rowCount ?? 0, smsEvidence: sms.rowCount ?? 0,
+      };
+    } catch (err) { await client.query('ROLLBACK'); throw err; }
+    finally { client.release(); }
+  }
+
+  async deleteMenuItem(id: string): Promise<boolean> {
+    const { rowCount } = await this.pool.query('DELETE FROM menu_items WHERE id = $1', [id]);
+    return (rowCount ?? 0) > 0;
+  }
+
+  async deleteTable(id: string): Promise<boolean> {
+    const { rowCount } = await this.pool.query('DELETE FROM dining_tables WHERE id = $1', [id]);
+    return (rowCount ?? 0) > 0;
+  }
+
+  async createBillSplits(billId: string, amountsPaise: [number, number]): Promise<BillSplit[]> {
+    const existing = await this.listBillSplits(billId);
+    if (existing.length) return existing;
+    const bill = await this.getBill(billId);
+    if (!bill) throw new Error(`Bill ${billId} not found`);
+    const out: BillSplit[] = [];
+    for (let i = 0; i < amountsPaise.length; i += 1) {
+      const { rows } = await this.pool.query(
+        `INSERT INTO bill_splits (bill_id, restaurant_id, label, amount_paise)
+         VALUES ($1, $2, $3, $4) RETURNING *`,
+        [billId, bill.restaurantId, `Hissa ${i + 1}`, amountsPaise[i]],
+      );
+      out.push(toBillSplit(rows[0]));
+    }
+    return out;
+  }
+
+  async listBillSplits(billId: string): Promise<BillSplit[]> {
+    return this.many(
+      'SELECT * FROM bill_splits WHERE bill_id = $1 ORDER BY created_at, label',
+      [billId], toBillSplit);
+  }
+
+  async payBillSplit(splitId: string, method: PaymentMethod, staffId: string | null) {
+    const { rows } = await this.pool.query(
+      `UPDATE bill_splits SET status = 'paid', method = $2,
+         paid_at = COALESCE(paid_at, now()), collected_by_staff_id = $3
+       WHERE id = $1 RETURNING *`,
+      [splitId, method, staffId]);
+    if (!rows.length) return null;
+    const split = toBillSplit(rows[0]);
+    let bill = await this.getBill(split.billId);
+    if (!bill) return null;
+    let billPaid = bill.status === 'paid';
+    if (!billPaid) {
+      const all = await this.listBillSplits(split.billId);
+      if (all.length > 0 && all.every((s) => s.status === 'paid')) {
+        const done = await this.markBillPaid(bill.id, method, null, { verifiedByStaffId: staffId });
+        bill = done.bill; billPaid = true;
+      }
+    }
+    return { split, bill, billPaid };
+  }
+
+  async listPrintLogs(kind: 'bill' | 'kot', refId: string): Promise<PrintLog[]> {
+    return this.many(
+      'SELECT * FROM print_logs WHERE kind = $1 AND ref_id = $2 ORDER BY print_number',
+      [kind, refId], toPrintLog);
+  }
+
+  async recordPrint(input: {
+    restaurantId: string; kind: 'bill' | 'kot'; refId: string;
+    reason: string | null; printedByStaffId: string | null;
+    printedByEmail: string | null; override: boolean;
+  }): Promise<PrintLog> {
+    const existing = await this.listPrintLogs(input.kind, input.refId);
+    const { rows } = await this.pool.query(
+      `INSERT INTO print_logs
+         (restaurant_id, kind, ref_id, print_number, reason,
+          printed_by_staff_id, printed_by_email, override)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+      [input.restaurantId, input.kind, input.refId, existing.length + 1,
+       input.reason, input.printedByStaffId, input.printedByEmail, input.override],
+    );
+    return toPrintLog(rows[0]);
   }
 
   async getLastPaidBillForTable(tableId: string) {

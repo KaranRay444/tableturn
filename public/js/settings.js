@@ -238,6 +238,9 @@ const TableTurnSettings = (() => {
       <details>
         <summary>Help</summary>
         <p class="tt-settings-note">Koi dikkat ho to pehle TableTurn Onboarding Guide dekho. Phir bhi na ho to owner se sampark karo.</p>
+        <button type="button" class="tt-settings-btn" data-guide-download>Guide PDF download karo</button>
+        <p class="tt-settings-note">Guide sirf owner aur restaurant admin (malik) ko milti hai.</p>
+        <p class="tt-settings-status" data-guide-status aria-live="polite"></p>
       </details>
       <details>
         <summary>About</summary>
@@ -468,6 +471,34 @@ const TableTurnSettings = (() => {
         const choice = await deferredInstall.userChoice.catch(() => null);
         if (choice?.outcome === 'accepted') deferredInstall = null;
         refreshInstallRow();
+        return;
+      }
+      if (e.target.closest('[data-guide-download]')) {
+        const status = panel.querySelector('[data-guide-status]');
+        const ownerToken = (() => { try { return localStorage.getItem('tt_owner_token') || ''; } catch { return ''; } })();
+        const session = staffSession();
+        const path = ownerToken ? '/owner/api/guide.pdf'
+          : session?.staff?.role === 'admin' ? '/staff/guide.pdf' : null;
+        if (!path) {
+          if (status) status.textContent = 'Guide sirf owner aur restaurant admin (malik) ko milti hai — malik ke login se download karo.';
+          return;
+        }
+        try {
+          if (status) status.textContent = 'Guide taiyaar ho rahi hai…';
+          const res = await fetch(path, {
+            headers: { Authorization: `Bearer ${ownerToken || session.token}` },
+          });
+          if (!res.ok) throw new Error('Guide download nahi hui — dobara try karo');
+          const url = URL.createObjectURL(await res.blob());
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = 'TableTurn-Onboarding-Guide.pdf';
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
+          if (status) status.textContent = 'Guide PDF download ho gayi ✓';
+        } catch (err) {
+          if (status) status.textContent = err.message || 'Guide download nahi hui — dobara try karo';
+        }
         return;
       }
       if (e.target.closest('[data-logout]')) {

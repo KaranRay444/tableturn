@@ -29,7 +29,12 @@ export function istDayRange(date: string): { start: Date; end: Date } {
  * orders placed and bills paid inside the IST day; filtering here too
  * keeps the function correct even if a caller over-fetches.
  */
-export function computeDaySummary(date: string, orders: Order[], bills: Bill[]): DaySummary {
+export function computeDaySummary(
+  date: string,
+  orders: Order[],
+  bills: Bill[],
+  printLogs: Array<{ kind: 'bill' | 'kot'; printNumber: number; reason: string | null; createdAt: Date }> = [],
+): DaySummary {
   const dayOrders = orders.filter((o) => istDateString(o.createdAt) === date);
   const paidBills = bills.filter(
     (b) => b.status === 'paid' && b.paidAt !== null && istDateString(b.paidAt) === date,
@@ -96,5 +101,23 @@ export function computeDaySummary(date: string, orders: Order[], bills: Bill[]):
         itemsLabel: o.items.map((i) => `${i.quantity}× ${i.name}`).join(', '),
         totalPaise: o.items.reduce((s, i) => s + i.pricePaise * i.quantity, 0),
       })),
+    reprints: (() => {
+      const day = printLogs.filter(
+        (l) => l.printNumber > 1 && istDateString(l.createdAt) === date,
+      );
+      const byReason = new Map<string, number>();
+      for (const l of day) {
+        const key = l.reason || 'Reason nahi diya';
+        byReason.set(key, (byReason.get(key) ?? 0) + 1);
+      }
+      return {
+        count: day.length,
+        billCount: day.filter((l) => l.kind === 'bill').length,
+        kotCount: day.filter((l) => l.kind === 'kot').length,
+        reasons: [...byReason.entries()]
+          .map(([reason, count]) => ({ reason, count }))
+          .sort((a, b) => b.count - a.count),
+      };
+    })(),
   };
 }

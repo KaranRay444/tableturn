@@ -1,5 +1,7 @@
 import type {
   Bill,
+  BillSplit,
+  PrintLog,
   DaySummary,
   PaymentSmsEvidence,
   PaymentMethod,
@@ -49,6 +51,21 @@ export interface RestaurantPatch {
   smsWebhookToken?: string | null;
   lastSmsAt?: Date | null;
   lastSmsStatus?: string | null;
+  printPaperSize?: '58' | '80' | 'a4';
+  printAutoBill?: boolean;
+  printAutoKot?: boolean;
+  printCopies?: number;
+  receiptHeader?: string | null;
+  printShowLogo?: boolean;
+  printShowGstin?: boolean;
+  printShowTableOrder?: boolean;
+  printDuplicateWatermark?: boolean;
+  maxBillPrints?: number;
+  maxQtyPerItem?: number;
+  maxItemsPerOrder?: number;
+  maxQtyPerOrder?: number;
+  maxActiveOrdersPerTable?: number;
+  minOrderAmountPaise?: number | null;
 }
 
 export interface NewOrderItem {
@@ -88,7 +105,15 @@ export interface Store {
   /** Admin toggle for Table PIN mode. Null when restaurant unknown. */
   setPinModeEnabled(restaurantId: string, enabled: boolean): Promise<Restaurant | null>;
 
-  createTable(restaurantId: string, label: string): Promise<DiningTable>;
+  createTable(
+    restaurantId: string,
+    label: string,
+    opts?: { capacity?: number | null; section?: string | null },
+  ): Promise<DiningTable>;
+  updateTable(
+    id: string,
+    patch: { label?: string; capacity?: number | null; section?: string | null; isActive?: boolean },
+  ): Promise<DiningTable | null>;
   listTables(restaurantId: string): Promise<DiningTable[]>;
   getTableByQrToken(qrToken: string): Promise<DiningTable | null>;
   /**
@@ -259,6 +284,38 @@ export interface Store {
    * closes. Callers must check the device hash against the session
    * before exposing it to a guest.
    */
+  /**
+   * Demo reset support (owner-only route): delete ONLY this restaurant's
+   * transactional data — bills (+splits/claims), orders, sessions, SMS
+   * evidence. Menu/tables/staff/restaurant row stay; caller re-seeds.
+   */
+  resetRestaurantData(restaurantId: string): Promise<{
+    bills: number; orders: number; sessions: number; smsEvidence: number;
+  }>;
+  deleteMenuItem(id: string): Promise<boolean>;
+  deleteTable(id: string): Promise<boolean>;
+
+  /** Split bill into exactly 2 hisse (amounts must sum to bill total). */
+  createBillSplits(billId: string, amountsPaise: [number, number]): Promise<BillSplit[]>;
+  listBillSplits(billId: string): Promise<BillSplit[]>;
+  /**
+   * Collect one hissa. When every hissa is paid the bill itself is marked
+   * paid (method = last hissa's method) and the session closes.
+   */
+  payBillSplit(
+    splitId: string,
+    method: PaymentMethod,
+    staffId: string | null,
+  ): Promise<{ split: BillSplit; bill: Bill; billPaid: boolean } | null>;
+
+  /** Print log: kitni baar print hua + naya print record karo. */
+  listPrintLogs(kind: 'bill' | 'kot', refId: string): Promise<PrintLog[]>;
+  recordPrint(input: {
+    restaurantId: string; kind: 'bill' | 'kot'; refId: string;
+    reason: string | null; printedByStaffId: string | null;
+    printedByEmail: string | null; override: boolean;
+  }): Promise<PrintLog>;
+
   getLastPaidBillForTable(
     tableId: string,
   ): Promise<{ bill: Bill; session: TableSession; orders: Order[] } | null>;

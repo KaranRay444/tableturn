@@ -200,3 +200,53 @@ ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS opening_hours_note TEXT;
 ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS logo_url TEXT;
 ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS receipt_footer TEXT;
 ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS gstin TEXT;
+
+-- Split bill (29 Dec 2026): 2 hisse, staff collect karta hai; dono paid = bill paid.
+CREATE TABLE IF NOT EXISTS bill_splits (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  bill_id UUID NOT NULL REFERENCES bills(id) ON DELETE CASCADE,
+  restaurant_id UUID NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+  label TEXT NOT NULL,
+  amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'paid')),
+  method TEXT CHECK (method IN ('online', 'cash', 'upi', 'card')),
+  paid_at TIMESTAMPTZ,
+  collected_by_staff_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS bill_splits_by_bill ON bill_splits (bill_id);
+
+-- Printing + order-limit settings + print log (29 Dec 2026; idempotent).
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS print_paper_size TEXT NOT NULL DEFAULT '80';
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS print_auto_bill BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS print_auto_kot BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS print_copies INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS receipt_header TEXT;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS print_show_logo BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS print_show_gstin BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS print_show_table_order BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS print_duplicate_watermark BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS max_bill_prints INTEGER NOT NULL DEFAULT 3;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS max_qty_per_item INTEGER NOT NULL DEFAULT 20;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS max_items_per_order INTEGER NOT NULL DEFAULT 20;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS max_qty_per_order INTEGER NOT NULL DEFAULT 60;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS max_active_orders_per_table INTEGER NOT NULL DEFAULT 10;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS min_order_amount_paise INTEGER;
+CREATE TABLE IF NOT EXISTS print_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  restaurant_id UUID NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('bill', 'kot')),
+  ref_id UUID NOT NULL,
+  print_number INTEGER NOT NULL,
+  reason TEXT,
+  printed_by_staff_id TEXT,
+  printed_by_email TEXT,
+  override BOOLEAN NOT NULL DEFAULT false,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS print_logs_by_ref ON print_logs (kind, ref_id);
+
+-- Table management (malik, 29 Dec 2026): capacity/section/active.
+ALTER TABLE dining_tables ADD COLUMN IF NOT EXISTS capacity INTEGER;
+ALTER TABLE dining_tables ADD COLUMN IF NOT EXISTS section TEXT;
+ALTER TABLE dining_tables ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT true;

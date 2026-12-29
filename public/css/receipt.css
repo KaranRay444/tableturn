@@ -414,3 +414,7 @@
 .ttr-headline{color:#101828}
 .ttr-subline{color:#667085}
 @media (prefers-reduced-motion: reduce){.ttr-paper.ttr-fed{animation:none!important}}
+
+.ttr-reprint-label { text-align: center; font-weight: 800; letter-spacing: .08em; color: #b3261e; margin: 2px 0 6px; }
+.ttr-reprint-label:empty { display: none; }
+@media print { .ttr-reprint-label { color: #000; } }

@@ -60,7 +60,7 @@ describe('discoverability: login, UPI setting, customer receipt (Karan 29 Dec)',
     expect(receipt).toContain('playDing');
     expect(receipt).toContain('tableturn.receiptSound');
     expect(read('js/guest.js')).toContain("{ audience: 'customer' }");
-    expect(read('js/staff.js')).toContain("{ audience: 'staff' }");
+    expect(read('js/staff.js')).toContain("audience: 'staff'");
     // customer bill screen itself has no print button
     expect(read('js/guest.js')).not.toMatch(/print/i);
   });

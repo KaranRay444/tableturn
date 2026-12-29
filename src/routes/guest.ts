@@ -13,6 +13,7 @@ import { createRazorpayOrder } from '../payments/razorpay';
 import { guestPaymentView, isValidUtr, normalizeUtr, paymentSettingsOf, upiAvailable } from '../domain/payments';
 import type { Realtime } from '../realtime/socket';
 import { ipAndParam, rateLimit } from '../middleware/rateLimit';
+import { printingSettingsOf } from '../domain/printing';
 import type { Store } from '../store/store';
 
 const placeOrderSchema = z.object({
@@ -98,11 +99,17 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
           'Ye restaurant abhi TableTurn par active nahi hai. Staff se baat karo.',
         );
       }
+      if (table.isActive === false) {
+        throw new ApiError(403, 'TABLE_INACTIVE',
+          'Ye table abhi band hai — staff se bolo dusri table par bitha dein.');
+      }
       const pinModeEnabled = restaurant?.pinModeEnabled ?? false;
       const decision = decideGuestAccess({ session, pinModeEnabled, deviceTokenHash });
       const canView = deviceCanView(session, deviceTokenHash);
       const orders = session && canView ? await store.listOrdersBySession(session.id) : [];
       const bill = session && canView ? await store.getBillBySession(session.id) : null;
+      const splits = bill ? await store.listBillSplits(bill.id) : [];
+      const pendingSplit = splits.find((s) => s.status === 'pending') ?? null;
       // Receipt after payment: session closes on pay, so the paid bill is
       // exposed only to a device that was bound to that session — the next
       // customer scanning the same QR never sees the previous bill.
@@ -123,7 +130,9 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
         restaurant && canView
           ? await guestPaymentView(
               restaurant,
-              bill && bill.status === 'unpaid' ? bill.totalPaise : null,
+              bill && bill.status === 'unpaid'
+                ? (pendingSplit ? pendingSplit.amountPaise : bill.totalPaise)
+                : null,
               table.label,
             )
           : null;
@@ -142,17 +151,29 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
               logoUrl: restaurant.logoUrl,
               receiptFooter: restaurant.receiptFooter,
               gstin: restaurant.gstin,
+              // Order limits (malik setting) — stepper yahi se rukta hai.
+              limits: (() => {
+                const p = printingSettingsOf(restaurant);
+                return {
+                  maxQtyPerItem: p.maxQtyPerItem,
+                  maxItemsPerOrder: p.maxItemsPerOrder,
+                  maxQtyPerOrder: p.maxQtyPerOrder,
+                  maxActiveOrdersPerTable: p.maxActiveOrdersPerTable,
+                  minOrderAmountPaise: p.minOrderAmountPaise,
+                };
+              })(),
             }
           : null,
         // Open/closed (Batch A): closed shows a friendly message and
         // blocks new orders; bill/payment/receipt below still work.
         restaurantOpen,
         openingHoursNote: restaurant?.openingHoursNote ?? null,
-        table: { id: table.id, label: table.label },
+        table: { id: table.id, label: table.label, capacity: table.capacity ?? null, section: table.section ?? null },
         menu: menu.filter((m) => m.isAvailable),
         session: publicSessionForGuest(session),
         orders: orders.map(publicOrder),
         bill,
+        splits,
         lastPaidBill,
         lastPaidOrders,
         paymentsEnabled: paymentsConfigured(config),
@@ -187,6 +208,10 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
     }),
     asyncHandler(async (req, res) => {
       const table = await resolveTable(req.params.qrToken);
+      if (table.isActive === false) {
+        throw new ApiError(403, 'TABLE_INACTIVE',
+          'Ye table abhi band hai — staff se bolo dusri table par bitha dein.');
+      }
       const restaurant = await store.getRestaurant(table.restaurantId);
       if (restaurant && !restaurant.isActive) {
         throw new ApiError(403, 'RESTAURANT_DISABLED', 'Ye restaurant abhi active nahi hai.');
@@ -220,6 +245,47 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
           quantity: line.quantity,
           note: line.note ?? null,
         });
+      }
+
+      // Order limits (malik setting, 29 Dec 2026) — server hi final hai,
+      // client stepper sirf madad hai. Price hamesha menu se (upar), client
+      // price bhej hi nahi sakta.
+      if (restaurant) {
+        const limits = printingSettingsOf(restaurant);
+        const merged = new Map<string, number>();
+        for (const line of items) {
+          merged.set(line.menuItemId, (merged.get(line.menuItemId) ?? 0) + line.quantity);
+        }
+        for (const line of items) {
+          if ((merged.get(line.menuItemId) ?? 0) > limits.maxQtyPerItem) {
+            throw new ApiError(400, 'MAX_QTY_PER_ITEM',
+              `${line.name} ek order me zyada se zyada ${limits.maxQtyPerItem} hi ho sakta hai`);
+          }
+        }
+        if (merged.size > limits.maxItemsPerOrder) {
+          throw new ApiError(400, 'MAX_ITEMS_PER_ORDER',
+            `Ek order me zyada se zyada ${limits.maxItemsPerOrder} alag item ho sakte hain — baaki dusre order me bhej do`);
+        }
+        const totalQty = items.reduce((s, i) => s + i.quantity, 0);
+        if (totalQty > limits.maxQtyPerOrder) {
+          throw new ApiError(400, 'MAX_QTY_PER_ORDER',
+            `Ek order me kul zyada se zyada ${limits.maxQtyPerOrder} quantity ho sakti hai — baaki dusre order me bhej do`);
+        }
+        const subtotal = items.reduce((s, i) => s + i.pricePaise * i.quantity, 0);
+        if (limits.minOrderAmountPaise && subtotal < limits.minOrderAmountPaise) {
+          throw new ApiError(400, 'MIN_ORDER_AMOUNT',
+            `Minimum order Rs. ${Math.ceil(limits.minOrderAmountPaise / 100)} ka hai — kuchh aur add karo`);
+        }
+        const session = await store.getOpenSession(table.id);
+        if (session) {
+          const active = (await store.listOrdersBySession(session.id)).filter(
+            (o) => ['placed', 'accepted', 'preparing', 'ready'].includes(o.status),
+          ).length;
+          if (active >= limits.maxActiveOrdersPerTable) {
+            throw new ApiError(409, 'MAX_ACTIVE_ORDERS',
+              `Is table ke ${active} order kitchen me hain — ek serve ho jaye phir naya order do, ya waiter ko bula lo`);
+          }
+        }
       }
 
       let result;

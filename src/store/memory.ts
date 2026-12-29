@@ -5,6 +5,8 @@ import { KITCHEN_QUEUE_STATUSES } from '../domain/orderState';
 import { decideGuestAccess, generatePin, hashDeviceToken } from '../domain/sessionAccess';
 import type {
   Bill,
+  BillSplit,
+  PrintLog,
   DaySummary,
   DiningTable,
   MenuItem,
@@ -40,6 +42,8 @@ export class MemoryStore implements Store {
   private bills = new Map<string, Bill>();
   private webhookEvents = new Set<string>();
   private smsEvidence = new Map<string, PaymentSmsEvidence>();
+  private billSplits = new Map<string, BillSplit>();
+  private printLogs: PrintLog[] = [];
   private tableLocks = new Map<string, Promise<unknown>>();
 
   async init(): Promise<void> {}
@@ -79,6 +83,21 @@ export class MemoryStore implements Store {
       receiptFooter: null,
       gstin: null,
       smsWebhookToken: null,
+      printPaperSize: '80',
+      printAutoBill: false,
+      printAutoKot: false,
+      printCopies: 1,
+      receiptHeader: null,
+      printShowLogo: true,
+      printShowGstin: true,
+      printShowTableOrder: true,
+      printDuplicateWatermark: true,
+      maxBillPrints: 3,
+      maxQtyPerItem: 20,
+      maxItemsPerOrder: 20,
+      maxQtyPerOrder: 60,
+      maxActiveOrdersPerTable: 10,
+      minOrderAmountPaise: null,
       lastSmsAt: null,
       lastSmsStatus: null,
       createdAt: new Date(),
@@ -111,15 +130,31 @@ export class MemoryStore implements Store {
     return restaurant;
   }
 
-  async createTable(restaurantId: string, label: string): Promise<DiningTable> {
+  async createTable(
+    restaurantId: string, label: string,
+    opts?: { capacity?: number | null; section?: string | null },
+  ): Promise<DiningTable> {
     const table: DiningTable = {
       id: randomUUID(),
       restaurantId,
       label,
       qrToken: randomBytes(16).toString('hex'),
+      capacity: opts?.capacity ?? null,
+      section: opts?.section ?? null,
+      isActive: true,
       createdAt: new Date(),
     };
     this.tables.set(table.id, table);
+    return table;
+  }
+
+  async updateTable(
+    id: string,
+    patch: { label?: string; capacity?: number | null; section?: string | null; isActive?: boolean },
+  ): Promise<DiningTable | null> {
+    const table = this.tables.get(id);
+    if (!table) return null;
+    Object.assign(table, patch);
     return table;
   }
 
@@ -649,7 +684,80 @@ export class MemoryStore implements Store {
   async daySummary(restaurantId: string, date: string): Promise<DaySummary> {
     const orders = [...this.orders.values()].filter((o) => o.restaurantId === restaurantId);
     const bills = [...this.bills.values()].filter((b) => b.restaurantId === restaurantId);
-    return computeDaySummary(date, orders, bills);
+    return computeDaySummary(date, orders, bills,
+      this.printLogs.filter((l) => l.restaurantId === restaurantId));
+  }
+
+  async resetRestaurantData(restaurantId: string) {
+    let bills = 0; let orders = 0; let sessions = 0; let smsEvidence = 0;
+    for (const [id, b] of this.bills) if (b.restaurantId === restaurantId) { this.bills.delete(id); bills += 1; }
+    for (const [id, s] of this.billSplits) if (s.restaurantId === restaurantId) this.billSplits.delete(id);
+    for (const [id, o] of this.orders) if (o.restaurantId === restaurantId) { this.orders.delete(id); orders += 1; }
+    for (const [id, s] of this.sessions) if (s.restaurantId === restaurantId) { this.sessions.delete(id); sessions += 1; }
+    for (const [id, e] of this.smsEvidence) if (e.restaurantId === restaurantId) { this.smsEvidence.delete(id); smsEvidence += 1; }
+    this.printLogs = this.printLogs.filter((l) => l.restaurantId !== restaurantId);
+    return { bills, orders, sessions, smsEvidence };
+  }
+
+  async deleteMenuItem(id: string): Promise<boolean> { return this.menuItems.delete(id); }
+  async deleteTable(id: string): Promise<boolean> { return this.tables.delete(id); }
+
+  async createBillSplits(billId: string, amountsPaise: [number, number]): Promise<BillSplit[]> {
+    const bill = this.bills.get(billId);
+    if (!bill) throw new Error(`Bill ${billId} not found`);
+    const existing = await this.listBillSplits(billId);
+    if (existing.length) return existing;
+    return amountsPaise.map((amountPaise, i) => {
+      const split: BillSplit = {
+        id: randomUUID(), billId, restaurantId: bill.restaurantId,
+        label: `Hissa ${i + 1}`, amountPaise, status: 'pending',
+        method: null, paidAt: null, collectedByStaffId: null, createdAt: new Date(),
+      };
+      this.billSplits.set(split.id, split);
+      return split;
+    });
+  }
+
+  async listBillSplits(billId: string): Promise<BillSplit[]> {
+    return [...this.billSplits.values()]
+      .filter((s) => s.billId === billId)
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.label.localeCompare(b.label));
+  }
+
+  async payBillSplit(splitId: string, method: PaymentMethod, staffId: string | null) {
+    const split = this.billSplits.get(splitId);
+    if (!split) return null;
+    const bill = this.bills.get(split.billId);
+    if (!bill) return null;
+    if (split.status !== 'paid') {
+      split.status = 'paid'; split.method = method; split.paidAt = new Date();
+      split.collectedByStaffId = staffId;
+    }
+    const all = await this.listBillSplits(split.billId);
+    let billPaid = bill.status === 'paid';
+    if (!billPaid && all.length > 0 && all.every((s) => s.status === 'paid')) {
+      await this.markBillPaid(bill.id, method, null, { verifiedByStaffId: staffId });
+      billPaid = true;
+    }
+    return { split, bill: this.bills.get(split.billId)!, billPaid };
+  }
+
+  async listPrintLogs(kind: 'bill' | 'kot', refId: string): Promise<PrintLog[]> {
+    return this.printLogs.filter((l) => l.kind === kind && l.refId === refId);
+  }
+
+  async recordPrint(input: {
+    restaurantId: string; kind: 'bill' | 'kot'; refId: string;
+    reason: string | null; printedByStaffId: string | null;
+    printedByEmail: string | null; override: boolean;
+  }): Promise<PrintLog> {
+    const log: PrintLog = {
+      id: randomUUID(), ...input,
+      printNumber: (await this.listPrintLogs(input.kind, input.refId)).length + 1,
+      createdAt: new Date(),
+    };
+    this.printLogs.push(log);
+    return log;
   }
 
   async getLastPaidBillForTable(tableId: string) {

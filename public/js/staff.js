@@ -12,6 +12,7 @@
   let restaurantName = 'Restaurant';
   let pinModeEnabled = false;
   let paymentMethods = { upi: false, cash: true, card: true };
+  let printing = null; // malik printing settings (tables response se)
   let orders = []; // active orders
   let menu = [];
   let socket = null;
@@ -325,9 +326,13 @@
     });
     const onEvent = () => scheduleRefresh();
     socket.on('order:created', (order) => {
-      if (!knownOrderIds.has(order.id)) newOrderIds.add(order.id);
+      const isNew = !knownOrderIds.has(order.id);
+      if (isNew) newOrderIds.add(order.id);
       TT.beep();
       if (view !== 'kitchen') TT.toast(`New order — Table ${tableLabel(order.tableId)}`);
+      if (isNew && printing?.printAutoKot && ['kitchen', 'admin'].includes(role())) {
+        printKotSlip(order).catch(() => {});
+      }
       onEvent();
     });
     socket.on('order:updated', onEvent);
@@ -403,6 +408,7 @@
     openingHoursNote = tablesRes.openingHoursNote || null;
     renderBanners();
     if (tablesRes.paymentMethods) paymentMethods = tablesRes.paymentMethods;
+    if (tablesRes.printing) printing = tablesRes.printing;
     orders = ordersRes.orders;
     if (firstLoad) {
       knownOrderIds = new Set(orders.map((o) => o.id));
@@ -424,18 +430,20 @@
 
   /* ---------------- kitchen ---------------- */
 
-  function kotCard(order) {
+  function kotCard(order, queuePos = 0, isOldest = false) {
     const next = NEXT[order.status];
     const canAdvance = next && next.roles.includes(role());
     const canCancel =
       CANCELLABLE.includes(order.status) && ['waiter', 'cashier', 'admin'].includes(role());
     const ageMin = (Date.now() - new Date(order.createdAt).getTime()) / 60000;
     const verifyFirst = order.isFirstInSession && order.status === 'placed';
-    return `<article class="card kot-card ${newOrderIds.has(order.id) ? 'is-new' : ''} ${verifyFirst ? 'verify-first' : ''}">
+    return `<article class="card kot-card ${newOrderIds.has(order.id) ? 'is-new' : ''} ${verifyFirst ? 'verify-first' : ''} ${isOldest ? 'kot-oldest' : ''}">
       <div class="head">
         <span class="table-label ${verifyFirst ? 'big' : ''}">Table ${TT.esc(tableLabel(order.tableId))}</span>
         <span class="elapsed ${ageMin >= 15 ? 'late' : ''}" data-elapsed="${order.createdAt}">${TT.elapsed(order.createdAt)}</span>
       </div>
+      ${isOldest ? '<div class="oldest-banner">⏰ Sabse purana order — pehle ye banao</div>' : ''}
+      ${queuePos ? `<div class="muted small">Queue me #${queuePos} · purana order upar</div>` : ''}
       ${verifyFirst ? '<div class="verify-banner">⚠ New table session — pehle table par guest confirm karo, phir Accept dabao</div>' : ''}
       <ul>
         ${order.items
@@ -453,6 +461,7 @@
               ? `<span class="muted small">Waiting for ${next.roles[0]}</span>`
               : ''
         }
+        <button type="button" class="btn secondary small" data-kot-print="${order.id}">KOT print</button>
         ${
           canCancel
             ? `<button type="button" class="btn secondary small" data-advance="${order.id}" data-status="cancelled">Cancel</button>`
@@ -496,10 +505,17 @@
       <div class="kot-board">
         ${columns
           .map(([status, label]) => {
-            const col = orders.filter((o) => o.status === status);
+            // Time order: purana pehle, har column me upar. Sabse purana
+            // (poori queue ka) highlight hota hai taaki koi order bhoole nahi.
+            const col = orders
+              .filter((o) => o.status === status)
+              .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+            const oldestId = orders.length
+              ? [...orders].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))[0].id
+              : null;
             return `<section class="kot-col">
               <h3>${label} <span class="n num">${col.length}</span></h3>
-              ${col.length ? col.map(kotCard).join('') : '<div class="empty">Nothing here</div>'}
+              ${col.length ? col.map((o, i) => kotCard(o, i + 1, o.id === oldestId)).join('') : '<div class="empty">Nothing here</div>'}
             </section>`;
           })
           .join('')}
@@ -594,6 +610,17 @@
   }
 
   function bindAdvanceButtons(root) {
+    root.querySelectorAll('[data-kot-print]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        const order = orders.find((o) => o.id === btn.dataset.kotPrint)
+          || tables.flatMap((t) => t.orders || []).find((o) => o.id === btn.dataset.kotPrint);
+        if (!order) return;
+        printedKotIds.delete(order.id); // manual print dobara allowed (reason rule lagega)
+        btn.disabled = true;
+        await printKotSlip(order);
+        btn.disabled = false;
+      }),
+    );
     root.querySelectorAll('[data-advance]').forEach((btn) =>
       btn.addEventListener('click', async () => {
         if (btn.dataset.status === 'cancelled') return openCancelSheet(btn.dataset.advance);
@@ -733,7 +760,7 @@
               ${
                 table.session
                   ? `<div class="stats"><span>Seated</span><span class="num">${TT.elapsed(table.session.openedAt)}</span></div>
-                     <div class="stats"><span>Orders</span><span class="num">${table.orders.length}${inFlight ? ` · ${inFlight} in kitchen` : ''}</span></div>
+                     <div class="stats"><span>Orders</span><span class="num">${table.orders.length} kul · ${inFlight} kitchen me · ${table.orders.filter((o) => ['served', 'billed'].includes(o.status)).length} served</span></div>
                      <div class="stats"><span>${table.bill ? 'Bill total' : 'Running total'}</span>
                        <span class="num"><strong>${TT.money(table.bill ? table.bill.totalPaise : table.runningTotalPaise)}</strong></span></div>
                      ${ready ? `<div class="ready-flag">${ready} order${ready > 1 ? 's' : ''} ready to serve</div>` : ''}
@@ -790,7 +817,122 @@
   });
 
   // Reel-2 receipt printer (public/js/receipt.js) with real bill data.
-  function showReceipt(bill, receipt) {
+  // Reprint reason modal — 2nd print se reason mandatory (server bhi check karta hai).
+  function askReprintReason(kindLabel, nextNumber, maxPrints) {
+    return new Promise((resolve) => {
+      const reasons = ['Customer ne manga', 'Printer jam / print kharab', 'Bill kho gaya', 'Other'];
+      const slot = document.createElement('div');
+      slot.innerHTML = `
+        <div class="modal-backdrop" style="z-index:10000">
+          <div class="modal" role="dialog" aria-label="Reprint reason">
+            <div class="head"><h2>Reprint ka reason do</h2>
+              <button type="button" class="icon-btn" data-rr-close aria-label="Close">×</button></div>
+            <p class="muted small">Ye ${kindLabel} ka print #${nextNumber} hoga (limit ${maxPrints}).
+              Reason record hoga — bina reason reprint nahi hoga.</p>
+            <div class="cancel-reasons">
+              ${reasons.map((r) => `<label class="cancel-reason">
+                <input type="radio" name="rr-reason" value="${TT.esc(r)}" /> ${TT.esc(r)}</label>`).join('')}
+            </div>
+            <div class="field" style="margin-top:12px">
+              <label for="rr-other">Other hai to likho</label>
+              <input id="rr-other" maxlength="160" placeholder="Reason likho…" autocomplete="off" />
+            </div>
+            <div class="actions">
+              <button type="button" class="btn secondary" data-rr-close>Wapas</button>
+              <button type="button" class="btn" data-rr-confirm disabled>Reason ke saath print karo</button>
+            </div>
+          </div>
+        </div>`;
+      document.body.appendChild(slot);
+      const confirmBtn = slot.querySelector('[data-rr-confirm]');
+      const validate = () => {
+        const picked = slot.querySelector('input[name="rr-reason"]:checked')?.value;
+        const other = slot.querySelector('#rr-other').value.trim();
+        confirmBtn.disabled = !picked || (picked === 'Other' && other.length < 3);
+      };
+      slot.querySelectorAll('input[name="rr-reason"]').forEach((r) =>
+        r.addEventListener('change', validate));
+      slot.querySelector('#rr-other').addEventListener('input', validate);
+      const done = (value) => { slot.remove(); resolve(value); };
+      slot.querySelectorAll('[data-rr-close]').forEach((b) =>
+        b.addEventListener('click', () => done(null)));
+      confirmBtn.addEventListener('click', () => {
+        const picked = slot.querySelector('input[name="rr-reason"]:checked')?.value;
+        const other = slot.querySelector('#rr-other').value.trim();
+        done(picked === 'Other' ? other : (other ? `${picked} — ${other}` : picked));
+      });
+    });
+  }
+
+  // Server par print register karo. Limit/reason rules server enforce karta
+  // hai; yahan sirf reason maang ke bhejte hain. false = print roko.
+  async function registerPrintGuard(kind, refId) {
+    const maxPrints = printing?.maxBillPrints ?? 3;
+    let count = 0;
+    if (kind === 'bill') {
+      try {
+        const info = await staffApi(`/staff/bills/${refId}/prints`);
+        count = info.printCount;
+      } catch { /* count na mile to server final bolega */ }
+    }
+    const nextNumber = count + 1;
+    let reason = null;
+    if (nextNumber > 1) {
+      reason = await askReprintReason(kind === 'bill' ? 'bill' : 'KOT', nextNumber, maxPrints);
+      if (!reason) return false;
+    }
+    const overLimit = nextNumber > maxPrints;
+    if (overLimit && role() !== 'admin') {
+      TT.toast(`Print limit khatam — is bill ke ${maxPrints} print ho chuke hain. Aur print sirf malik (admin) override se hoga.`, true);
+      return false;
+    }
+    try {
+      const out = await staffApi(
+        kind === 'bill' ? `/staff/bills/${refId}/print` : `/staff/orders/${refId}/print`,
+        { method: 'POST', body: JSON.stringify({ reason: reason || undefined, override: overLimit }) },
+      );
+      return { printNumber: out.printCount };
+    } catch (err) {
+      TT.toast(err.message, true);
+      return false;
+    }
+  }
+
+  const printedKotIds = new Set();
+  // KOT slip print (auto-print setting on ho to naya order aate hi).
+  async function printKotSlip(order) {
+    if (printedKotIds.has(order.id)) return;
+    printedKotIds.add(order.id);
+    const verdict = await registerPrintGuard('kot', order.id);
+    if (verdict === false) return;
+    const size = printing?.printPaperSize || '80';
+    const widthMm = size === 'a4' ? 190 : Number(size) - 8;
+    const lines = (order.items || [])
+      .map((i) => `<div>${i.quantity} x ${TT.esc(i.name)}${i.note ? `<br/><em>${TT.esc(i.note)}</em>` : ''}</div>`)
+      .join('');
+    const frame = document.createElement('iframe');
+    frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+    document.body.appendChild(frame);
+    const doc = frame.contentWindow.document;
+    doc.open();
+    doc.write(`<!doctype html><html><head><title>KOT</title><style>
+      @page { size: ${size === 'a4' ? 'A4' : `${size}mm 120mm`}; margin: 4mm; }
+      body { font-family: monospace; width: ${widthMm}mm; margin: 0; }
+      h1 { font-size: 20px; margin: 0 0 4px; } div { font-size: 15px; padding: 3px 0; border-bottom: 1px dashed #999; }
+      </style></head><body>
+      <h1>KOT — Table ${TT.esc(tableLabel(order.tableId))}</h1>
+      <div>${new Date(order.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</div>
+      ${lines}
+      <div>Order #${TT.esc(String(order.id).slice(0, 8).toUpperCase())}</div>
+      </body></html>`);
+    doc.close();
+    frame.contentWindow.focus();
+    frame.contentWindow.print();
+    setTimeout(() => frame.remove(), 1500);
+  }
+
+  function showReceipt(bill, receipt, opts = {}) {
+    closeModal(); // receipt modal ke upar khulta hai — table modal band
     if (!bill || !window.TableTurnReceipt) return;
     const items = [];
     const byName = new Map();
@@ -812,8 +954,18 @@
         }
       }
     }
+    const p = printing || {};
     window.TableTurnReceipt.show({
-      restaurantName: receipt?.restaurantName || 'Restaurant',
+      restaurantName: receipt?.restaurantName || restaurantName || 'Restaurant',
+      receiptHeader: p.receiptHeader || null,
+      receiptFooter: receipt?.receiptFooter ?? null,
+      logoUrl: receipt?.logoUrl ?? null,
+      gstin: receipt?.gstin ?? null,
+      showLogo: p.printShowLogo !== false,
+      showGstin: p.printShowGstin !== false,
+      showTableOrder: p.printShowTableOrder !== false,
+      duplicateWatermark: p.printDuplicateWatermark !== false,
+      copies: p.printCopies || 1,
       tableLabel: receipt?.tableLabel || '',
       orderLabel: bill.id ? `#${String(bill.id).slice(0, 8).toUpperCase()}` : '',
       billId: bill.id,
@@ -826,7 +978,12 @@
       gstRateBps: receipt?.gstRateBps,
       totalPaise: bill.totalPaise,
       paymentMethod: bill.paymentMethod,
-    }, { audience: 'staff' });
+    }, {
+      audience: 'staff',
+      printSize: p.printPaperSize || '80',
+      autoPrint: Boolean(opts.autoPrint),
+      onBeforePrint: () => registerPrintGuard('bill', bill.id),
+    });
   }
 
   function renderTableModal(tableId, keepIfOpen = false) {
@@ -873,11 +1030,34 @@
              <input id="m-utr" inputmode="numeric" maxlength="12" placeholder="Guest ke UPI app wala reference"
                value="${TT.esc(table.bill.paymentUtr || '')}" /></div>`
         : '';
+      const splits = table.splits || [];
+      const splitBox = splits.length
+        ? `<section class="security-box" style="margin:0 0 12px">
+             <h3>Bill split — 2 hisse</h3>
+             ${splits.map((s) => `<div class="stats"><span>${TT.esc(s.label)}</span>
+               <span class="num"><strong>${TT.money(s.amountPaise)}</strong> · ${s.status === 'paid' ? `paid ✓ (${TT.esc((s.method || '').toUpperCase())})` : 'baki hai'}</span></div>
+               ${s.status !== 'paid' && canBill ? `<div class="actions" style="margin:6px 0 10px">
+                 ${paymentMethods.upi ? `<button type="button" class="btn success small" data-split-collect="${s.id}" data-method="upi">${TT.esc(s.label)} UPI mila</button>` : ''}
+                 ${paymentMethods.cash ? `<button type="button" class="btn success small" data-split-collect="${s.id}" data-method="cash">${TT.esc(s.label)} Cash mila</button>` : ''}
+                 ${paymentMethods.card ? `<button type="button" class="btn success small" data-split-collect="${s.id}" data-method="card">${TT.esc(s.label)} Card mila</button>` : ''}
+               </div>` : ''}`).join('')}
+             <p class="muted small" style="margin:6px 0 0">Dono hisse milte hi bill paid ho jayega aur table free.</p>
+           </section>`
+        : canBill
+          ? `<section class="security-box" style="margin:0 0 12px">
+               <h3>Bill split karna hai?</h3>
+               <p class="muted small" style="margin:0 0 8px">Do log aadha-aadha dein to bill 2 hisso me baant do. Pehla hissa kitna, dusra apne aap bachega.</p>
+               <div class="field" style="margin:0 0 8px"><label for="m-split-first">Pehla hissa (₹)</label>
+                 <input id="m-split-first" type="number" min="1" step="1" inputmode="numeric"
+                   value="${Math.round(table.bill.totalPaise / 200)}" /></div>
+               <button type="button" class="btn secondary small" id="m-split">Bill 2 hisso me baanto</button>
+             </section>`
+          : '';
       actions = canBill
-        ? `${claimBox}${utrField}${methodBtns}
-           <button type="button" class="btn secondary" id="m-pay-online">Collect online</button>
+        ? `${claimBox}${splitBox}${splits.length ? '' : `${utrField}${methodBtns}
+           <button type="button" class="btn secondary" id="m-pay-online">Collect online</button>`}
            <button type="button" class="btn secondary" id="m-receipt">Receipt / print</button>`
-        : '<span class="muted small">Payment waiter/cashier collect karta hai.</span>';
+        : `${splitBox}<span class="muted small">Payment waiter/cashier collect karta hai.</span>`;
     }
 
     const bill = table.bill;
@@ -1043,11 +1223,47 @@
           TT.toast(`${method.toUpperCase()} payment recorded — Table ${table.label}`);
           closeModal();
           await refresh();
-          showReceipt(out.bill, out.receipt);
+          showReceipt(out.bill, out.receipt, { autoPrint: Boolean(printing?.printAutoBill) });
         } catch (err) {
           TT.toast(err.message, true);
           btn.disabled = false;
         }
+      }),
+    );
+
+    const splitBtn = $('m-split');
+    if (splitBtn)
+      splitBtn.addEventListener('click', async () => {
+        const rupees = Number($('m-split-first')?.value || 0);
+        if (!rupees || rupees <= 0) return TT.toast('Pehla hissa ₹ me daalo', true);
+        splitBtn.disabled = true;
+        try {
+          await staffApi(`/staff/bills/${table.bill.id}/split`, {
+            method: 'POST',
+            body: JSON.stringify({ firstAmountPaise: Math.round(rupees * 100) }),
+          });
+          TT.toast('Bill 2 hisso me bant gaya — customer ko bhi hisse dikh rahe hain');
+          await refresh();
+        } catch (err) { TT.toast(err.message, true); splitBtn.disabled = false; }
+      });
+    $('modal-slot').querySelectorAll('[data-split-collect]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          const out = await staffApi(
+            `/staff/bills/${table.bill.id}/splits/${btn.dataset.splitCollect}/collect`,
+            { method: 'POST', body: JSON.stringify({ method: btn.dataset.method }) },
+          );
+          if (out.billPaid) {
+            TT.toast(`Dono hisse mil gaye — Table ${table.label} bill paid ✓`);
+            closeModal();
+            await refresh();
+            showReceipt(out.bill, null);
+          } else {
+            TT.toast('Ek hissa mil gaya — dusra baki hai');
+            await refresh();
+          }
+        } catch (err) { TT.toast(err.message, true); btn.disabled = false; }
       }),
     );
 
@@ -1139,7 +1355,11 @@
             <div class="table-scroll"><table class="data"><thead><tr><th>Date</th><th>Items</th><th>Reason</th><th class="r">Amount</th></tr></thead>
             <tbody>${rangeData.cancelledOrders.map((o) => `<tr><td>${TT.esc(o.date)}</td><td>${TT.esc(o.itemsLabel)}</td>
               <td><strong>${TT.esc(o.reason || '—')}</strong></td><td class="r num">${TT.money(o.totalPaise)}</td></tr>`).join('')}</tbody></table></div>`
-            : '<p class="muted small">Is range me koi order cancel nahi hua. 🎉</p>'}`;
+            : '<p class="muted small">Is range me koi order cancel nahi hua. 🎉</p>'}
+          <h4 style="margin:14px 0 8px">Reprint report (${rangeData.reprints?.count ?? 0})</h4>
+          ${(rangeData.reprints?.count ?? 0)
+            ? `<p class="muted small">Bill reprint: <strong>${rangeData.reprints.billCount}</strong> · KOT reprint: <strong>${rangeData.reprints.kotCount}</strong> — ${rangeData.reprints.reasons.map((r) => `${TT.esc(r.reason)} (${r.count})`).join(' · ')}</p>`
+            : '<p class="muted small">Is range me koi reprint nahi hua. 🎉</p>'}`;
       } catch (err) { $('range-body').innerHTML = `<div class="empty">${TT.esc(err.message)}</div>`; }
     };
     $('range-load').addEventListener('click', loadRange);
@@ -1173,7 +1393,9 @@
           ['Item', 'Qty', 'Revenue (Rs)'],
           ...summary.items.map((i) => [i.name, i.quantity, i.revenuePaise / 100]), [],
           ['Cancelled items', 'Reason', 'By', 'Amount (Rs)'],
-          ...(summary.cancelledOrders || []).map((o) => [o.itemsLabel, o.reason || '', o.cancelledBy || '', o.totalPaise / 100]),
+          ...(summary.cancelledOrders || []).map((o) => [o.itemsLabel, o.reason || '', o.cancelledBy || '', o.totalPaise / 100]), [],
+          ['Reprints', summary.reprints?.count ?? 0, 'Bill', summary.reprints?.billCount ?? 0, 'KOT', summary.reprints?.kotCount ?? 0],
+          ...(summary.reprints?.reasons || []).map((r) => ['Reprint reason', r.reason, r.count]),
         ];
         const csv = rows.map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
         const a = document.createElement('a');
@@ -1263,6 +1485,14 @@
           <p class="muted small" style="margin:12px 0 0">Business day runs midnight to midnight IST (Asia/Kolkata).</p>
         </section>
         <section class="card" style="padding:18px;margin-top:18px">
+          <h3 class="section-title">Reprint report (${summary.reprints?.count ?? 0})</h3>
+          ${(summary.reprints?.count ?? 0)
+            ? `<p class="muted small">Bill reprint: <strong>${summary.reprints.billCount}</strong> · KOT reprint: <strong>${summary.reprints.kotCount}</strong></p>
+               <div class="table-scroll"><table class="data"><thead><tr><th>Reason</th><th class="r">Kitni baar</th></tr></thead>
+               <tbody>${summary.reprints.reasons.map((r) => `<tr><td>${TT.esc(r.reason)}</td><td class="r num">${r.count}</td></tr>`).join('')}</tbody></table></div>`
+            : '<div class="empty">Is din koi reprint nahi hua. 🎉</div>'}
+        </section>
+        <section class="card" style="padding:18px;margin-top:18px">
           <h3 class="section-title">Cancel hue order (${(summary.cancelledOrders || []).length})</h3>
           ${(summary.cancelledOrders || []).length
             ? `<div class="table-scroll"><table class="data"><thead><tr><th>Items</th><th>Reason</th><th>Cancel kiya</th><th class="r">Amount</th></tr></thead>
@@ -1290,7 +1520,7 @@
     let sales7 = null; let salesMonth = null;
     const istD = (off) => new Date(Date.now() + 5.5 * 3600e3 - off * 86400e3).toISOString().slice(0, 10);
     try {
-      const [menuRes, payRes, subRes, smsRes, profileRes, membersRes, s7, sM] = await Promise.all([
+      const [menuRes, payRes, subRes, smsRes, profileRes, membersRes, s7, sM, printRes] = await Promise.all([
         staffApi('/staff/menu'),
         staffApi('/staff/settings/payment'),
         staffApi('/staff/settings/subscription'),
@@ -1299,7 +1529,9 @@
         staffApi('/staff/members'),
         staffApi(`/staff/reports/sales?from=${istD(6)}&to=${istD(0)}`).catch(() => null),
         staffApi(`/staff/reports/sales?from=${istD(0).slice(0, 8)}01&to=${istD(0)}`).catch(() => null),
+        staffApi('/staff/settings/printing').catch(() => null),
       ]);
+      if (printRes?.printing) printing = printRes.printing;
       sales7 = s7; salesMonth = sM;
       profile = profileRes.restaurant;
       menu = menuRes.menu;
@@ -1357,6 +1589,7 @@
         <a class="admin-chip" href="#admin-tables" data-admin-jump="admin-tables">▦ Tables &amp; QR</a>
         <a class="admin-chip" href="#admin-staff" data-admin-jump="admin-staff">👥 Staff</a>
         <a class="admin-chip" href="#admin-sms" data-admin-jump="admin-sms">📩 SMS Auto</a>
+        <a class="admin-chip" href="#admin-printing" data-admin-jump="admin-printing">🖨️ Printing</a>
         <a class="admin-chip" href="#admin-subscription" data-admin-jump="admin-subscription">⭐ Subscription</a>
         <a class="admin-chip" href="#admin-restaurant" data-admin-jump="admin-restaurant">🏪 Restaurant</a>
       </nav>
@@ -1452,6 +1685,20 @@
             </ol>
             <p class="muted small">Last SMS: <strong>${sms.lastSmsAt ? istTime(sms.lastSmsAt) : 'abhi koi SMS nahi aaya'}</strong>
               ${sms.lastSmsStatus ? `· ${TT.esc(sms.lastSmsStatus)}` : ''}</p>
+            ${sms.lastMatch ? `<div class="join-flag" style="margin:10px 0">
+              Last match status: <strong>${sms.lastMatch.status === 'auto_matched' ? 'Auto-match ho gaya ✓' : 'Match nahi hua — staff verify karega'}</strong>
+              · ${TT.money(sms.lastMatch.amountPaise)} · ${istTime(sms.lastMatch.receivedAt)}
+              ${sms.lastMatch.matchedBillId ? `· Bill #${TT.esc(String(sms.lastMatch.matchedBillId).slice(0, 8).toUpperCase())}` : '· koi bill match nahi'}
+            </div>` : '<p class="muted small">Abhi tak koi bank SMS match nahi hua — neeche ₹1 test karke dekho.</p>'}
+            <h4 style="margin:14px 0 6px">₹1 test — setup sahi hai ya nahi, 2 minute me pata karo</h4>
+            <ol class="muted small" style="margin:0;padding-left:18px;line-height:1.8">
+              <li>Upar wale steps se forwarder app ready karo (URL + token + filter).</li>
+              <li>Demo table par ek chhota order karke bill banao, ya asli table ka bill ready rakho.</li>
+              <li>Apne dusre phone se restaurant ke UPI par <strong>₹1</strong> bhejo (ya bill ke exact amount ka test payment karo).</li>
+              <li>Bank ka credit SMS restaurant wale phone par aayega — forwarder use TableTurn ko bhejega.</li>
+              <li>1 minute me yahan <strong>Last match status</strong> dekho: amount bill se match hua to payment khud confirm ho jayega.</li>
+              <li>Match na ho to Floor screen par SMS evidence dikhega — wahan se ek tap me confirm kar sakte ho. Token/filter dobara check karo.</li>
+            </ol>
             <div class="field" style="margin-top:12px">
               <label for="sms-test-body">Parser test — sample SMS chipkao (kuchh confirm nahi hoga)</label>
               <textarea id="sms-test-body" rows="3" placeholder="Rs.261.46 credited to your A/c via UPI. UTR 512345678901 -HDFC Bank"></textarea>
@@ -1462,6 +1709,67 @@
             </div>
             <div id="sms-test-result" class="muted small" style="margin-top:10px"></div>
           </div>` : ''}
+          <div class="card security-box" id="admin-printing" style="margin-bottom:18px">
+            <h3>🖨️ Printing settings</h3>
+            <p class="muted small">Bill/KOT print ka size, auto-print aur reprint limit — sab malik decide karega.
+              Ek bill kitni baar print hoga ye bhi yahin set hota hai; limit ke baad sirf malik override karega,
+              aur dusre print se reason mandatory hai.</p>
+            <form id="printing-settings">
+              <div class="field"><label for="pr-size">Default paper size</label>
+                <select id="pr-size">
+                  <option value="58" ${printing?.printPaperSize === '58' ? 'selected' : ''}>58mm thermal</option>
+                  <option value="80" ${!printing || printing.printPaperSize === '80' ? 'selected' : ''}>80mm thermal</option>
+                  <option value="a4" ${printing?.printPaperSize === 'a4' ? 'selected' : ''}>A4</option>
+                </select></div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+                <div class="field"><label for="pr-copies">Receipt copies (default)</label>
+                  <input id="pr-copies" type="number" min="1" max="5" step="1" value="${printing?.printCopies ?? 1}" /></div>
+                <div class="field"><label for="pr-maxprints">Ek bill max kitni baar print (1-10)</label>
+                  <input id="pr-maxprints" type="number" min="1" max="10" step="1" value="${printing?.maxBillPrints ?? 3}" /></div>
+              </div>
+              <label class="switch-row"><span>Payment hote hi bill auto-print</span>
+                <label class="switch"><input type="checkbox" id="pr-autobill" ${printing?.printAutoBill ? 'checked' : ''} /><span class="track"></span></label></label>
+              <label class="switch-row"><span>Naya order aate hi KOT auto-print</span>
+                <label class="switch"><input type="checkbox" id="pr-autokot" ${printing?.printAutoKot ? 'checked' : ''} /><span class="track"></span></label></label>
+              <label class="switch-row"><span>Receipt par logo dikhao</span>
+                <label class="switch"><input type="checkbox" id="pr-logo" ${printing?.printShowLogo !== false ? 'checked' : ''} /><span class="track"></span></label></label>
+              <label class="switch-row"><span>Receipt par GSTIN dikhao</span>
+                <label class="switch"><input type="checkbox" id="pr-gstin" ${printing?.printShowGstin !== false ? 'checked' : ''} /><span class="track"></span></label></label>
+              <label class="switch-row"><span>Receipt par table / order id dikhao</span>
+                <label class="switch"><input type="checkbox" id="pr-tableorder" ${printing?.printShowTableOrder !== false ? 'checked' : ''} /><span class="track"></span></label></label>
+              <label class="switch-row"><span>Reprint par DUPLICATE watermark</span>
+                <label class="switch"><input type="checkbox" id="pr-dup" ${printing?.printDuplicateWatermark !== false ? 'checked' : ''} /><span class="track"></span></label></label>
+              <div class="field"><label for="pr-header">Receipt header (upar wali line)</label>
+                <input id="pr-header" maxlength="120" placeholder="Jaise: Shree Ganesh Restaurant, Surat" value="${TT.esc(printing?.receiptHeader || '')}" /></div>
+              <div class="field"><label for="pr-footer">Receipt footer (neeche wali line)</label>
+                <input id="pr-footer" maxlength="120" placeholder="Dhanyavaad! Phir aaiye" value="${TT.esc(printing?.receiptFooter || '')}" /></div>
+              <h4 style="margin:16px 0 6px">Order limits (customer ke liye)</h4>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+                <div class="field"><label for="pr-maxqtyitem">Ek item max quantity / order</label>
+                  <input id="pr-maxqtyitem" type="number" min="1" max="100" step="1" value="${printing?.maxQtyPerItem ?? 20}" /></div>
+                <div class="field"><label for="pr-maxitems">Ek order me max alag item</label>
+                  <input id="pr-maxitems" type="number" min="1" max="50" step="1" value="${printing?.maxItemsPerOrder ?? 20}" /></div>
+                <div class="field"><label for="pr-maxqtyorder">Ek order me kul max quantity</label>
+                  <input id="pr-maxqtyorder" type="number" min="1" max="500" step="1" value="${printing?.maxQtyPerOrder ?? 60}" /></div>
+                <div class="field"><label for="pr-maxactive">Ek table par max active order</label>
+                  <input id="pr-maxactive" type="number" min="1" max="50" step="1" value="${printing?.maxActiveOrdersPerTable ?? 10}" /></div>
+              </div>
+              <div class="field"><label for="pr-minorder">Minimum order amount ₹ (khali = koi minimum nahi)</label>
+                <input id="pr-minorder" type="number" min="0" step="1" placeholder="Jaise 99"
+                  value="${printing?.minOrderAmountPaise ? Math.round(printing.minOrderAmountPaise / 100) : ''}" /></div>
+              <button class="btn block" type="submit" style="margin-top:12px">Printing settings save karo</button>
+            </form>
+            <h4 style="margin:18px 0 6px">Printer test</h4>
+            <p class="muted small">Asli bill chhune bina test receipt print karo — uspar saaf <strong>TEST</strong> likha aayega.
+              Pehle paper size chuno, phir print dabao aur printer select karo.</p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" class="btn secondary small" data-printer-test="58">Printer test 58mm</button>
+              <button type="button" class="btn secondary small" data-printer-test="80">Printer test 80mm</button>
+            </div>
+            <h4 style="margin:18px 0 6px">Onboarding guide</h4>
+            <p class="muted small">Poori setup guide PDF — naye staff ko sikhane ke liye.</p>
+            <button type="button" class="btn secondary small" id="guide-download">Guide PDF download karo</button>
+          </div>
           ${subscription ? `<div class="card security-box" id="admin-subscription" style="margin-bottom:18px">
             <h3>TableTurn subscription · ${TT.esc(subscription.status)}</h3>
             <p class="muted small">
@@ -1513,7 +1821,8 @@
             ${tables
               .map(
                 (table) => `<div class="card qr-card">
-                  <div class="label">Table ${TT.esc(table.label)}</div>
+                  <div class="label">Table ${TT.esc(table.label)}${table.isActive === false ? ' · Band hai' : ''}</div>
+                  <div class="muted small">${table.capacity ? `${table.capacity} log` : 'Capacity set nahi'}${table.section ? ` · ${TT.esc(table.section)}` : ''}${table.session ? ' · Occupied' : ''}</div>
                   <img alt="QR code for table ${TT.esc(table.label)}" data-qr="${table.id}" />
                   <div class="url">${TT.esc(location.origin)}/t/${TT.esc(table.qrToken)}</div>
                   <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
@@ -1521,18 +1830,41 @@
                     <button type="button" class="btn secondary small" data-copy="${TT.esc(location.origin)}/t/${TT.esc(table.qrToken)}">Copy link</button>
                     <button type="button" class="btn secondary small" data-print-qr="${table.id}" data-label="${TT.esc(table.label)}">Print QR</button>
                     <button type="button" class="btn secondary small danger" data-rotate-qr="${table.id}" data-label="${TT.esc(table.label)}">Change QR</button>
+                    <button type="button" class="btn secondary small" data-table-edit="${table.id}">Table edit karo</button>
+                    <button type="button" class="btn secondary small" data-table-toggle="${table.id}" data-active="${table.isActive === false ? '0' : '1'}">${table.isActive === false ? 'Table chalu karo' : 'Table band karo'}</button>
+                    <button type="button" class="btn secondary small danger" data-table-delete="${table.id}" data-label="${TT.esc(table.label)}">Table hatao</button>
                   </div>
                   <div class="muted small" style="margin-top:8px">Permanent QR — print karke table par chipka do, bill ke baad bhi yahi chalega. Rotate sirf tab karo jab code leak/misuse ho.</div>
                 </div>`,
               )
               .join('')}
           </div>
-          <form id="add-table" class="card" style="padding:16px;margin-top:14px;display:flex;gap:10px;align-items:flex-end">
-            <div class="field" style="flex:1;margin:0">
-              <label for="new-table-label">New table label</label>
-              <input id="new-table-label" maxlength="40" placeholder="T7" required />
+          <p class="muted small">Table add/edit/hataana aur QR change/print — ye sab sirf malik (admin) kar sakta hai.
+            Waiter, kitchen aur cashier ko ye button dikhte hi nahi.</p>
+          <form id="add-table" class="card" style="padding:16px;margin-top:14px">
+            <h3 class="section-title">Nayi table add karo</h3>
+            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px">
+              <div class="field"><label for="new-table-label">Table number / naam</label>
+                <input id="new-table-label" maxlength="40" placeholder="T7" required /></div>
+              <div class="field"><label for="new-table-capacity">Capacity (kitne log)</label>
+                <input id="new-table-capacity" type="number" min="1" max="100" step="1" placeholder="4" /></div>
+              <div class="field"><label for="new-table-section">Section / area (optional)</label>
+                <input id="new-table-section" maxlength="40" placeholder="AC / Family / Baher" /></div>
             </div>
-            <button class="btn" type="submit">Add table</button>
+            <button class="btn block" type="submit">Table add karo</button>
+          </form>
+          <form id="bulk-table" class="card" style="padding:16px;margin-top:14px">
+            <h3 class="section-title">Ek saath kai table add karo</h3>
+            <p class="muted small">1 se 20 table ek baar me — number apne aap aage badhega (T7, T8…).</p>
+            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px">
+              <div class="field"><label for="bulk-count">Kitni table (1-20)</label>
+                <input id="bulk-count" type="number" min="1" max="20" step="1" value="5" required /></div>
+              <div class="field"><label for="bulk-capacity">Capacity (kitne log)</label>
+                <input id="bulk-capacity" type="number" min="1" max="100" step="1" placeholder="4" /></div>
+              <div class="field"><label for="bulk-section">Section / area (optional)</label>
+                <input id="bulk-section" maxlength="40" placeholder="AC / Family / Baher" /></div>
+            </div>
+            <button class="btn block" type="submit">Tables add karo</button>
           </form>
         </section>
 
@@ -1975,13 +2307,178 @@
       try {
         await staffApi('/staff/tables', {
           method: 'POST',
-          body: JSON.stringify({ label: $('new-table-label').value.trim() }),
+          body: JSON.stringify({
+            label: $('new-table-label').value.trim(),
+            capacity: $('new-table-capacity').value ? Number($('new-table-capacity').value) : null,
+            section: $('new-table-section').value.trim() || null,
+          }),
         });
-        TT.toast('Table added');
+        TT.toast('Table add ho gayi — QR print karke chipka do');
         await refresh();
       } catch (err) {
         TT.toast(err.message, true);
       }
+    });
+    $('bulk-table')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        const out = await staffApi('/staff/tables/bulk', {
+          method: 'POST',
+          body: JSON.stringify({
+            count: Number($('bulk-count').value),
+            capacity: $('bulk-capacity').value ? Number($('bulk-capacity').value) : null,
+            section: $('bulk-section').value.trim() || null,
+          }),
+        });
+        TT.toast(`${out.tables.length} table add ho gayi — QR sheet print karo`);
+        await refresh();
+      } catch (err) { TT.toast(err.message, true); }
+    });
+    $('view-slot').querySelectorAll('[data-table-toggle]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          await staffApi(`/staff/tables/${btn.dataset.tableToggle}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ isActive: btn.dataset.active !== '1' }),
+          });
+          TT.toast(btn.dataset.active === '1' ? 'Table band kar di — guest order nahi hoga' : 'Table chalu ho gayi');
+          await refresh();
+        } catch (err) { TT.toast(err.message, true); btn.disabled = false; }
+      }),
+    );
+    $('view-slot').querySelectorAll('[data-table-delete]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        confirmModal({
+          title: 'Table hatao',
+          message: `Table ${btn.dataset.label} hata dein? Uska QR bhi band ho jayega. Occupied table delete nahi hogi.`,
+          submitLabel: 'Table hatao',
+          danger: true,
+          onConfirm: async () => {
+            await staffApi(`/staff/tables/${btn.dataset.tableDelete}`, { method: 'DELETE' });
+            TT.toast('Table hat gayi');
+            await refresh();
+          },
+        });
+      }),
+    );
+    $('view-slot').querySelectorAll('[data-table-edit]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const table = tables.find((t) => t.id === btn.dataset.tableEdit);
+        if (!table) return;
+        const slot = document.createElement('div');
+        slot.innerHTML = `
+          <div class="modal-backdrop" style="z-index:10000">
+            <div class="modal" role="dialog" aria-label="Table edit karo">
+              <div class="head"><h2>Table edit karo</h2>
+                <button type="button" class="icon-btn" data-te-close aria-label="Close">×</button></div>
+              <div class="field"><label for="te-label">Table number / naam</label>
+                <input id="te-label" maxlength="40" value="${TT.esc(table.label)}" /></div>
+              <div class="field"><label for="te-capacity">Capacity (kitne log)</label>
+                <input id="te-capacity" type="number" min="1" max="100" step="1" value="${table.capacity ?? ''}" /></div>
+              <div class="field"><label for="te-section">Section / area (optional)</label>
+                <input id="te-section" maxlength="40" value="${TT.esc(table.section || '')}" /></div>
+              <div class="actions">
+                <button type="button" class="btn secondary" data-te-close>Wapas</button>
+                <button type="button" class="btn" data-te-save>Save karo</button>
+              </div>
+            </div>
+          </div>`;
+        document.body.appendChild(slot);
+        slot.querySelectorAll('[data-te-close]').forEach((b) =>
+          b.addEventListener('click', () => slot.remove()));
+        slot.querySelector('[data-te-save]').addEventListener('click', async (e) => {
+          e.target.disabled = true;
+          try {
+            await staffApi(`/staff/tables/${table.id}`, {
+              method: 'PATCH',
+              body: JSON.stringify({
+                label: slot.querySelector('#te-label').value.trim(),
+                capacity: slot.querySelector('#te-capacity').value
+                  ? Number(slot.querySelector('#te-capacity').value) : null,
+                section: slot.querySelector('#te-section').value.trim() || null,
+              }),
+            });
+            slot.remove();
+            TT.toast('Table update ho gayi');
+            await refresh();
+          } catch (err) { TT.toast(err.message, true); e.target.disabled = false; }
+        });
+      }),
+    );
+
+    const printingForm = $('printing-settings');
+    if (printingForm)
+      printingForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = printingForm.querySelector('button[type="submit"]');
+        btn.disabled = true;
+        try {
+          const minOrder = $('pr-minorder').value;
+          const out = await staffApi('/staff/settings/printing', {
+            method: 'PATCH',
+            body: JSON.stringify({
+              printPaperSize: $('pr-size').value,
+              printCopies: Number($('pr-copies').value),
+              maxBillPrints: Number($('pr-maxprints').value),
+              printAutoBill: $('pr-autobill').checked,
+              printAutoKot: $('pr-autokot').checked,
+              printShowLogo: $('pr-logo').checked,
+              printShowGstin: $('pr-gstin').checked,
+              printShowTableOrder: $('pr-tableorder').checked,
+              printDuplicateWatermark: $('pr-dup').checked,
+              receiptHeader: $('pr-header').value.trim() || null,
+              receiptFooter: $('pr-footer').value.trim() || null,
+              maxQtyPerItem: Number($('pr-maxqtyitem').value),
+              maxItemsPerOrder: Number($('pr-maxitems').value),
+              maxQtyPerOrder: Number($('pr-maxqtyorder').value),
+              maxActiveOrdersPerTable: Number($('pr-maxactive').value),
+              minOrderAmountPaise: minOrder ? Math.round(Number(minOrder) * 100) : null,
+            }),
+          });
+          printing = out.printing;
+          TT.toast('Printing settings save ho gayi');
+          btn.disabled = false;
+        } catch (err) { TT.toast(err.message, true); btn.disabled = false; }
+      });
+
+    $('view-slot').querySelectorAll('[data-printer-test]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        if (!window.TableTurnReceipt) return;
+        window.TableTurnReceipt.show({
+          restaurantName: `${restaurantName || 'Restaurant'} — TEST`,
+          receiptHeader: 'TEST PRINT — ye asli bill nahi hai',
+          receiptFooter: 'TEST PRINT — ye asli bill nahi hai',
+          tableLabel: 'TEST',
+          orderLabel: 'TEST',
+          billId: 'TEST-PRINT',
+          paidAt: new Date().toISOString(),
+          paid: true,
+          items: [
+            { name: 'Test Item (Masala Dosa)', quantity: 1, amountPaise: 12900 },
+            { name: 'Test Item (Masala Chai)', quantity: 2, amountPaise: 8000 },
+          ],
+          subtotalPaise: 20900, cgstPaise: 523, sgstPaise: 523,
+          gstRateBps: 500, totalPaise: 21946, paymentMethod: 'cash',
+        }, { audience: 'staff', printSize: btn.dataset.printerTest });
+      }),
+    );
+
+    $('guide-download')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        const res = await fetch('/staff/guide.pdf', { headers: authHeaders() });
+        if (!res.ok) throw new Error('Guide download nahi hui — dobara try karo');
+        const url = URL.createObjectURL(await res.blob());
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'TableTurn-Onboarding-Guide.pdf';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        TT.toast('Guide PDF download ho gayi');
+      } catch (err) { TT.toast(err.message, true); }
+      btn.disabled = false;
     });
 
 

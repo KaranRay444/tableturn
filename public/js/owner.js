@@ -464,6 +464,22 @@
       </div>
 
       <div class="o-card">
+        <h2>Printing settings</h2>
+        <div class="o-kv">
+          <div><span>Paper size</span><strong>${esc(d.printing?.printPaperSize || '80')}mm</strong></div>
+          <div><span>Auto-print bill</span><strong>${d.printing?.printAutoBill ? 'ON' : 'OFF'}</strong></div>
+          <div><span>Auto-print KOT</span><strong>${d.printing?.printAutoKot ? 'ON' : 'OFF'}</strong></div>
+          <div><span>Ek bill max print</span><strong>${d.printing?.maxBillPrints ?? 3} baar</strong></div>
+          <div><span>Ek item max qty</span><strong>${d.printing?.maxQtyPerItem ?? 20}</strong></div>
+        </div>
+        <p class="o-muted">Printing aur order limit malik apne admin login se bhi badal sakta hai — yahan se tum bhi badal sakte ho.</p>
+        <div class="o-actions">
+          <button type="button" class="o-btn ghost small" data-act="printing">Printing settings badlo</button>
+          <button type="button" class="o-btn ghost small" data-act="add-tables">Tables add karo</button>
+        </div>
+      </div>
+
+      <div class="o-card">
         <h2>SMS Auto</h2>
         <div class="o-kv">
           <div><span>Token set hai?</span><strong>${d.sms.tokenSet ? 'Haan, set hai' : 'Nahi, set nahi hai'}</strong></div>
@@ -784,8 +800,11 @@
               ${demo.isActive ? 'Demo disable karo' : 'Demo enable karo'}</button>
             <button type="button" class="o-btn ghost small" data-act="demo-detail">Detail dekho</button>
           </div>
-          <p class="o-muted">Demo data reset ka safe button abhi nahi hai — purane demo order/bill
-            ek click me delete karna risky hoga. Zaroorat pade to pehle backup, phir manually saaf hoga.</p>`
+          <p class="o-muted">Demo reset: demo ke saare order, bill aur payment claim saaf ho jayenge,
+            menu, tables aur staff login wapas seed jaise ho jayenge. Asli restaurants ko kuchh nahi hoga.</p>
+          <div class="o-actions">
+            <button type="button" class="o-btn danger small" data-act="demo-reset">Demo data reset karo</button>
+          </div>`
           : '<p class="o-muted">Demo restaurant nahi mila — SEED_DEMO band ho sakta hai ya demo banaya hi nahi gaya.</p>'}
       </div>
 
@@ -804,8 +823,11 @@
 
       <div class="o-card">
         <h2>Onboarding guide</h2>
-        <p class="o-muted">Guide PDF app ke andar nahi rakhi hai, isliye yahan download link nahi hai —
-          dead link dene se achha hai sach batana. Guide Karan ke paas hai; restaurant ko bhejni ho to wahi se bhejo.</p>
+        <p class="o-muted">Poori setup guide PDF yahin se download karo — restaurant ko bhejne ke liye.
+          Guide sirf owner aur restaurant admin ko milti hai.</p>
+        <div class="o-actions">
+          <button type="button" class="o-btn small" data-act="guide-download">Guide PDF download karo</button>
+        </div>
       </div>`;
     bindCommon(el);
     const demoToggle = el.querySelector('[data-act="demo-toggle"]');
@@ -818,6 +840,56 @@
     const demoDetail = el.querySelector('[data-act="demo-detail"]');
     if (demoDetail && demo) {
       demoDetail.addEventListener('click', () => openDetail(demo.id));
+    }
+    const guideBtn = el.querySelector('[data-act="guide-download"]');
+    if (guideBtn) {
+      guideBtn.addEventListener('click', async () => {
+        guideBtn.disabled = true;
+        try {
+          const res = await fetch('/owner/api/guide.pdf', {
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+          });
+          if (!res.ok) throw new Error('Guide download nahi hui — dobara try karo');
+          const url = URL.createObjectURL(await res.blob());
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = 'TableTurn-Onboarding-Guide.pdf';
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
+          toast('Guide PDF download ho gayi');
+        } catch (err) { toast(err.message, true); }
+        guideBtn.disabled = false;
+      });
+    }
+    const resetBtn = el.querySelector('[data-act="demo-reset"]');
+    if (resetBtn && demo) {
+      resetBtn.addEventListener('click', () => {
+        openModal({
+          title: 'Demo data reset karo',
+          danger: true,
+          submitLabel: 'Reset karo',
+          bodyHtml: `
+            <p class="o-muted">Demo restaurant ke saare order, bill aur payment claim delete ho jayenge.
+              Menu, tables (T1-T6) aur staff login wapas seed jaise ho jayenge.
+              <strong>Asli restaurants ko kuchh nahi hoga.</strong></p>
+            <div class="o-field"><label>Confirm karne ke liye RESET type karo</label>
+              <input name="confirm" autocomplete="off" autocapitalize="characters"
+                placeholder="RESET" required /></div>`,
+          onSubmit: async (form) => {
+            if (String(form.get('confirm') || '').trim() !== 'RESET') {
+              throw new Error('Confirm karne ke liye RESET type karo');
+            }
+            const out = await api('/owner/api/demo/reset', {
+              method: 'POST',
+              body: JSON.stringify({ confirm: 'RESET' }),
+            });
+            toast(`Demo reset ho gaya — ${out.cleared.orders} order, ${out.cleared.bills} bill saaf`);
+            state.settings = null;
+            await refresh();
+            renderSettings();
+          },
+        });
+      });
     }
     const refreshBtn = el.querySelector('[data-act="refresh-settings"]');
     if (refreshBtn) {
@@ -913,6 +985,71 @@
             }),
           });
           await afterChange('Profile update ho gaya');
+        },
+      });
+    } else if (act === 'printing') {
+      const p = detail?.printing || {};
+      openModal({
+        title: 'Printing settings badlo',
+        bodyHtml: `
+          <p class="o-muted" style="margin:0">${esc(rest.name)} ki printing setting — malik bhi apne login se badal sakta hai.</p>
+          <label>Paper size
+            <select name="printPaperSize">
+              <option value="58" ${p.printPaperSize === '58' ? 'selected' : ''}>58mm thermal</option>
+              <option value="80" ${!p.printPaperSize || p.printPaperSize === '80' ? 'selected' : ''}>80mm thermal</option>
+              <option value="a4" ${p.printPaperSize === 'a4' ? 'selected' : ''}>A4</option>
+            </select></label>
+          <label>Ek bill max kitni baar print (1-10)
+            <input name="maxBillPrints" type="number" min="1" max="10" step="1" value="${p.maxBillPrints ?? 3}" /></label>
+          <label>Receipt copies (default)
+            <input name="printCopies" type="number" min="1" max="5" step="1" value="${p.printCopies ?? 1}" /></label>
+          <label>Ek item max quantity / order
+            <input name="maxQtyPerItem" type="number" min="1" max="100" step="1" value="${p.maxQtyPerItem ?? 20}" /></label>
+          <label class="o-check"><input type="checkbox" name="printAutoBill" ${p.printAutoBill ? 'checked' : ''} /> Payment hote hi bill auto-print</label>
+          <label class="o-check"><input type="checkbox" name="printAutoKot" ${p.printAutoKot ? 'checked' : ''} /> Naya order aate hi KOT auto-print</label>
+          <label class="o-check"><input type="checkbox" name="printDuplicateWatermark" ${p.printDuplicateWatermark !== false ? 'checked' : ''} /> Reprint par DUPLICATE watermark</label>`,
+        submitLabel: 'Printing save karo',
+        onSubmit: async (form) => {
+          await api(`/owner/api/restaurants/${id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({
+              printPaperSize: form.get('printPaperSize'),
+              maxBillPrints: Number(form.get('maxBillPrints')),
+              printCopies: Number(form.get('printCopies')),
+              maxQtyPerItem: Number(form.get('maxQtyPerItem')),
+              printAutoBill: form.get('printAutoBill') === 'on',
+              printAutoKot: form.get('printAutoKot') === 'on',
+              printDuplicateWatermark: form.get('printDuplicateWatermark') === 'on',
+            }),
+          });
+          await afterChange('Printing settings update ho gayi');
+          renderDetail(id);
+        },
+      });
+    } else if (act === 'add-tables') {
+      openModal({
+        title: 'Tables add karo',
+        bodyHtml: `
+          <p class="o-muted" style="margin:0">${esc(rest.name)} me nayi tables — number apne aap aage badhega.
+            QR malik apne admin login se print karega.</p>
+          <label>Kitni table (1-20)
+            <input name="count" type="number" min="1" max="20" step="1" value="5" required /></label>
+          <label>Capacity (kitne log, optional)
+            <input name="capacity" type="number" min="1" max="100" step="1" placeholder="4" /></label>
+          <label>Section / area (optional)
+            <input name="section" maxlength="40" placeholder="AC / Family / Baher" /></label>`,
+        submitLabel: 'Tables add karo',
+        onSubmit: async (form) => {
+          const out = await api(`/owner/api/restaurants/${id}/tables`, {
+            method: 'POST',
+            body: JSON.stringify({
+              count: Number(form.get('count')),
+              capacity: form.get('capacity') ? Number(form.get('capacity')) : null,
+              section: String(form.get('section') || '').trim() || null,
+            }),
+          });
+          await afterChange(`${out.tables.length} table add ho gayi`);
+          renderDetail(id);
         },
       });
     } else if (act === 'payment') {

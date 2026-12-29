@@ -7,6 +7,9 @@ import { isValidUpiId, paymentSettingsOf } from '../domain/payments';
 import { addOneMonth, subscriptionView } from '../domain/subscription';
 import { ApiError, asyncHandler, badRequest, conflict, notFound, unauthorized } from '../errors';
 import { ipAndEmail, rateLimit } from '../middleware/rateLimit';
+import { sendGuidePdf } from '../guide';
+import { printingSettingsOf } from '../domain/printing';
+import { resetDemoData } from '../seed';
 import type { Store } from '../store/store';
 
 /**
@@ -54,6 +57,23 @@ const patchRestaurantSchema = z
     subscriptionStatus: z.enum(['trial', 'active', 'expired', 'paused']).optional(),
     subscriptionStartDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
     subscriptionRenewalDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    // Printing + order-limit settings — owner view/edit bhi kar sakta hai.
+    printPaperSize: z.enum(['58', '80', 'a4']).optional(),
+    printAutoBill: z.boolean().optional(),
+    printAutoKot: z.boolean().optional(),
+    printCopies: z.number().int().min(1).max(5).optional(),
+    receiptHeader: z.string().max(120).nullable().optional(),
+    receiptFooter: z.string().max(120).nullable().optional(),
+    printShowLogo: z.boolean().optional(),
+    printShowGstin: z.boolean().optional(),
+    printShowTableOrder: z.boolean().optional(),
+    printDuplicateWatermark: z.boolean().optional(),
+    maxBillPrints: z.number().int().min(1).max(10).optional(),
+    maxQtyPerItem: z.number().int().min(1).max(100).optional(),
+    maxItemsPerOrder: z.number().int().min(1).max(50).optional(),
+    maxQtyPerOrder: z.number().int().min(1).max(500).optional(),
+    maxActiveOrdersPerTable: z.number().int().min(1).max(50).optional(),
+    minOrderAmountPaise: z.number().int().min(0).nullable().optional(),
   })
   .refine((body) => Object.keys(body).length > 0, { message: 'Nothing to update' });
 
@@ -384,10 +404,29 @@ export function ownerRouter(store: Store, config: Config): Router {
           razorpayConfigured: Boolean(config.razorpay.keyId && config.razorpay.keySecret),
           ownerConfigured: Boolean(config.ownerEmail && config.ownerPassword),
         },
-        // The onboarding guide PDF is not shipped inside the app/repo,
-        // so no download link is offered rather than a dead one.
-        guide: { available: false },
+        // Guide PDF app ke andar se download hota hai (owner/admin only,
+        // docs/TableTurn-Onboarding-Guide.md se request par banta hai).
+        guide: { available: true, path: '/owner/api/guide.pdf' },
       });
+    }),
+  );
+
+  // Onboarding guide PDF download (owner only — router.use(requireOwner)).
+  router.get('/guide.pdf', (_req, res) => sendGuidePdf(res));
+
+  // Demo data reset (owner only, typed confirm). Sirf demo restaurant —
+  // id client se nahi aata, demo admin login se resolve hota hai, isliye
+  // galti se bhi koi real restaurant reset nahi ho sakta.
+  router.post(
+    '/demo/reset',
+    asyncHandler(async (req, res) => {
+      const body = z.object({ confirm: z.string() }).parse(req.body ?? {});
+      if (body.confirm !== 'RESET') {
+        throw badRequest('Confirm karne ke liye RESET type karo');
+      }
+      const result = await resetDemoData(store);
+      if (!result) throw notFound('Demo restaurant');
+      res.json({ reset: true, ...result });
     }),
   );
 
@@ -504,6 +543,7 @@ export function ownerRouter(store: Store, config: Config): Router {
         restaurant: maskRestaurant(restaurant),
         subscription: subscriptionView(restaurant, today),
         payment: paymentSettingsOf(restaurant),
+        printing: printingSettingsOf(restaurant),
         sms: {
           tokenSet: Boolean(restaurant.smsWebhookToken),
           lastSmsAt: restaurant.lastSmsAt,
@@ -568,6 +608,43 @@ export function ownerRouter(store: Store, config: Config): Router {
       });
       if (!updated) throw notFound('Restaurant');
       res.json({ restaurant: maskRestaurant(updated), subscription: subscriptionView(updated) });
+    }),
+  );
+
+  // Owner table add (single ya bulk 1-20) — malik ke alawa Karan bhi.
+  router.post(
+    '/restaurants/:id/tables',
+    asyncHandler(async (req, res) => {
+      const restaurant = await store.getRestaurant(req.params.id);
+      if (!restaurant) throw notFound('Restaurant');
+      const body = z.object({
+        label: z.string().trim().min(1).max(40).optional(),
+        count: z.number().int().min(1).max(20).optional(),
+        capacity: z.number().int().min(1).max(100).nullable().optional(),
+        section: z.string().trim().max(40).nullable().optional(),
+      }).parse(req.body ?? {});
+      if (body.label && !body.count) {
+        const table = await store.createTable(restaurant.id, body.label, {
+          capacity: body.capacity ?? null, section: body.section?.trim() || null,
+        });
+        return res.status(201).json({ tables: [table] });
+      }
+      const count = body.count ?? 1;
+      const labels = new Set(
+        (await store.listTables(restaurant.id)).map((t) => t.label.toLowerCase()),
+      );
+      const created = [];
+      let n = 1;
+      while (created.length < count) {
+        const label = `T${n}`;
+        n += 1;
+        if (labels.has(label.toLowerCase())) continue;
+        labels.add(label.toLowerCase());
+        created.push(await store.createTable(restaurant.id, label, {
+          capacity: body.capacity ?? null, section: body.section?.trim() || null,
+        }));
+      }
+      return res.status(201).json({ tables: created });
     }),
   );
 

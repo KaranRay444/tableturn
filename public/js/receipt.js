@@ -103,18 +103,28 @@
     var paid = data.paid !== false;
     var r = el('div', 'ttr-receipt');
 
-    if (data.logoUrl) {
+    if (data.receiptHeader) {
+      r.appendChild(el('div', 'ttr-r-meta', data.receiptHeader));
+    }
+    // Reprint label (2nd print se): guard print register karke number bharta hai.
+    var reprintLabel = el('div', 'ttr-reprint-label');
+    if (Number(data.printNumber) > 1) {
+      reprintLabel.textContent = (data.duplicateWatermark === false ? 'REPRINT' : 'DUPLICATE / REPRINT')
+        + ' · Print #' + data.printNumber;
+    }
+    r.appendChild(reprintLabel);
+    if (data.logoUrl && data.showLogo !== false) {
       var logo = document.createElement('img');
       logo.src = data.logoUrl; logo.alt = '';
       logo.style.cssText = 'width:54px;height:54px;object-fit:contain;display:block;margin:0 auto 8px;border-radius:12px';
       r.appendChild(logo);
     }
     r.appendChild(el('div', 'ttr-r-name', data.restaurantName || 'Restaurant'));
-    if (data.gstin) r.appendChild(el('div', 'ttr-r-meta', 'GSTIN: ' + data.gstin));
+    if (data.gstin && data.showGstin !== false) r.appendChild(el('div', 'ttr-r-meta', 'GSTIN: ' + data.gstin));
 
     var metaBits = [];
-    if (data.orderLabel) metaBits.push(String(data.orderLabel));
-    if (data.tableLabel) metaBits.push(String(data.tableLabel));
+    if (data.showTableOrder !== false && data.orderLabel) metaBits.push(String(data.orderLabel));
+    if (data.showTableOrder !== false && data.tableLabel) metaBits.push(String(data.tableLabel));
     metaBits.push(paid ? 'Paid' : 'Bill');
     if (paid && data.paymentMethod === 'cash') metaBits.push('Cash');
     if (paid && data.paymentMethod === 'online') metaBits.push('Online');
@@ -405,8 +415,28 @@
     thermalBtn.type = 'button';
     thermalBtn.innerHTML = ICONS.printer;
     thermalBtn.appendChild(document.createTextNode('Thermal print'));
-    thermalBtn.addEventListener('click', function () {
+    if (Number(data.copies) > 1) {
+      tools.appendChild(el('div', 'ttr-print-label',
+        'Copies: ' + data.copies + ' — print dialog me itni copies chuno'));
+    }
+    thermalBtn.addEventListener('click', async function () {
       setPrintSize(printSize); // re-measure roll length before printing
+      // Print guard (staff): server par print log + reprint reason/limit.
+      // false = print roko; object = printNumber label update karo.
+      if (typeof options.onBeforePrint === 'function') {
+        thermalBtn.disabled = true;
+        try {
+          var verdict = await options.onBeforePrint();
+          if (verdict === false) { thermalBtn.disabled = false; return; }
+          if (verdict && Number(verdict.printNumber) > 1) {
+            overlay.querySelectorAll('.ttr-reprint-label').forEach(function (n) {
+              n.textContent = (data.duplicateWatermark === false ? 'REPRINT' : 'DUPLICATE / REPRINT')
+                + ' · Print #' + verdict.printNumber;
+            });
+          }
+        } catch (e) { thermalBtn.disabled = false; return; }
+        thermalBtn.disabled = false;
+      }
       window.print();
     });
     tools.appendChild(thermalBtn);
@@ -439,6 +469,9 @@
       setPageSize(size, rollHeightMm(size));
     }
     setPrintSize(printSize);
+    if (options.autoPrint && !customer) {
+      setTimeout(function () { thermalBtn.click(); }, 900);
+    }
 
     /* ---- states ---- */
     function renderIdle(torn) {
