@@ -10,6 +10,7 @@ import {
 } from '../domain/sessionAccess';
 import { ApiError, asyncHandler, badRequest, conflict, notFound } from '../errors';
 import { createRazorpayOrder } from '../payments/razorpay';
+import { guestPaymentView } from '../domain/payments';
 import type { Realtime } from '../realtime/socket';
 import { ipAndParam, rateLimit } from '../middleware/rateLimit';
 import type { Store } from '../store/store';
@@ -116,7 +117,18 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
             .map(publicOrder);
         }
       }
+      // Payment methods + UPI QR for the bill screen (only for the bound
+      // device that can see the bill; QR carries the exact bill total).
+      const payment =
+        restaurant && canView
+          ? await guestPaymentView(
+              restaurant,
+              bill && bill.status === 'unpaid' ? bill.totalPaise : null,
+              table.label,
+            )
+          : null;
       res.json({
+        payment,
         restaurant: restaurant
           ? { id: restaurant.id, name: restaurant.name, gstRateBps: restaurant.gstRateBps }
           : null,

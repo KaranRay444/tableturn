@@ -11,6 +11,7 @@
   let tables = []; // enriched floor state from GET /staff/tables
   let restaurantName = 'Restaurant';
   let pinModeEnabled = false;
+  let paymentMethods = { upi: false, cash: true, card: true };
   let orders = []; // active orders
   let menu = [];
   let socket = null;
@@ -200,6 +201,7 @@
     tables = tablesRes.tables;
     if (tablesRes.restaurantName) restaurantName = tablesRes.restaurantName;
     pinModeEnabled = Boolean(tablesRes.pinModeEnabled);
+    if (tablesRes.paymentMethods) paymentMethods = tablesRes.paymentMethods;
     orders = ordersRes.orders;
     if (firstLoad) {
       knownOrderIds = new Set(orders.map((o) => o.id));
@@ -435,8 +437,13 @@
            ${inFlight.length ? `<span class="muted small" style="align-self:center">${inFlight.length} order(s) not served yet</span>` : ''}`
         : '<span class="muted small">Billing is done by the cashier.</span>';
     } else if (table.bill && table.bill.status === 'unpaid') {
+      const methodBtns = [
+        paymentMethods.upi ? '<button type="button" class="btn success" data-pay-method="upi">UPI mila — confirm</button>' : '',
+        paymentMethods.cash ? '<button type="button" class="btn success" data-pay-method="cash">Cash mila — confirm</button>' : '',
+        paymentMethods.card ? '<button type="button" class="btn success" data-pay-method="card">Card mila — confirm</button>' : '',
+      ].join('');
       actions = canBill
-        ? `<button type="button" class="btn success" id="m-pay-cash">Record cash payment</button>
+        ? `${methodBtns}
            <button type="button" class="btn secondary" id="m-pay-online">Collect online</button>
            <button type="button" class="btn secondary" id="m-receipt">Receipt / print</button>`
         : '<span class="muted small">Payment is collected by the cashier or the guest online.</span>';
@@ -589,21 +596,25 @@
         }
       });
 
-    const cashBtn = $('m-pay-cash');
-    if (cashBtn)
-      cashBtn.addEventListener('click', async () => {
-        cashBtn.disabled = true;
+    $('modal-slot').querySelectorAll('[data-pay-method]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        const method = btn.dataset.payMethod;
+        btn.disabled = true;
         try {
-          const out = await staffApi(`/staff/bills/${table.bill.id}/pay-cash`, { method: 'POST', body: '{}' });
-          TT.toast(`Cash payment recorded — Table ${table.label}`);
+          const out = await staffApi(`/staff/bills/${table.bill.id}/pay`, {
+            method: 'POST',
+            body: JSON.stringify({ method }),
+          });
+          TT.toast(`${method.toUpperCase()} payment recorded — Table ${table.label}`);
           closeModal();
           await refresh();
           showReceipt(out.bill, out.receipt);
         } catch (err) {
           TT.toast(err.message, true);
-          cashBtn.disabled = false;
+          btn.disabled = false;
         }
-      });
+      }),
+    );
 
     const receiptBtn = $('m-receipt');
     if (receiptBtn)
@@ -688,6 +699,10 @@
             <div class="label">Cash · ${summary.cashBills} bill${summary.cashBills === 1 ? '' : 's'}</div></div>
           <div class="card stat-card"><div class="value num">${TT.money(summary.onlinePaise)}</div>
             <div class="label">Online · ${summary.onlineBills} bill${summary.onlineBills === 1 ? '' : 's'}</div></div>
+          <div class="card stat-card"><div class="value num">${TT.money(summary.upiPaise || 0)}</div>
+            <div class="label">UPI · ${summary.upiBills || 0} bill${summary.upiBills === 1 ? '' : 's'}</div></div>
+          <div class="card stat-card"><div class="value num">${TT.money(summary.cardPaise || 0)}</div>
+            <div class="label">Card · ${summary.cardBills || 0} bill${summary.cardBills === 1 ? '' : 's'}</div></div>
           <div class="card stat-card"><div class="value num">${TT.money(summary.cgstPaise + summary.sgstPaise)}</div>
             <div class="label">GST collected (CGST ${TT.money(summary.cgstPaise)} + SGST ${TT.money(summary.sgstPaise)})</div></div>
           <div class="card stat-card"><div class="value num">${TT.money(summary.subtotalPaise)}</div>
@@ -731,9 +746,17 @@
 
   async function renderAdmin() {
     $('view-slot').innerHTML = '<div class="skeleton">Loading admin…</div>';
+    let payment = { upiId: null, acceptUpi: false, acceptCash: true, acceptCard: true };
+    let subscription = null;
     try {
-      const menuRes = await staffApi('/staff/menu');
+      const [menuRes, payRes, subRes] = await Promise.all([
+        staffApi('/staff/menu'),
+        staffApi('/staff/settings/payment'),
+        staffApi('/staff/settings/subscription'),
+      ]);
       menu = menuRes.menu;
+      payment = payRes.payment;
+      subscription = subRes.subscription;
     } catch (err) {
       $('view-slot').innerHTML = `<div class="empty">${TT.esc(err.message)}</div>`;
       return;
@@ -754,6 +777,43 @@
               <label class="switch"><input type="checkbox" id="pin-mode-toggle" ${pinModeEnabled ? 'checked' : ''} /><span class="track"></span></label>
             </label>
           </div>
+          <div class="card security-box" style="margin-bottom:18px">
+            <h3>Payment settings</h3>
+            <p class="muted small">Bill ready hone par customer ko yahi methods dikhenge.
+            UPI ID daal ke UPI on karo to customer ke phone par exact amount wala QR aayega —
+            paisa seedha tumhare UPI par. Ye sirf restaurant admin badal sakta hai.</p>
+            <form id="payment-settings">
+              <div class="field">
+                <label for="pay-upi-id">Apni UPI ID</label>
+                <input id="pay-upi-id" maxlength="120" placeholder="naam@okhdfcbank" autocomplete="off"
+                  value="${TT.esc(payment.upiId || '')}" />
+                <div class="muted small">PhonePe/GPay/Paytm me jo UPI ID dikhti hai wahi daalo. Khali chhoda to QR nahi dikhega.</div>
+              </div>
+              <label class="switch-row">
+                <span>UPI QR ${payment.acceptUpi ? '· ON' : '· OFF'}</span>
+                <label class="switch"><input type="checkbox" id="pay-accept-upi" ${payment.acceptUpi ? 'checked' : ''} /><span class="track"></span></label>
+              </label>
+              <label class="switch-row">
+                <span>Cash (counter) ${payment.acceptCash ? '· ON' : '· OFF'}</span>
+                <label class="switch"><input type="checkbox" id="pay-accept-cash" ${payment.acceptCash ? 'checked' : ''} /><span class="track"></span></label>
+              </label>
+              <label class="switch-row">
+                <span>Card (counter) ${payment.acceptCard ? '· ON' : '· OFF'}</span>
+                <label class="switch"><input type="checkbox" id="pay-accept-card" ${payment.acceptCard ? 'checked' : ''} /><span class="track"></span></label>
+              </label>
+              <button class="btn block" type="submit" style="margin-top:12px">Payment settings save karo</button>
+            </form>
+          </div>
+          ${subscription ? `<div class="card security-box" style="margin-bottom:18px">
+            <h3>TableTurn subscription · ${TT.esc(subscription.status)}</h3>
+            <p class="muted small">
+              ${subscription.amountPaise ? `Monthly <strong>${TT.money(subscription.amountPaise)}</strong>` : 'Abhi free/trial chal raha hai — amount set nahi hai.'}
+              ${subscription.renewalDate ? `<br/>Agla renewal / due date: <strong>${TT.esc(subscription.renewalDate)}</strong>` : ''}
+              ${subscription.lastPaidDate ? `<br/>Last payment: ${TT.esc(subscription.lastPaidDate)} (${TT.esc(subscription.lastPaidMethod || '—')})` : ''}
+            </p>
+            ${subscription.warning ? `<div class="join-flag">${TT.esc(subscription.warningText || 'Renewal due hai.')}</div>` : ''}
+            <p class="muted small" style="margin:8px 0 0">Ye sirf jaankari hai — plan/amount owner set karta hai, yahan se badla nahi ja sakta.</p>
+          </div>` : ''}
           <h2 class="section-title">Tables &amp; QR codes</h2>
           <p class="muted small">Har table ka QR permanent hai — ek baar print karke chipka do, roz nahi badalna padega.</p>
           <button type="button" class="btn" id="print-all-qr" style="margin-bottom:14px">🖨 Print all table QRs (A4 sheet)</button>
@@ -858,6 +918,35 @@
           TT.toast(err.message, true);
           pinToggle.checked = !pinToggle.checked;
           pinToggle.disabled = false;
+        }
+      });
+
+    const payForm = $('payment-settings');
+    if (payForm)
+      payForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = payForm.querySelector('button[type="submit"]');
+        btn.disabled = true;
+        try {
+          const res = await staffApi('/staff/settings/payment', {
+            method: 'PATCH',
+            body: JSON.stringify({
+              upiId: $('pay-upi-id').value.trim() || null,
+              acceptUpi: $('pay-accept-upi').checked,
+              acceptCash: $('pay-accept-cash').checked,
+              acceptCard: $('pay-accept-card').checked,
+            }),
+          });
+          paymentMethods = {
+            upi: res.payment.acceptUpi && Boolean(res.payment.upiId),
+            cash: res.payment.acceptCash,
+            card: res.payment.acceptCard,
+          };
+          TT.toast('Payment settings save ho gayi — customer bill screen par turant dikhegi');
+          renderAdmin();
+        } catch (err) {
+          TT.toast(err.message, true);
+          btn.disabled = false;
         }
       });
 

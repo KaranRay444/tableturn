@@ -66,6 +66,7 @@
   let paidBill = null; // set on bill:paid so the thank-you state survives refetch
   let paidOrdersSnapshot = []; // order lines captured at bill:paid (session then closes)
   let paying = false;
+  let payMethod = null; // selected payment method on the bill screen
 
   const STEPS = ['placed', 'accepted', 'preparing', 'ready', 'served'];
   const STEP_LABELS = ['Placed', 'Accepted', 'Preparing', 'Ready', 'Served'];
@@ -275,14 +276,51 @@
       .map((l) => `<div class="g-row"><span>${TT.esc(l.name)} × ${l.quantity}</span>
           <span class="num">${TT.money(l.pricePaise * l.quantity)}</span></div>`)
       .join('');
-    const payArea = state.paymentsEnabled
-      ? `<button class="g-btn block" id="pay-online" ${paying ? 'disabled' : ''} style="margin-top:16px">
-           ${paying ? 'Confirming payment…' : `Pay ${TT.money(bill.totalPaise)} online`}
-         </button>
-         <p class="g-muted" style="text-align:center;margin:12px 0 0">
-           UPI, cards and netbanking via Razorpay. Prefer cash? Pay at the counter.</p>`
-      : `<div class="g-banner warn" style="margin:16px 0 0"><span><strong>Counter par pay karo.</strong>
-           Online payment yahan enabled nahi hai — cashier ko Table ${TT.esc(state.table.label)} bolo.</span></div>`;
+    // Payment methods (Karan, 29 Dec): UPI QR with exact amount when the
+    // restaurant configured it, else cash/card at counter. No fake QR.
+    const payment = state.payment || { methods: ['cash', 'card'], upi: null };
+    const methods = payment.methods && payment.methods.length ? payment.methods : ['cash'];
+    if (!payMethod || !methods.includes(payMethod)) payMethod = methods[0];
+    const METHOD_UI = {
+      upi: { label: 'UPI QR', sub: 'Scan karke pay karo' },
+      cash: { label: 'Cash', sub: 'Counter par' },
+      card: { label: 'Card', sub: 'Counter par' },
+    };
+    const methodChips = methods
+      .map(
+        (m) => `<button type="button" class="g-pay-method ${m === payMethod ? 'selected' : ''}" data-pay-method="${m}">
+            <strong>${METHOD_UI[m].label}</strong><small>${METHOD_UI[m].sub}</small>
+          </button>`,
+      )
+      .join('');
+    let methodBody = '';
+    if (payMethod === 'upi' && payment.upi) {
+      methodBody = `<div class="g-upi-box">
+          <div class="g-upi-qr">${payment.upi.qrSvg}</div>
+          <div class="g-upi-amount">${TT.money(payment.upi.amountPaise)}</div>
+          <p class="g-muted" style="text-align:center;margin:4px 0 12px">
+            Kisi bhi UPI app se scan karo — amount pehle se bhara hai.<br />
+            Pay karne ke baad staff ko bata do, wo confirm kar dega.</p>
+          <a class="g-btn block" href="${TT.esc(payment.upi.uri)}">UPI app kholo aur pay karo</a>
+        </div>`;
+    } else if (payMethod === 'cash') {
+      methodBody = `<div class="g-banner warn" style="margin:0"><span><strong>Cash counter par do.</strong>
+        Cashier ko Table ${TT.esc(state.table.label)} bolo — ${TT.money(bill.totalPaise)} cash de do, receipt yahin aa jayegi.</span></div>`;
+    } else if (payMethod === 'card') {
+      methodBody = `<div class="g-banner warn" style="margin:0"><span><strong>Card counter par chalega.</strong>
+        Cashier ko Table ${TT.esc(state.table.label)} bolo — card machine se ${TT.money(bill.totalPaise)} pay karo, receipt yahin aa jayegi.</span></div>`;
+    }
+    const onlineBtn = state.paymentsEnabled
+      ? `<button class="g-btn light block" id="pay-online" ${paying ? 'disabled' : ''} style="margin-top:12px">
+           ${paying ? 'Confirming payment…' : `Pay ${TT.money(bill.totalPaise)} online (Razorpay)`}
+         </button>`
+      : '';
+    const payArea = `<div class="g-pay">
+        <h4 class="g-pay-title">Payment method chuno</h4>
+        <div class="g-pay-methods">${methodChips}</div>
+        ${methodBody}
+        ${onlineBtn}
+      </div>`;
     slot.innerHTML = `
       <section class="g-panel">
         <h3 class="g-bill-title">Your bill</h3>
@@ -298,6 +336,12 @@
         ${payArea}
       </section>`;
     $('pay-online')?.addEventListener('click', payOnline);
+    slot.querySelectorAll('[data-pay-method]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        payMethod = btn.dataset.payMethod;
+        renderBill();
+      }),
+    );
   }
 
   async function payOnline() {
@@ -844,6 +888,7 @@
       onEvent();
     });
     socket.on('session:closed', () => onEvent());
+    socket.on('payment:updated', () => onEvent());
     socket.on('bill:paid', (bill) => {
       paidOrdersSnapshot = state?.orders ? [...state.orders] : [];
       paidBill = bill;

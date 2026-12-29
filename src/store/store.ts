@@ -1,6 +1,8 @@
 import type {
   Bill,
   DaySummary,
+  PaymentMethod,
+  SubscriptionStatus,
   DiningTable,
   MenuItem,
   Order,
@@ -27,6 +29,16 @@ export interface RestaurantPatch {
   gstRateBps?: number;
   isActive?: boolean;
   planStatus?: string;
+  upiId?: string | null;
+  acceptUpi?: boolean;
+  acceptCash?: boolean;
+  acceptCard?: boolean;
+  subscriptionAmountPaise?: number | null;
+  subscriptionStatus?: SubscriptionStatus;
+  subscriptionStartDate?: string | null;
+  subscriptionRenewalDate?: string | null;
+  subscriptionLastPaidDate?: string | null;
+  subscriptionLastPaidMethod?: string | null;
 }
 
 export interface NewOrderItem {
@@ -163,7 +175,7 @@ export interface Store {
    */
   markBillPaid(
     billId: string,
-    method: 'online' | 'cash',
+    method: PaymentMethod,
     razorpayPaymentId: string | null,
   ): Promise<{ bill: Bill; alreadyPaid: boolean }>;
 

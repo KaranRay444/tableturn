@@ -12,6 +12,9 @@ export type OrderStatus =
 
 export type SessionStatus = 'open' | 'billed' | 'closed';
 export type BillStatus = 'unpaid' | 'paid';
+/** How a bill was settled. 'online' = Razorpay webhook; others staff-confirmed. */
+export type PaymentMethod = 'upi' | 'cash' | 'card' | 'online';
+export type SubscriptionStatus = 'trial' | 'active' | 'expired' | 'paused';
 
 export interface Restaurant {
   id: string;
@@ -28,6 +31,29 @@ export interface Restaurant {
   isActive: boolean;
   /** Manual plan label set by the owner (trial/active/paused…), no gateway. */
   planStatus: string;
+  /**
+   * Payment settings, edited by the restaurant admin (role 'admin') from
+   * their own login — Karan, 29 Dec 2026. upiId null = no UPI QR is ever
+   * shown to guests (never a fake QR). accept* toggles decide which
+   * methods the customer bill screen offers.
+   */
+  upiId: string | null;
+  acceptUpi: boolean;
+  acceptCash: boolean;
+  acceptCard: boolean;
+  /**
+   * Monthly subscription (Karan, 29 Dec 2026): owner-managed, pricing TBD
+   * by Karan — amount unset (null) = free/trial for now. Expiry only shows
+   * a warning; it never hard-blocks the restaurant (rules decided later).
+   */
+  subscriptionAmountPaise: number | null;
+  subscriptionStatus: SubscriptionStatus;
+  /** YYYY-MM-DD (IST business dates). */
+  subscriptionStartDate: string | null;
+  subscriptionRenewalDate: string | null;
+  subscriptionLastPaidDate: string | null;
+  /** Free-text note e.g. "UPI", "cash", txn ref — owner records manually. */
+  subscriptionLastPaidMethod: string | null;
   createdAt: Date;
 }
 
@@ -129,7 +155,7 @@ export interface Bill {
   status: BillStatus;
   razorpayOrderId: string | null;
   razorpayPaymentId: string | null;
-  paymentMethod: 'online' | 'cash' | null;
+  paymentMethod: PaymentMethod | null;
   createdAt: Date;
   paidAt: Date | null;
 }
@@ -150,6 +176,10 @@ export interface DaySummary {
   cashPaise: number;
   onlineBills: number;
   onlinePaise: number;
+  upiBills: number;
+  upiPaise: number;
+  cardBills: number;
+  cardPaise: number;
   avgBillPaise: number;
   /** Every item sold that day (non-cancelled orders), best sellers first. */
   items: Array<{ name: string; quantity: number; revenuePaise: number }>;

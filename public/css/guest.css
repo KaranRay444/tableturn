@@ -484,3 +484,29 @@ body.guest-page .toast.error { background: #b3352b; }
     transition-duration: .001s !important; scroll-behavior: auto !important;
   }
 }
+
+/* ---------- payment methods + UPI QR (29 Dec 2026) ---------- */
+.g-pay { margin-top: 18px; }
+.g-pay-title { margin: 0 0 10px; font-size: 15px; font-weight: 800; color: #141210; }
+.g-pay-methods { display: flex; gap: 8px; margin-bottom: 14px; }
+.g-pay-method {
+  flex: 1 1 0; min-width: 0; border: 2px solid #eadfc8; background: #fff;
+  border-radius: 18px; padding: 11px 6px; cursor: pointer; font-family: inherit;
+  display: flex; flex-direction: column; align-items: center; gap: 1px;
+  transition: transform .12s ease, background .15s ease, border-color .15s ease;
+}
+.g-pay-method:active { transform: scale(.96); }
+.g-pay-method strong { font-size: 15px; color: #141210; }
+.g-pay-method small { font-size: 11px; color: #8a8378; font-weight: 600; }
+.g-pay-method.selected { background: #141210; border-color: #141210; }
+.g-pay-method.selected strong { color: #fff; }
+.g-pay-method.selected small { color: #cfc6b4; }
+.g-upi-box {
+  background: #fff; border: 1px solid #f0e4cb; border-radius: 24px;
+  padding: 18px 16px 16px; text-align: center;
+  animation: g-rise .35s ease both;
+}
+.g-upi-qr { width: min(240px, 72vw); margin: 0 auto; }
+.g-upi-qr svg { width: 100%; height: auto; display: block; }
+.g-upi-amount { font-size: 30px; font-weight: 900; color: #141210; margin-top: 8px; letter-spacing: -.5px; }
+@keyframes g-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }

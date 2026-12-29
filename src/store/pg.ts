@@ -14,6 +14,7 @@ import type {
   Order,
   OrderItem,
   OrderStatus,
+  PaymentMethod,
   Restaurant,
   StaffRole,
   StaffUser,
@@ -35,6 +36,22 @@ const toRestaurant = (r: Row): Restaurant => ({
   pinModeEnabled: r.pin_mode_enabled ?? false,
   isActive: r.is_active ?? true,
   planStatus: r.plan_status ?? 'trial',
+  upiId: r.upi_id ?? null,
+  acceptUpi: r.accept_upi ?? false,
+  acceptCash: r.accept_cash ?? true,
+  acceptCard: r.accept_card ?? true,
+  subscriptionAmountPaise: r.subscription_amount_paise ?? null,
+  subscriptionStatus: r.subscription_status ?? 'trial',
+  subscriptionStartDate: r.subscription_start_date
+    ? String(r.subscription_start_date).slice(0, 10)
+    : null,
+  subscriptionRenewalDate: r.subscription_renewal_date
+    ? String(r.subscription_renewal_date).slice(0, 10)
+    : null,
+  subscriptionLastPaidDate: r.subscription_last_paid_date
+    ? String(r.subscription_last_paid_date).slice(0, 10)
+    : null,
+  subscriptionLastPaidMethod: r.subscription_last_paid_method ?? null,
   createdAt: new Date(r.created_at),
 });
 
@@ -147,6 +164,16 @@ export class PgStore implements Store {
       gstRateBps: 'gst_rate_bps',
       isActive: 'is_active',
       planStatus: 'plan_status',
+      upiId: 'upi_id',
+      acceptUpi: 'accept_upi',
+      acceptCash: 'accept_cash',
+      acceptCard: 'accept_card',
+      subscriptionAmountPaise: 'subscription_amount_paise',
+      subscriptionStatus: 'subscription_status',
+      subscriptionStartDate: 'subscription_start_date',
+      subscriptionRenewalDate: 'subscription_renewal_date',
+      subscriptionLastPaidDate: 'subscription_last_paid_date',
+      subscriptionLastPaidMethod: 'subscription_last_paid_method',
     };
     const sets: string[] = [];
     const values: unknown[] = [id];
@@ -738,7 +765,7 @@ export class PgStore implements Store {
 
   async markBillPaid(
     billId: string,
-    method: 'online' | 'cash',
+    method: PaymentMethod,
     razorpayPaymentId: string | null,
   ): Promise<{ bill: Bill; alreadyPaid: boolean }> {
     const client = await this.pool.connect();

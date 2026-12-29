@@ -10,6 +10,7 @@ import type {
   MenuItem,
   Order,
   OrderStatus,
+  PaymentMethod,
   Restaurant,
   StaffRole,
   StaffUser,
@@ -59,6 +60,16 @@ export class MemoryStore implements Store {
       pinModeEnabled: false,
       isActive: true,
       planStatus,
+      upiId: null,
+      acceptUpi: false,
+      acceptCash: true,
+      acceptCard: true,
+      subscriptionAmountPaise: null,
+      subscriptionStatus: 'trial',
+      subscriptionStartDate: null,
+      subscriptionRenewalDate: null,
+      subscriptionLastPaidDate: null,
+      subscriptionLastPaidMethod: null,
       createdAt: new Date(),
     };
     this.restaurants.set(restaurant.id, restaurant);
@@ -446,7 +457,7 @@ export class MemoryStore implements Store {
 
   async markBillPaid(
     billId: string,
-    method: 'online' | 'cash',
+    method: PaymentMethod,
     razorpayPaymentId: string | null,
   ): Promise<{ bill: Bill; alreadyPaid: boolean }> {
     const bill = this.bills.get(billId);

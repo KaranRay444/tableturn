@@ -110,6 +110,8 @@
     metaBits.push(paid ? 'Paid' : 'Bill');
     if (paid && data.paymentMethod === 'cash') metaBits.push('Cash');
     if (paid && data.paymentMethod === 'online') metaBits.push('Online');
+    if (paid && data.paymentMethod === 'upi') metaBits.push('UPI');
+    if (paid && data.paymentMethod === 'card') metaBits.push('Card');
     r.appendChild(el('div', 'ttr-r-meta', metaBits.join(' · ')));
 
     r.appendChild(el('div', 'ttr-r-total-big', money(data.totalPaise)));

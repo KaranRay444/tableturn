@@ -3,7 +3,9 @@ import { z } from 'zod';
 import { hashPassword, requireOwner, safeEqual, signOwnerToken } from '../auth/auth';
 import type { Config } from '../config';
 import { istDateString } from '../domain/daySummary';
-import { ApiError, asyncHandler, conflict, notFound, unauthorized } from '../errors';
+import { isValidUpiId, paymentSettingsOf } from '../domain/payments';
+import { addOneMonth, subscriptionView } from '../domain/subscription';
+import { ApiError, asyncHandler, badRequest, conflict, notFound, unauthorized } from '../errors';
 import { ipAndEmail, rateLimit } from '../middleware/rateLimit';
 import type { Store } from '../store/store';
 
@@ -39,6 +41,16 @@ const patchRestaurantSchema = z
     gstRateBps: z.number().int().min(0).max(2800).optional(),
     isActive: z.boolean().optional(),
     planStatus: z.string().min(1).max(40).optional(),
+    // Owner can also fix payment settings if a restaurant asks for help.
+    upiId: z.string().max(120).nullable().optional(),
+    acceptUpi: z.boolean().optional(),
+    acceptCash: z.boolean().optional(),
+    acceptCard: z.boolean().optional(),
+    // Monthly subscription (owner-managed; pricing TBD by Karan).
+    subscriptionAmountPaise: z.number().int().min(0).nullable().optional(),
+    subscriptionStatus: z.enum(['trial', 'active', 'expired', 'paused']).optional(),
+    subscriptionStartDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    subscriptionRenewalDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
   })
   .refine((body) => Object.keys(body).length > 0, { message: 'Nothing to update' });
 
@@ -46,6 +58,15 @@ const resetPasswordSchema = z.object({
   /** Defaults to the restaurant's first admin when omitted. */
   email: z.string().email().optional(),
   newPassword: z.string().min(8).max(200),
+});
+
+const markPaidSchema = z.object({
+  /** YYYY-MM-DD; defaults to today (IST). */
+  paidDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  /** e.g. "UPI", "cash", txn note. */
+  methodNote: z.string().min(1).max(120).optional(),
+  /** Next renewal; defaults to one month after the later of paid/renewal. */
+  renewalDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
 
 const createStaffSchema = z.object({
@@ -104,6 +125,7 @@ export function ownerRouter(store: Store, config: Config): Router {
           ]);
           return {
             ...restaurant,
+            subscription: subscriptionView(restaurant, date),
             tableCount: tables.length,
             staffCount: staff.length,
             menuCount: menu.length,
@@ -112,6 +134,10 @@ export function ownerRouter(store: Store, config: Config): Router {
               ordersPlaced: summary.ordersPlaced,
               billsPaid: summary.billsPaid,
               revenuePaise: summary.revenuePaise,
+              upiPaise: summary.upiPaise,
+              cashPaise: summary.cashPaise,
+              cardPaise: summary.cardPaise,
+              onlinePaise: summary.onlinePaise,
             },
           };
         }),
@@ -153,6 +179,12 @@ export function ownerRouter(store: Store, config: Config): Router {
     '/restaurants/:id',
     asyncHandler(async (req, res) => {
       const body = patchRestaurantSchema.parse(req.body);
+      const existing = await store.getRestaurant(req.params.id);
+      if (!existing) throw notFound('Restaurant');
+      const next = { ...paymentSettingsOf(existing), ...body };
+      if (typeof next.upiId === 'string') next.upiId = next.upiId.trim() || null;
+      if (next.upiId && !isValidUpiId(next.upiId)) throw badRequest('UPI ID format sahi nahi hai');
+      if (next.acceptUpi && !next.upiId) throw badRequest('UPI on karne ke liye UPI ID chahiye');
       const restaurant = await store.updateRestaurant(req.params.id, body);
       if (!restaurant) throw notFound('Restaurant');
       res.json({ restaurant });
@@ -187,6 +219,32 @@ export function ownerRouter(store: Store, config: Config): Router {
         typeof req.query.date === 'string' ? req.query.date : istDateString(new Date());
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw conflict('date must be YYYY-MM-DD');
       res.json({ summary: await store.daySummary(restaurant.id, date) });
+    }),
+  );
+
+  // Mark subscription paid manually (owner records UPI/cash received
+  // outside TableTurn). Sets status active + next renewal (+1 month).
+  router.post(
+    '/restaurants/:id/subscription/mark-paid',
+    asyncHandler(async (req, res) => {
+      const body = markPaidSchema.parse(req.body ?? {});
+      const restaurant = await store.getRestaurant(req.params.id);
+      if (!restaurant) throw notFound('Restaurant');
+      const paidDate = body.paidDate ?? istDateString(new Date());
+      const base =
+        restaurant.subscriptionRenewalDate &&
+        restaurant.subscriptionRenewalDate > paidDate
+          ? restaurant.subscriptionRenewalDate
+          : paidDate;
+      const updated = await store.updateRestaurant(restaurant.id, {
+        subscriptionStatus: 'active',
+        subscriptionStartDate: restaurant.subscriptionStartDate ?? paidDate,
+        subscriptionLastPaidDate: paidDate,
+        subscriptionLastPaidMethod: body.methodNote ?? null,
+        subscriptionRenewalDate: body.renewalDate ?? addOneMonth(base),
+      });
+      if (!updated) throw notFound('Restaurant');
+      res.json({ restaurant: updated, subscription: subscriptionView(updated) });
     }),
   );
 

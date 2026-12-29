@@ -74,11 +74,18 @@
             Tables <strong>${r.tableCount}</strong> · Menu items <strong>${r.menuCount}</strong> ·
             Staff <strong>${r.staffCount}</strong> · GST <strong>${r.gstRateBps / 100}%</strong><br/>
             Aaj: <strong>${r.today.ordersPlaced} orders</strong> · <strong>${r.today.billsPaid} bills paid</strong> ·
-            sale <strong>${money(r.today.revenuePaise)}</strong>
+            sale <strong>${money(r.today.revenuePaise)}</strong><br/>
+            Subscription: <strong>${esc(r.subscription?.status || 'trial')}</strong> ·
+            ${r.subscription?.amountPaise ? `<strong>${money(r.subscription.amountPaise)}/month</strong>` : 'amount set nahi (free/trial)'} ·
+            renewal <strong>${esc(r.subscription?.renewalDate || '—')}</strong>
+            ${r.subscription?.lastPaidDate ? `· last paid ${esc(r.subscription.lastPaidDate)} (${esc(r.subscription.lastPaidMethod || '—')})` : ''}
+            ${r.subscription?.warning ? '<br/><strong style="color:#b3352b">Renewal due hai — restaurant band nahi hua, sirf warning hai.</strong>' : ''}
           </div>
           <div class="o-actions">
             <button type="button" class="o-btn ghost small" data-act="toggle">${r.isActive ? 'Disable karo' : 'Enable karo'}</button>
             <button type="button" class="o-btn ghost small" data-act="plan">Plan badlo</button>
+            <button type="button" class="o-btn ghost small" data-act="subscription">Subscription set karo</button>
+            <button type="button" class="o-btn ghost small" data-act="mark-paid">Subscription paid mark karo</button>
             <button type="button" class="o-btn ghost small" data-act="reset">Admin password reset</button>
             <button type="button" class="o-btn ghost small" data-act="staff">Staff add karo</button>
           </div>
@@ -105,6 +112,30 @@
                 method: 'PATCH', body: JSON.stringify({ planStatus: plan.trim() }),
               });
               toast('Plan update ho gaya');
+            } else if (btn.dataset.act === 'subscription') {
+              const amount = prompt('Monthly subscription amount ₹ me (khali = free/trial, amount unset):',
+                rest.subscription?.amountPaise ? String(rest.subscription.amountPaise / 100) : '');
+              if (amount === null) return;
+              const status = prompt('Status (trial / active / expired / paused):', rest.subscription?.storedStatus || 'trial');
+              if (!status) return;
+              const renewal = prompt('Renewal / next due date (YYYY-MM-DD, khali chalega):', rest.subscription?.renewalDate || '');
+              if (renewal === null) return;
+              await api(`/owner/api/restaurants/${id}`, {
+                method: 'PATCH',
+                body: JSON.stringify({
+                  subscriptionAmountPaise: amount.trim() === '' ? null : Math.round(Number(amount) * 100),
+                  subscriptionStatus: status.trim(),
+                  subscriptionRenewalDate: renewal.trim() === '' ? null : renewal.trim(),
+                }),
+              });
+              toast('Subscription update ho gaya');
+            } else if (btn.dataset.act === 'mark-paid') {
+              const method = prompt('Payment kaise mila? (UPI / cash / note):', 'UPI');
+              if (!method) return;
+              const out = await api(`/owner/api/restaurants/${id}/subscription/mark-paid`, {
+                method: 'POST', body: JSON.stringify({ methodNote: method.trim() }),
+              });
+              toast(`Paid mark ho gaya — agla renewal ${out.subscription.renewalDate}`);
             } else if (btn.dataset.act === 'reset') {
               const pw = prompt(`${rest.name} ke admin ka naya password (min 8 characters):`);
               if (!pw) return;

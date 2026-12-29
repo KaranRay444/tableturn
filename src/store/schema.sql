@@ -120,3 +120,29 @@ CREATE UNIQUE INDEX IF NOT EXISTS orders_client_order_id_per_session
 ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT true;
 ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS plan_status TEXT NOT NULL DEFAULT 'trial';
 ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS image_url TEXT;
+
+-- Payment settings (added 29 Dec 2026; idempotent). Restaurant admin edits
+-- UPI ID + accepted methods from their own login; guests see a UPI QR only
+-- when accept_upi is on AND upi_id is set — never a fake QR.
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS upi_id TEXT;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS accept_upi BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS accept_cash BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS accept_card BOOLEAN NOT NULL DEFAULT true;
+-- Bills can now settle by UPI/card at the counter too (staff-confirmed).
+DO $$
+BEGIN
+  ALTER TABLE bills DROP CONSTRAINT IF EXISTS bills_payment_method_check;
+  ALTER TABLE bills ADD CONSTRAINT bills_payment_method_check
+    CHECK (payment_method IN ('online', 'cash', 'upi', 'card'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+-- Monthly subscription (added 29 Dec 2026; idempotent). Owner-managed,
+-- amount nullable = free/trial until Karan fixes pricing. Expiry warns
+-- only, never blocks.
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS subscription_amount_paise INTEGER;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS subscription_status TEXT NOT NULL DEFAULT 'trial';
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS subscription_start_date DATE;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS subscription_renewal_date DATE;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS subscription_last_paid_date DATE;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS subscription_last_paid_method TEXT;

@@ -59,6 +59,8 @@ export function computeDaySummary(date: string, orders: Order[], bills: Bill[]):
   const sum = (fn: (b: Bill) => number) => paidBills.reduce((s, b) => s + fn(b), 0);
   const cash = paidBills.filter((b) => b.paymentMethod === 'cash');
   const online = paidBills.filter((b) => b.paymentMethod === 'online');
+  const upi = paidBills.filter((b) => b.paymentMethod === 'upi');
+  const card = paidBills.filter((b) => b.paymentMethod === 'card');
   const revenuePaise = sum((b) => b.totalPaise);
 
   return {
@@ -75,6 +77,10 @@ export function computeDaySummary(date: string, orders: Order[], bills: Bill[]):
     cashPaise: cash.reduce((s, b) => s + b.totalPaise, 0),
     onlineBills: online.length,
     onlinePaise: online.reduce((s, b) => s + b.totalPaise, 0),
+    upiBills: upi.length,
+    upiPaise: upi.reduce((s, b) => s + b.totalPaise, 0),
+    cardBills: card.length,
+    cardPaise: card.reduce((s, b) => s + b.totalPaise, 0),
     avgBillPaise: paidBills.length ? Math.round(revenuePaise / paidBills.length) : 0,
     items,
     topItems: items.slice(0, 5),
