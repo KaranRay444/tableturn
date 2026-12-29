@@ -610,7 +610,7 @@
             data-item="${TT.esc(item.id)}" role="button" tabindex="0"
             aria-label="${TT.esc(item.name)}, ${TT.money(item.pricePaise)}">
           ${inBag ? `<span class="g-inbag">${inBag} in bag</span>` : ''}
-          <div class="dish-thumb"><img src="${TT.esc(itemImg(item))}" alt="${TT.esc(item.name)}" loading="lazy" /></div>
+          <div class="dish-thumb"><img src="${TT.esc(itemImg(item))}" alt="${TT.esc(item.name)}" loading="lazy" onerror="this.onerror=null;this.src='${TT.dishImg(item)}'" /></div>
           <div class="g-card-name">${TT.esc(item.name)}</div>
           <div class="g-card-sub">${TT.esc(subLine(item))}</div>
           <div class="g-card-foot">

@@ -1529,20 +1529,29 @@
     });
 
 
-    // Menu photo: compress upload to a small JPEG data URL (max 640px),
-    // so it fits the API body limit and loads fast on cheap phones.
+    // Menu photo: HD JPEG data URL (max 1600px, high quality), stepping
+    // quality/size down only if needed to fit the API body limit.
     function compressPhoto(file) {
       return new Promise((resolve, reject) => {
         const img = new Image();
         const url = URL.createObjectURL(file);
         img.onload = () => {
           URL.revokeObjectURL(url);
-          const scale = Math.min(1, 640 / Math.max(img.width, img.height));
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.round(img.width * scale);
-          canvas.height = Math.round(img.height * scale);
-          canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-          resolve(canvas.toDataURL('image/jpeg', 0.82));
+          let maxSide = 1600;
+          let quality = 0.9;
+          let dataUrl = '';
+          for (let attempt = 0; attempt < 6; attempt += 1) {
+            const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.round(img.width * scale);
+            canvas.height = Math.round(img.height * scale);
+            canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+            dataUrl = canvas.toDataURL('image/jpeg', quality);
+            if (dataUrl.length < 850000) break;
+            quality -= 0.08;
+            maxSide = Math.round(maxSide * 0.8);
+          }
+          resolve(dataUrl);
         };
         img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Photo padh nahi paya')); };
         img.src = url;
