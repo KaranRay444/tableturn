@@ -6,6 +6,7 @@ import '../api.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import 'receipt.dart';
 
 class TablesScreen extends StatefulWidget {
   const TablesScreen({super.key});
@@ -431,15 +432,29 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       ),
     );
     if (ok != true) return;
+    final tableLabel = _table?.label ?? '';
+    final ordersSnapshot = _table?.orders ?? const <Order>[];
     setState(() => _busy = true);
     try {
-      await Api.instance.payCash(bill.id);
+      final paidBill = await Api.instance.payCash(bill.id);
       await _load();
       if (mounted) {
         await showSuccessBox(
           context,
           title: 'Payment ho gaya',
           subtitle: 'Table free hai  •  ${rupees(bill.totalPaise)}',
+        );
+      }
+      if (mounted) {
+        await Navigator.push(
+          context,
+          MaterialPageRoute<void>(
+            builder: (_) => ReceiptScreen(
+              bill: paidBill,
+              tableLabel: tableLabel,
+              orders: ordersSnapshot,
+            ),
+          ),
         );
       }
     } catch (e) {
@@ -700,8 +715,8 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
               ),
               const Divider(height: 28),
               row('Subtotal', bill.subtotalPaise),
-              row('CGST (2.5%)', bill.cgstPaise),
-              row('SGST (2.5%)', bill.sgstPaise),
+              if (bill.cgstPaise > 0) row('CGST', bill.cgstPaise),
+              if (bill.sgstPaise > 0) row('SGST', bill.sgstPaise),
               const Divider(height: 24),
               row('Total', bill.totalPaise, bold: true),
               if (bill.isPaid)
@@ -733,6 +748,21 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                   textAlign: TextAlign.center,
                 ),
               ],
+              const SizedBox(height: 14),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => ReceiptScreen(
+                      bill: bill,
+                      tableLabel: _table?.label ?? '',
+                      orders: _table?.orders ?? const [],
+                    ),
+                  ),
+                ),
+                icon: const Icon(Icons.receipt_long_rounded),
+                label: const Text('Receipt dekho / Share karo'),
+              ),
             ],
           ),
         ),

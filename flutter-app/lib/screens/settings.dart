@@ -222,7 +222,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         const SizedBox(height: 18),
         const Text(
-          'Demo logins: admin / waiter / kitchen / cashier @tableturn.demo, password demo1234. Role ke hisaab se buttons dikhte hain.',
+          'Role ke hisaab se buttons dikhte hain. Password bhool jao to owner se reset karwao.',
           style: TextStyle(color: kGreyText, fontSize: 12),
           textAlign: TextAlign.center,
         ),

@@ -60,6 +60,7 @@ class _MenuScreenState extends State<MenuScreen> {
                     isVeg: i.isVeg,
                     spiceLevel: i.spiceLevel,
                     prepMinutes: i.prepMinutes,
+                    imageUrl: i.imageUrl,
                   )
                 : i,
           )
@@ -80,6 +81,7 @@ class _MenuScreenState extends State<MenuScreen> {
       text: item == null ? '' : (item.pricePaise / 100).toStringAsFixed(0),
     );
     final category = TextEditingController(text: item?.category ?? 'Main');
+    final photoUrl = TextEditingController(text: item?.imageUrl ?? '');
     bool isVeg = item?.isVeg ?? true;
     final categories = _items.map((i) => i.category).toSet().toList()..sort();
     final saved = await showModalBottomSheet<bool>(
@@ -119,7 +121,8 @@ class _MenuScreenState extends State<MenuScreen> {
                       curve: Curves.elasticOut,
                       builder: (_, s, child) =>
                           Transform.scale(scale: s, child: child),
-                      child: FoodVisual(
+                      child: MenuPhoto(
+                        imageUrl: photoUrl.text,
                         name: name.text.isEmpty ? 'dish' : name.text,
                         category: category.text,
                         size: 104,
@@ -143,6 +146,16 @@ class _MenuScreenState extends State<MenuScreen> {
                     controller: desc,
                     decoration: const InputDecoration(
                       hintText: 'Description (optional)',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: photoUrl,
+                    onChanged: (_) => setSheet(() {}),
+                    keyboardType: TextInputType.url,
+                    decoration: const InputDecoration(
+                      hintText: 'Photo URL (optional, https://…)',
+                      prefixIcon: Icon(Icons.photo_outlined, color: kGreyText),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -280,6 +293,7 @@ class _MenuScreenState extends State<MenuScreen> {
       'pricePaise': pricePaise,
       'category': category.text.trim().isEmpty ? 'Main' : category.text.trim(),
       'isVeg': isVeg,
+      'imageUrl': photoUrl.text.trim().isEmpty ? null : photoUrl.text.trim(),
     };
     try {
       if (item == null) {
@@ -584,7 +598,8 @@ class _MenuScreenState extends State<MenuScreen> {
               Center(
                 child: Opacity(
                   opacity: item.isAvailable ? 1 : 0.35,
-                  child: FoodVisual(
+                  child: MenuPhoto(
+                    imageUrl: item.imageUrl,
                     name: item.name,
                     category: item.category,
                     size: 84,

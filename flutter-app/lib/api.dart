@@ -148,6 +148,8 @@ class Api {
       'order:updated',
       'bill:created',
       'bill:paid',
+      'session:opened',
+      'session:closed',
     ]) {
       _socket!.on(ev, (_) => liveTick.value++);
     }

@@ -12,7 +12,7 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final _email = TextEditingController(text: 'admin@tableturn.demo');
+  final _email = TextEditingController();
   final _password = TextEditingController();
   bool _busy = false;
   bool _showPass = false;
@@ -89,7 +89,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                           const SizedBox(height: 4),
                           const Text(
-                            'Demo: admin@tableturn.demo / demo1234',
+                            'Apne restaurant ka email aur password daalo.',
                             style: TextStyle(color: kGreyText, fontSize: 13),
                           ),
                           const SizedBox(height: 20),

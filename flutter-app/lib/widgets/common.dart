@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import '../api.dart';
@@ -497,6 +499,48 @@ class FoodVisual extends StatelessWidget {
     decoration: const BoxDecoration(color: kCream, shape: BoxShape.circle),
     child: Icon(foodIconFor(name, category), size: size * 0.52, color: kInk),
   );
+}
+
+/// Menu photo (https URL or small data:image URL from backend imageUrl),
+/// falling back to the cream-disc FoodVisual when missing or broken.
+class MenuPhoto extends StatelessWidget {
+  final String? imageUrl;
+  final String name;
+  final String category;
+  final double size;
+  const MenuPhoto({
+    super.key,
+    required this.imageUrl,
+    required this.name,
+    required this.category,
+    this.size = 84,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final fallback = FoodVisual(name: name, category: category, size: size);
+    final url = imageUrl?.trim() ?? '';
+    if (url.isEmpty) return fallback;
+    Widget img;
+    if (url.startsWith('data:image')) {
+      try {
+        final bytes = base64Decode(url.substring(url.indexOf(',') + 1));
+        img = Image.memory(bytes, fit: BoxFit.cover, errorBuilder: (_, __, ___) => fallback);
+      } catch (_) {
+        return fallback;
+      }
+    } else if (url.startsWith('http://') || url.startsWith('https://')) {
+      img = Image.network(
+        url,
+        fit: BoxFit.cover,
+        loadingBuilder: (_, child, progress) => progress == null ? child : fallback,
+        errorBuilder: (_, __, ___) => fallback,
+      );
+    } else {
+      return fallback;
+    }
+    return ClipOval(child: SizedBox(width: size, height: size, child: img));
+  }
 }
 
 class VegDot extends StatelessWidget {

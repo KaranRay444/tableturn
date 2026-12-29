@@ -68,6 +68,7 @@ class Bill {
   final String id, sessionId, status;
   final int subtotalPaise, cgstPaise, sgstPaise, totalPaise;
   final String? paymentMethod;
+  final DateTime? createdAt, paidAt;
   Bill({
     required this.id,
     required this.sessionId,
@@ -77,6 +78,8 @@ class Bill {
     required this.sgstPaise,
     required this.totalPaise,
     this.paymentMethod,
+    this.createdAt,
+    this.paidAt,
   });
   factory Bill.fromJson(Map<String, dynamic> j) => Bill(
     id: j['id'] as String,
@@ -87,8 +90,39 @@ class Bill {
     sgstPaise: (j['sgstPaise'] as num).toInt(),
     totalPaise: (j['totalPaise'] as num).toInt(),
     paymentMethod: j['paymentMethod'] as String?,
+    createdAt: DateTime.tryParse(j['createdAt'] as String? ?? ''),
+    paidAt: DateTime.tryParse(j['paidAt'] as String? ?? ''),
   );
   bool get isPaid => status == 'paid';
+  String get shortId =>
+      id.length > 8 ? id.substring(0, 8).toUpperCase() : id.toUpperCase();
+}
+
+/// Merge same name+price lines across orders for a receipt (cancelled skipped).
+List<OrderItem> aggregateReceiptItems(List<Order> orders) {
+  final byKey = <String, OrderItem>{};
+  for (final o in orders.where((o) => o.status != 'cancelled')) {
+    for (final i in o.items) {
+      final key = '${i.name}|${i.pricePaise}';
+      final prev = byKey[key];
+      byKey[key] = OrderItem(
+        name: i.name,
+        pricePaise: i.pricePaise,
+        quantity: (prev?.quantity ?? 0) + i.quantity,
+      );
+    }
+  }
+  return byKey.values.toList();
+}
+
+/// Format a UTC instant as IST (UTC+5:30) without a timezone package.
+String istDateTime(DateTime? t) {
+  if (t == null) return '';
+  final ist = t.toUtc().add(const Duration(hours: 5, minutes: 30));
+  String two(int n) => n.toString().padLeft(2, '0');
+  final h12 = ist.hour % 12 == 0 ? 12 : ist.hour % 12;
+  final ampm = ist.hour < 12 ? 'AM' : 'PM';
+  return '${two(ist.day)}/${two(ist.month)}/${ist.year}  $h12:${two(ist.minute)} $ampm IST';
 }
 
 class DiningTable {
@@ -132,6 +166,7 @@ class MenuItem {
   final int pricePaise;
   final bool isAvailable, isVeg;
   final int? spiceLevel, prepMinutes;
+  final String? imageUrl;
   MenuItem({
     required this.id,
     required this.name,
@@ -142,6 +177,7 @@ class MenuItem {
     required this.isVeg,
     this.spiceLevel,
     this.prepMinutes,
+    this.imageUrl,
   });
   factory MenuItem.fromJson(Map<String, dynamic> j) => MenuItem(
     id: j['id'] as String,
@@ -153,6 +189,9 @@ class MenuItem {
     isVeg: j['isVeg'] as bool? ?? true,
     spiceLevel: (j['spiceLevel'] as num?)?.toInt(),
     prepMinutes: (j['prepMinutes'] as num?)?.toInt(),
+    imageUrl: (j['imageUrl'] as String?)?.trim().isEmpty ?? true
+        ? null
+        : j['imageUrl'] as String,
   );
 }
 
