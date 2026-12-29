@@ -1,16 +1,23 @@
-/* Guest page: menu, cart, live order tracking, bill + online payment.
+/* Guest page (customer QR site): reel-style menu, bag, live order
+   tracking, bill + online payment, receipt.
    Authorised by the table QR token in the URL (/t/:qrToken). */
 'use strict';
 
 (() => {
   const qrToken = decodeURIComponent(location.pathname.split('/t/')[1] || '');
   const $ = (id) => document.getElementById(id);
+  const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
   let state = null; // last GET /guest/:qrToken payload
   const cart = new Map(); // menuItemId -> { quantity, note }
   const CART_KEY = `tableturn.cart.${qrToken}`;
+  const FAV_KEY = 'tableturn.favourites';
   let searchQuery = '';
   let vegOnly = false;
+  let activeCategory = 'All';
+  let currentView = 'menu';
+  let menuAnimated = false;
+  let bagError = '';
 
   /* Anti-mischief: this phone's stable device token binds to the table
      session on first order. Another phone scanning the same QR cannot
@@ -29,6 +36,13 @@
   let tablePin = '';
   try { tablePin = sessionStorage.getItem(`tableturn.pin.${qrToken}`) || ''; } catch {}
   let checkoutId = null; // idempotency key for the current cart checkout
+
+  // Favourites (heart on cards) — this phone only.
+  let favourites = new Set();
+  try { favourites = new Set(JSON.parse(localStorage.getItem(FAV_KEY) || '[]')); } catch {}
+  function saveFavourites() {
+    try { localStorage.setItem(FAV_KEY, JSON.stringify([...favourites])); } catch {}
+  }
 
   // Cart survives a page refresh / accidental tab close on the guest phone.
   function saveCart() {
@@ -50,11 +64,18 @@
     } catch { /* ignore corrupt storage */ }
   }
   let paidBill = null; // set on bill:paid so the thank-you state survives refetch
+  let paidOrdersSnapshot = []; // order lines captured at bill:paid (session then closes)
   let paying = false;
 
   const STEPS = ['placed', 'accepted', 'preparing', 'ready', 'served'];
   const STEP_LABELS = ['Placed', 'Accepted', 'Preparing', 'Ready', 'Served'];
 
+  const HEART_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>';
+  const GRID_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>';
+
+  function itemImg(item) {
+    return item?.imageUrl || TT.dishImg(item);
+  }
   function cartCount() {
     return [...cart.values()].reduce((n, line) => n + line.quantity, 0);
   }
@@ -72,6 +93,12 @@
     if (state && state.canOrder === false) return true;
     return false;
   }
+  function blockedReason() {
+    if (state?.bill && state.bill.status === 'unpaid') return 'Bill ready hai — pehle bill clear karo, phir naya order hoga.';
+    if (state?.tableNotOpen) return 'Table abhi open nahi hai — staff se table open karwao.';
+    if (state?.tableOccupied && !state.deviceApproved) return 'Table dusre phone se chal rahi hai — staff se "Allow new device" karwao.';
+    return 'Abhi order nahi ho sakta — staff se confirm karo.';
+  }
 
   let cartRestored = false;
   async function refresh() {
@@ -86,93 +113,191 @@
   function render() {
     $('loading').classList.add('hidden');
     $('content').classList.remove('hidden');
-    $('restaurant-name').textContent = state.restaurant?.name || 'Restaurant';
-    $('table-sub').textContent = `Table ${state.table.label} · Order from your phone, no signup`;
-    document.title = `${state.restaurant?.name || 'TableTurn'} — Table ${state.table.label}`;
+    const name = state.restaurant?.name || 'Restaurant';
+    $('restaurant-name').textContent = name;
+    $('restaurant-avatar').textContent = (name.trim()[0] || 'R').toUpperCase();
+    $('table-sub').textContent = `Table ${state.table.label} · Scan karke order`;
+    document.title = `${name} — Table ${state.table.label}`;
     renderBanner();
     renderBill();
     renderOrders();
-    renderSpecial();
+    renderCategories();
     renderMenu();
-    renderCartBar();
+    // Don't clobber a note/PIN the guest is typing when the poll lands.
+    const active = document.activeElement;
+    const typingInBag = active && $('bag-slot').contains(active)
+      && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA');
+    if (!typingInBag) renderBag();
+    renderNav();
+    maybeShowReceipt();
   }
 
-  function renderBanner() {
-    const slot = $('banner');
-    if (paidBill) {
-      slot.innerHTML = `<div class="banner ok"><strong>Payment received — thank you.</strong>
-        Your table is settled (${TT.money(paidBill.totalPaise)}). You can order again any time.</div>`;
-    } else if (state.tableNotOpen) {
-      slot.innerHTML = `<div class="banner warn"><strong>Table abhi open nahi hai.</strong>
-        Staff ko bolo table open karke PIN de dein, phir yahin order ho jayega.</div>`;
-    } else if (state.tableOccupied && !state.deviceApproved && !state.needsPin) {
-      slot.innerHTML = `<div class="banner warn"><strong>Table occupied hai.</strong>
-        Dusre phone se order chal raha hai. Agar ye aapki hi table hai to staff se
-        confirm karo — wo "Allow new device" kar denge, phir refresh karo.</div>`;
-    } else if (state.needsPin && !state.deviceApproved) {
-      slot.innerHTML = `<div class="banner warn"><strong>Table PIN lagega.</strong>
-        Staff ne jo 4-digit PIN diya hai, order karte time wahi daalna hai. Ek baar hi lagega.</div>`;
-    } else if (orderingBlocked()) {
-      slot.innerHTML = `<div class="banner warn"><strong>Bill is ready.</strong>
-        New orders are paused until this bill is paid.</div>`;
-    } else {
-      slot.innerHTML = '';
+  /* ---------------- views / nav ---------------- */
+  function setView(view) {
+    currentView = view;
+    for (const v of ['menu', 'bag', 'orders']) {
+      $(`view-${v}`).classList.toggle('hidden', v !== view);
+    }
+    document.querySelectorAll('.g-nav-btn').forEach((btn) =>
+      btn.classList.toggle('active', btn.dataset.nav === view));
+    window.scrollTo({ top: 0, behavior: reducedMotion ? 'auto' : 'smooth' });
+    if (view === 'bag') renderBag();
+  }
+
+  function renderNav() {
+    const count = cartCount();
+    for (const id of ['bag-badge', 'bnav-cart-count']) {
+      const badge = $(id);
+      if (!badge) continue;
+      badge.textContent = count;
+      badge.classList.toggle('hidden', !count);
+    }
+    const dot = $('bnav-orders-dot');
+    if (dot) {
+      const needsAttention = Boolean(state?.bill && state.bill.status === 'unpaid')
+        || (state?.orders || []).some((o) => o.status === 'ready');
+      dot.classList.toggle('hidden', !needsAttention || currentView === 'orders');
     }
   }
 
-  function billLinesHtml() {
-    // Aggregate every non-cancelled order line for the bill view.
+  /* ---------------- banner ---------------- */
+  function renderBanner() {
+    const slot = $('banner');
+    const receiptBtn = receiptData()
+      ? '<button type="button" class="g-btn light" id="banner-receipt">Receipt dekho / View receipt</button>'
+      : '';
+    if (paidBill || state.lastPaidBill) {
+      const total = (paidBill || state.lastPaidBill).totalPaise;
+      slot.innerHTML = `<div class="g-banner ok"><span><strong>Payment received — thank you.</strong>
+        Your table is settled (${TT.money(total)}). You can order again any time.</span>${receiptBtn}</div>`;
+    } else if (state.tableNotOpen) {
+      slot.innerHTML = `<div class="g-banner warn"><span><strong>Table abhi open nahi hai.</strong>
+        Staff ko bolo table open karke PIN de dein, phir yahin order ho jayega.</span></div>`;
+    } else if (state.tableOccupied && !state.deviceApproved && !state.needsPin) {
+      slot.innerHTML = `<div class="g-banner warn"><span><strong>Table occupied hai.</strong>
+        Dusre phone se order chal raha hai. Agar ye aapki hi table hai to staff se
+        confirm karo — wo "Allow new device" kar denge, phir refresh karo.</span></div>`;
+    } else if (state.needsPin && !state.deviceApproved) {
+      slot.innerHTML = `<div class="g-banner warn"><span><strong>Table PIN lagega.</strong>
+        Staff ne jo 4-digit PIN diya hai, order karte time wahi daalna hai. Ek baar hi lagega.</span></div>`;
+    } else if (orderingBlocked()) {
+      slot.innerHTML = `<div class="g-banner warn"><span><strong>Bill is ready.</strong>
+        New orders are paused until this bill is paid.</span>
+        <button type="button" class="g-btn light" id="banner-bill">Bill dekho</button></div>`;
+    } else {
+      slot.innerHTML = '';
+    }
+    $('banner-receipt')?.addEventListener('click', () => openReceipt());
+    $('banner-bill')?.addEventListener('click', () => setView('orders'));
+  }
+
+  /* ---------------- receipt (window.TableTurnReceipt from receipt.js) ---------------- */
+  function aggregateLines(orders) {
     const lines = new Map();
-    for (const order of state.orders) {
+    for (const order of orders || []) {
       if (order.status === 'cancelled') continue;
-      for (const item of order.items) {
+      for (const item of order.items || []) {
         const key = `${item.name}|${item.pricePaise}`;
         const line = lines.get(key) || { name: item.name, pricePaise: item.pricePaise, quantity: 0 };
         line.quantity += item.quantity;
         lines.set(key, line);
       }
     }
-    return [...lines.values()]
-      .map(
-        (l) => `<div class="row"><span>${TT.esc(l.name)} × ${l.quantity}</span>
-          <span class="num">${TT.money(l.pricePaise * l.quantity)}</span></div>`,
-      )
-      .join('');
+    return [...lines.values()];
   }
 
+  /** Receipt payload for the most recent paid bill, or null. */
+  function receiptData() {
+    const bill = state?.lastPaidBill || paidBill
+      || (state?.bill?.status === 'paid' ? state.bill : null);
+    if (!bill) return null;
+    const orders = state.lastPaidOrders?.length ? state.lastPaidOrders
+      : (state.orders?.length ? state.orders : paidOrdersSnapshot);
+    return {
+      restaurantName: state.restaurant?.name || 'Restaurant',
+      tableLabel: `Table ${state.table.label}`,
+      orderLabel: `#${String(bill.id).slice(-6).toUpperCase()}`,
+      billId: bill.id,
+      paidAt: bill.paidAt || new Date().toISOString(),
+      items: aggregateLines(orders).map((l) => ({
+        name: l.name,
+        quantity: l.quantity,
+        amountPaise: l.pricePaise * l.quantity,
+      })),
+      subtotalPaise: bill.subtotalPaise,
+      cgstPaise: bill.cgstPaise,
+      sgstPaise: bill.sgstPaise,
+      gstRateBps: bill.gstRateBps ?? state.restaurant?.gstRateBps ?? undefined,
+      totalPaise: bill.totalPaise,
+      paymentMethod: bill.paymentMethod || undefined,
+    };
+  }
+
+  function openReceipt() {
+    const data = receiptData();
+    if (!data) return;
+    if (window.TableTurnReceipt?.show) window.TableTurnReceipt.show(data);
+    else TT.toast('Receipt abhi load nahi hui — ek second me phir try karo', true);
+  }
+
+  /** Auto-show the receipt once per paid bill (refresh must not re-pop it). */
+  function maybeShowReceipt() {
+    const data = receiptData();
+    if (!data || !window.TableTurnReceipt?.show) return;
+    const key = `tableturn.receiptShown.${data.billId}`;
+    try {
+      if (sessionStorage.getItem(key)) return;
+      sessionStorage.setItem(key, '1');
+    } catch { /* storage blocked — still show once this load */ }
+    window.TableTurnReceipt.show(data);
+  }
+
+  /* ---------------- bill ---------------- */
   function renderBill() {
     const slot = $('bill-slot');
     const bill = state.bill;
     if (!bill || bill.status === 'paid') {
-      slot.innerHTML = '';
+      // Paid state lives in the banner + receipt; keep a reopen button here too.
+      slot.innerHTML = receiptData()
+        ? `<section class="g-panel">
+             <h3 class="g-bill-title">Bill paid ✓</h3>
+             <p class="g-muted" style="margin:6px 0 14px">Table ${TT.esc(state.table.label)} settled — dhanyavaad!</p>
+             <button type="button" class="g-btn light block" id="bill-receipt">Receipt dekho / View receipt</button>
+           </section>`
+        : '';
+      $('bill-receipt')?.addEventListener('click', openReceipt);
       return;
     }
     const gstRate = bill.subtotalPaise
       ? Math.round(((bill.cgstPaise + bill.sgstPaise) / bill.subtotalPaise) * 100)
       : 0;
+    const lines = aggregateLines(state.orders)
+      .map((l) => `<div class="g-row"><span>${TT.esc(l.name)} × ${l.quantity}</span>
+          <span class="num">${TT.money(l.pricePaise * l.quantity)}</span></div>`)
+      .join('');
     const payArea = state.paymentsEnabled
-      ? `<button class="btn block" id="pay-online" ${paying ? 'disabled' : ''}>
+      ? `<button class="g-btn block" id="pay-online" ${paying ? 'disabled' : ''} style="margin-top:16px">
            ${paying ? 'Confirming payment…' : `Pay ${TT.money(bill.totalPaise)} online`}
          </button>
-         <p class="muted small" style="text-align:center;margin:10px 0 0">
+         <p class="g-muted" style="text-align:center;margin:12px 0 0">
            UPI, cards and netbanking via Razorpay. Prefer cash? Pay at the counter.</p>`
-      : `<div class="banner warn" style="margin:0">Please pay at the counter —
-           online payment is not enabled here.</div>`;
+      : `<div class="g-banner warn" style="margin:16px 0 0"><span><strong>Counter par pay karo.</strong>
+           Online payment yahan enabled nahi hai — cashier ko Table ${TT.esc(state.table.label)} bolo.</span></div>`;
     slot.innerHTML = `
-      <section class="card bill-card">
-        <h2>Your bill</h2>
-        <div class="muted small">Table ${TT.esc(state.table.label)}</div>
-        <div class="totals">
-          ${billLinesHtml()}
-          <div class="row"><span>Subtotal</span><span class="num">${TT.money(bill.subtotalPaise)}</span></div>
-          <div class="row muted"><span>CGST (${gstRate / 2}%)</span><span class="num">${TT.money(bill.cgstPaise)}</span></div>
-          <div class="row muted"><span>SGST (${gstRate / 2}%)</span><span class="num">${TT.money(bill.sgstPaise)}</span></div>
-          <div class="row grand"><span>Total</span><span class="num">${TT.money(bill.totalPaise)}</span></div>
+      <section class="g-panel">
+        <h3 class="g-bill-title">Your bill</h3>
+        <div class="g-muted">Table ${TT.esc(state.table.label)}</div>
+        <div style="margin-top:10px">
+          ${lines}
+          <hr class="g-dashed" />
+          <div class="g-row"><span>Subtotal</span><span class="num">${TT.money(bill.subtotalPaise)}</span></div>
+          <div class="g-row" style="color:#8a8378"><span>CGST (${gstRate / 2}%)</span><span class="num">${TT.money(bill.cgstPaise)}</span></div>
+          <div class="g-row" style="color:#8a8378"><span>SGST (${gstRate / 2}%)</span><span class="num">${TT.money(bill.sgstPaise)}</span></div>
+          <div class="g-row grand"><span>Total</span><span class="num">${TT.money(bill.totalPaise)}</span></div>
         </div>
         ${payArea}
       </section>`;
-    const payBtn = $('pay-online');
-    if (payBtn) payBtn.addEventListener('click', payOnline);
+    $('pay-online')?.addEventListener('click', payOnline);
   }
 
   async function payOnline() {
@@ -191,7 +316,7 @@
       for (let i = 0; i < 10 && paying; i += 1) {
         await new Promise((r) => setTimeout(r, 2000));
         await refresh().catch(() => {});
-        if (!state.bill || state.bill.status === 'paid') break;
+        if (!state.bill || state.bill.status === 'paid' || paidBill) break;
       }
     } catch (err) {
       if (err.code === 'PAYMENTS_NOT_CONFIGURED') {
@@ -206,52 +331,54 @@
     }
   }
 
+  /* ---------------- orders ---------------- */
   function progressHtml(status) {
     if (status === 'cancelled') return '';
     const effective = status === 'billed' || status === 'paid' ? 'served' : status;
     const idx = STEPS.indexOf(effective);
     const bars = STEPS.map((_, i) => `<span class="${i <= idx ? 'done' : ''}"></span>`).join('');
     const labels = STEP_LABELS.map((l) => `<span>${l}</span>`).join('');
-    return `<div class="progress">${bars}</div><div class="progress-labels">${labels}</div>`;
+    return `<div class="g-progress">${bars}</div><div class="g-progress-labels">${labels}</div>`;
   }
 
   function renderOrders() {
     const slot = $('orders-slot');
     const orders = [...state.orders].reverse();
     if (!orders.length) {
-      slot.innerHTML = '';
+      slot.innerHTML = receiptData() ? '' : `<div class="g-empty">
+        <strong>Abhi koi order nahi</strong>
+        Menu se kuchh delicious chuno — order yahin live dikhega.</div>`;
       return;
     }
-    slot.innerHTML =
-      '<h2 class="section-title" style="margin-top:20px">Your orders</h2>' +
-      orders
-        .map(
-          (order) => `
-          <article class="card order-card">
-            <div class="head">
-              <span class="muted small">${TT.elapsed(order.createdAt)} ago</span>
-              ${TT.statusChip(order.status)}
+    slot.innerHTML = orders
+      .map((order) => {
+        const waitingVerify = order.isFirstInSession && order.status === 'placed';
+        return `
+          <article class="g-panel">
+            <div class="g-order-head">
+              <span class="g-muted">${TT.elapsed(order.createdAt)} ago · ${TT.money(TT.orderTotalPaise(order))}</span>
+              <span class="g-chip ${TT.esc(order.status)}">${TT.esc(TT.STATUS_LABEL[order.status] || order.status)}</span>
             </div>
-            <div class="lines">
-              ${order.items
-                .map(
-                  (i) => `<div><span>${TT.esc(i.name)} × ${i.quantity}${
-                    i.note ? ` <span class="muted">(${TT.esc(i.note)})</span>` : ''
-                  }</span><span class="num">${TT.money(i.pricePaise * i.quantity)}</span></div>`,
-                )
-                .join('')}
-            </div>
+            ${order.items
+              .map((i) => `<div class="g-row"><span>${TT.esc(i.name)} × ${i.quantity}${
+                i.note ? ` <span class="g-muted">(${TT.esc(i.note)})</span>` : ''
+              }</span><span class="num">${TT.money(i.pricePaise * i.quantity)}</span></div>`)
+              .join('')}
+            ${waitingVerify ? `<div class="g-verify-note"><strong>Staff verify kar rahe hain.</strong>
+              Pehla order hai, isliye kitchen se pehle table par confirm hoga — bas ek minute.</div>` : ''}
             ${progressHtml(order.status)}
-          </article>`,
-        )
-        .join('');
+          </article>`;
+      })
+      .join('');
   }
 
+  /* ---------------- menu ---------------- */
   function visibleMenu() {
     const q = searchQuery.trim().toLowerCase();
     return state.menu.filter(
       (m) =>
         (!vegOnly || m.isVeg) &&
+        (activeCategory === 'All' || m.category === activeCategory) &&
         (!q ||
           m.name.toLowerCase().includes(q) ||
           (m.description || '').toLowerCase().includes(q) ||
@@ -259,243 +386,359 @@
     );
   }
 
-  function badgesHtml(item) {
-    const parts = [
-      item.isVeg
-        ? '<span class="mark veg" title="Vegetarian"><span></span></span>'
-        : '<span class="mark nonveg" title="Non-vegetarian"><span></span></span>',
-    ];
-    if (item.spiceLevel >= 2) parts.push(`<span class="badge spice">${'🌶'.repeat(item.spiceLevel - 1)} Spicy</span>`);
-    else if (item.spiceLevel === 1) parts.push('<span class="badge">Mild spice</span>');
-    if (item.prepMinutes) parts.push(`<span class="badge">${item.prepMinutes} min</span>`);
-    return `<span class="badges">${parts.join('')}</span>`;
+  function markHtml(item) {
+    return item.isVeg
+      ? '<span class="g-mark veg" title="Vegetarian"><span></span></span>'
+      : '<span class="g-mark nonveg" title="Non-vegetarian"><span></span></span>';
   }
 
-  function categories() {
-    return [...new Set(visibleMenu().map((m) => m.category))];
+  function subLine(item) {
+    const parts = [item.category];
+    if (item.prepMinutes) parts.push(`${item.prepMinutes} min`);
+    if (item.spiceLevel >= 2) parts.push('Spicy 🌶');
+    else if (item.spiceLevel === 1) parts.push('Mild spice');
+    return parts.join(' · ');
   }
 
-  const CAT_ICON = {
-    'South Indian': '◎', Main: '♨', Breads: '◍',
-    Chinese: '≋', Beverages: '☕', Desserts: '✿',
-  };
-
-  function controlHtml(item, blocked) {
-    const qty = cart.get(item.id)?.quantity || 0;
-    if (blocked) return '';
-    return qty === 0
-      ? `<button type="button" class="add-btn" data-add="${item.id}">Add +</button>`
-      : `<span class="stepper">
-           <button type="button" data-dec="${item.id}" aria-label="Remove one">−</button>
-           <span class="qty num">${qty}</span>
-           <button type="button" data-inc="${item.id}" aria-label="Add one">+</button>
-         </span>`;
-  }
-
-  function bindControls(root) {
-    root.querySelectorAll('[data-add],[data-inc]').forEach((btn) =>
-      btn.addEventListener('click', () => changeQty(btn.dataset.add || btn.dataset.inc, 1)),
-    );
-    root.querySelectorAll('[data-dec]').forEach((btn) =>
-      btn.addEventListener('click', () => changeQty(btn.dataset.dec, -1)),
-    );
-  }
-
-  /* Today's Special: priciest mains first — horizontal photo cards. */
-  function renderSpecial() {
-    const slot = $('special-slot');
-    if (!slot) return;
-    if (searchQuery.trim() || vegOnly) { slot.innerHTML = ''; return; }
-    const picks = [...state.menu]
-      .sort((a, b) => b.pricePaise - a.pricePaise)
-      .slice(0, 5);
-    if (!picks.length) { slot.innerHTML = ''; return; }
-    const blocked = orderingBlocked();
-    slot.innerHTML = `
-      <div class="special-head">
-        <h2>★ Today's Special</h2><span>chef ke favourite</span>
-      </div>
-      <div class="special-row">
-        ${picks.map((item) => `
-          <article class="special-card">
-            <img src="${TT.dishImg(item)}" alt="${TT.esc(item.name)}" loading="lazy" />
-            <span class="dish-badge">★ ${TT.dishRating(item)}</span>
-            <div class="special-body">
-              <div class="dish-name">${badgesHtml(item)}${TT.esc(item.name)}</div>
-              <div class="dish-foot">
-                <strong class="num">${TT.money(item.pricePaise)}</strong>
-                ${controlHtml(item, blocked)}
-              </div>
-            </div>
-          </article>`).join('')}
-      </div>`;
-    bindControls(slot);
+  function renderCategories() {
+    const cats = [...new Set(state.menu.map((m) => m.category))];
+    if (activeCategory !== 'All' && !cats.includes(activeCategory)) activeCategory = 'All';
+    const tile = (cat) => {
+      const rep = state.menu.find((m) => m.category === cat);
+      const visual = cat === 'All'
+        ? GRID_SVG
+        : `<img src="${TT.esc(itemImg(rep))}" alt="" loading="lazy" />`;
+      return `<button type="button" class="g-cat-tile${activeCategory === cat ? ' active' : ''}"
+          data-cat="${TT.esc(cat)}" aria-pressed="${activeCategory === cat}">
+          <span class="g-cat-visual">${visual}</span>${TT.esc(cat)}</button>`;
+    };
+    $('cat-bar').innerHTML = ['All', ...cats].map(tile).join('');
+    $('cat-bar').querySelectorAll('.g-cat-tile').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        activeCategory = btn.dataset.cat;
+        menuAnimated = false; // stagger the fresh grid in
+        renderCategories();
+        renderMenu();
+      }));
   }
 
   function renderMenu() {
-    const cats = categories();
-    $('cat-bar').innerHTML = cats
-      .map(
-        (c, i) =>
-          `<button type="button" class="cat-chip${i === 0 ? ' active' : ''}" data-cat="${TT.esc(c)}"><span aria-hidden="true">${CAT_ICON[c] || '✦'}</span>${TT.esc(c)}</button>`,
-      )
-      .join('');
-    $('cat-bar').querySelectorAll('.cat-chip').forEach((chip) => {
-      chip.addEventListener('click', () => {
-        $('cat-bar').querySelectorAll('.cat-chip').forEach((c) => c.classList.remove('active'));
-        chip.classList.add('active');
-        document
-          .getElementById(`cat-${CSS.escape(chip.dataset.cat)}`)
-          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      });
-    });
-
-    const blocked = orderingBlocked();
-    if (!cats.length) {
-      $('menu-slot').innerHTML =
-        '<div class="empty">Nothing matches. Try a different search.</div>';
+    const items = visibleMenu();
+    const slot = $('menu-slot');
+    if (!items.length) {
+      slot.innerHTML = `<div class="g-empty"><strong>Kuchh nahi mila</strong>
+        ${vegOnly ? 'Veg filter on hai — ' : ''}Search ya category badal kar dekho.</div>`;
+      menuAnimated = true;
       return;
     }
-    $('menu-slot').innerHTML = cats
-      .map((cat) => {
-        const items = visibleMenu().filter((m) => m.category === cat);
-        return `<h2 class="section-title menu-cat" id="cat-${TT.esc(cat)}"><span class="cat-ico" aria-hidden="true">${CAT_ICON[cat] || '✦'}</span>${TT.esc(cat)}<span class="cat-count">${items.length}</span></h2>` +
-          items
-            .map((item) => `
-              <article class="card menu-item">
-                <div class="dish-thumb">
-                  <img src="${TT.dishImg(item)}" alt="${TT.esc(item.name)}" loading="lazy" />
-                  <span class="dish-badge">★ ${TT.dishRating(item)}</span>
-                </div>
-                <div class="info">
-                  <div class="name">${badgesHtml(item)}${TT.esc(item.name)}</div>
-                  ${item.description ? `<div class="desc">${TT.esc(item.description)}</div>` : ''}
-                  <div class="menu-foot">
-                    <span class="price num">${TT.money(item.pricePaise)}</span>
-                    ${controlHtml(item, blocked)}
-                  </div>
-                </div>
-              </article>`)
-            .join('');
-      })
-      .join('');
+    const animate = !menuAnimated && !reducedMotion;
+    const heading = activeCategory === 'All' && !searchQuery.trim()
+      ? ''
+      : `<h2 class="g-cat-heading">${TT.esc(searchQuery.trim() ? 'Search results' : activeCategory)}
+           <small>${items.length} item${items.length > 1 ? 's' : ''}</small></h2>`;
+    slot.innerHTML = heading + `<div class="g-grid">${items.map((item, i) => {
+      const inBag = cart.get(item.id)?.quantity || 0;
+      const fav = favourites.has(item.id);
+      return `
+        <article class="g-card${animate ? ' animate' : ''}" style="--i:${Math.min(i, 11)}"
+            data-item="${TT.esc(item.id)}" role="button" tabindex="0"
+            aria-label="${TT.esc(item.name)}, ${TT.money(item.pricePaise)}">
+          ${inBag ? `<span class="g-inbag">${inBag} in bag</span>` : ''}
+          <div class="dish-thumb"><img src="${TT.esc(itemImg(item))}" alt="${TT.esc(item.name)}" loading="lazy" /></div>
+          <div class="g-card-name">${TT.esc(item.name)}</div>
+          <div class="g-card-sub">${TT.esc(subLine(item))}</div>
+          <div class="g-card-foot">
+            <span class="g-price num">${TT.money(item.pricePaise)}</span>
+            <span class="g-card-marks">${markHtml(item)}
+              <button type="button" class="g-heart${fav ? ' on' : ''}" data-fav="${TT.esc(item.id)}"
+                aria-label="${fav ? 'Remove from' : 'Add to'} favourites" aria-pressed="${fav}">${HEART_SVG}</button>
+            </span>
+          </div>
+        </article>`;
+    }).join('')}</div>`;
+    menuAnimated = true;
 
-    bindControls($('menu-slot'));
+    slot.querySelectorAll('[data-item]').forEach((card) => {
+      card.addEventListener('click', () => openSheet(card.dataset.item));
+      card.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openSheet(card.dataset.item); }
+      });
+    });
+    slot.querySelectorAll('[data-fav]').forEach((btn) =>
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const id = btn.dataset.fav;
+        if (favourites.has(id)) favourites.delete(id);
+        else favourites.add(id);
+        saveFavourites();
+        btn.classList.toggle('on', favourites.has(id));
+        btn.setAttribute('aria-pressed', String(favourites.has(id)));
+      }));
   }
 
-  function changeQty(menuItemId, delta) {
-    const line = cart.get(menuItemId) || { quantity: 0, note: '' };
-    line.quantity = Math.max(0, Math.min(50, line.quantity + delta));
-    if (line.quantity === 0) cart.delete(menuItemId);
-    else cart.set(menuItemId, line);
-    saveCart();
-    paidBill = null;
-    renderSpecial();
-    renderMenu();
-    renderCartBar();
-    if (!$('sheet-slot').innerHTML) return;
+  /* ---------------- item sheet ---------------- */
+  let sheet = null; // { itemId, qty, pairs:Set<menuItemId>, note, shownTotal }
+
+  function sheetTotalPaise() {
+    if (!sheet) return 0;
+    const byId = new Map(state.menu.map((m) => [m.id, m]));
+    let total = (byId.get(sheet.itemId)?.pricePaise || 0) * sheet.qty;
+    for (const id of sheet.pairs) total += byId.get(id)?.pricePaise || 0;
+    return total;
+  }
+
+  function openSheet(itemId) {
+    const item = state.menu.find((m) => m.id === itemId);
+    if (!item) return;
+    sheet = { itemId, qty: 1, pairs: new Set(), note: '', shownTotal: item.pricePaise };
     renderSheet();
   }
 
-  function renderCartBar() {
-    const bar = $('cart-bar');
-    const count = cartCount();
-    const badge = $('bnav-cart-count');
-    if (badge) {
-      badge.textContent = count;
-      badge.classList.toggle('hidden', !count);
-    }
-    if (!count || orderingBlocked()) {
-      bar.classList.add('hidden');
-      return;
-    }
-    bar.classList.remove('hidden');
-    $('cart-bar-label').textContent = `🛒 View cart · ${count} item${count > 1 ? 's' : ''}`;
-    $('cart-bar-total').textContent = `${TT.money(cartTotalPaise())} →`;
+  function closeSheet() {
+    sheet = null;
+    $('sheet-slot').innerHTML = '';
+  }
+
+  function animateSheetTotal() {
+    const el = $('sheet-add-total');
+    if (!el || !sheet) return;
+    const from = sheet.shownTotal;
+    const to = sheetTotalPaise();
+    sheet.shownTotal = to;
+    if (reducedMotion || from === to) { el.textContent = TT.money(to); return; }
+    const start = performance.now();
+    const tick = (now) => {
+      const t = Math.min(1, (now - start) / 280);
+      const eased = 1 - (1 - t) ** 3;
+      el.textContent = TT.money(Math.round(from + (to - from) * eased));
+      if (t < 1 && sheet) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
   }
 
   function renderSheet() {
-    const byId = new Map(state.menu.map((m) => [m.id, m]));
-    const lines = [...cart.entries()].filter(([, l]) => l.quantity > 0);
-    if (!lines.length) {
-      $('sheet-slot').innerHTML = '';
-      return;
-    }
+    if (!sheet) return;
+    const item = state.menu.find((m) => m.id === sheet.itemId);
+    if (!item) { closeSheet(); return; }
+    const blocked = orderingBlocked();
+    const inBag = cart.get(item.id)?.quantity || 0;
+    // Real pairings only: available items from other categories.
+    const pairs = state.menu
+      .filter((m) => m.id !== item.id && m.category !== item.category)
+      .slice(0, 8);
     $('sheet-slot').innerHTML = `
-      <div class="sheet-backdrop" id="sheet-backdrop">
-        <div class="sheet" role="dialog" aria-label="Your cart">
-          <h2>Your order</h2>
-          <div class="muted small">Table ${TT.esc(state.table.label)} · taxes added on the bill</div>
-          <div>
-            ${lines
-              .map(([id, line]) => {
-                const item = byId.get(id);
-                return `<div class="cart-line">
-                  <img class="cart-thumb" src="${TT.dishImg(item)}" alt="" loading="lazy" />
-                  <div class="info">
-                    <div><strong>${TT.esc(item.name)}</strong>
-                      <span class="muted num">· ${TT.money(item.pricePaise * line.quantity)}</span></div>
-                    <input class="note-input" data-note="${id}" maxlength="200"
-                      placeholder="Note for the kitchen (optional)" value="${TT.esc(line.note)}" />
-                  </div>
-                  <span class="stepper">
-                    <button type="button" data-dec="${id}" aria-label="Remove one">−</button>
-                    <span class="qty num">${line.quantity}</span>
-                    <button type="button" data-inc="${id}" aria-label="Add one">+</button>
-                  </span>
-                </div>`;
-              })
-              .join('')}
+      <div class="g-sheet-backdrop" id="sheet-backdrop">
+        <div class="g-sheet" role="dialog" aria-modal="true" aria-label="${TT.esc(item.name)}">
+          <div class="g-sheet-grab"></div>
+          <div class="g-sheet-visual">
+            <img src="${TT.esc(itemImg(item))}" alt="${TT.esc(item.name)}" />
+            <button type="button" class="g-sheet-close" id="sheet-close" aria-label="Close">✕</button>
           </div>
-          <div class="totals">
-            <div class="row grand"><span>Total</span><span class="num">${TT.money(cartTotalPaise())}</span></div>
+          <h2 class="g-sheet-name">${TT.esc(item.name)}</h2>
+          <div class="g-sheet-meta">${markHtml(item)}<span>${TT.esc(subLine(item))}</span>
+            ${inBag ? `<span>· ${inBag} already in bag</span>` : ''}</div>
+          ${item.description ? `<p class="g-sheet-desc">${TT.esc(item.description)}</p>` : ''}
+          <div class="g-sheet-price-row">
+            <span class="g-sheet-price num">${TT.money(item.pricePaise)}</span>
+            <span class="g-stepper">
+              <button type="button" id="sheet-dec" aria-label="Remove one">−</button>
+              <span class="g-qty num" id="sheet-qty">${sheet.qty}</span>
+              <button type="button" id="sheet-inc" aria-label="Add one">+</button>
+            </span>
           </div>
-          ${state.needsPin && !state.deviceApproved ? `
-          <div class="pin-box">
-            <label for="table-pin">Table PIN (staff se mila 4-digit)</label>
-            <input id="table-pin" inputmode="numeric" autocomplete="one-time-code"
-              maxlength="4" pattern="[0-9]{4}" placeholder="• • • •" value="${TT.esc(tablePin)}" />
+          ${pairs.length ? `
+          <h3 class="g-sheet-section">Saath mein ye bhi?</h3>
+          <div class="g-pair-chips">
+            ${pairs.map((p) => `
+              <button type="button" class="g-pair-chip${sheet.pairs.has(p.id) ? ' on' : ''}"
+                  data-pair="${TT.esc(p.id)}" aria-pressed="${sheet.pairs.has(p.id)}">
+                <img src="${TT.esc(itemImg(p))}" alt="" loading="lazy" />
+                <span class="g-pair-name">${TT.esc(p.name)}</span>
+                <span class="g-pair-price num">${TT.money(p.pricePaise)}</span>
+                <span class="g-pair-add">${sheet.pairs.has(p.id) ? '✓ Added' : '+ Add'}</span>
+              </button>`).join('')}
           </div>` : ''}
-          <button class="btn block" id="place-order">Place order</button>
-          <button class="btn secondary block" id="close-sheet" style="margin-top:10px">Back to menu</button>
+          <div class="g-sheet-note">
+            <label for="sheet-note">Kitchen ke liye note <span class="g-muted">(optional)</span></label>
+            <input class="g-note-input" id="sheet-note" maxlength="200"
+              placeholder="Kam mirchi, bina pyaaz…" value="${TT.esc(sheet.note)}" />
+          </div>
+          <div class="g-sheet-sticky">
+            ${blocked ? `<div class="g-form-error">${TT.esc(blockedReason())}</div>` : ''}
+            <button type="button" class="g-btn g-add-btn" id="sheet-add" ${blocked ? 'disabled' : ''}>
+              Add to bag · <span class="g-add-total num" id="sheet-add-total">${TT.money(sheetTotalPaise())}</span>
+            </button>
+          </div>
         </div>
       </div>`;
 
     $('sheet-backdrop').addEventListener('click', (e) => {
-      if (e.target.id === 'sheet-backdrop') $('sheet-slot').innerHTML = '';
+      if (e.target.id === 'sheet-backdrop') closeSheet();
     });
-    $('close-sheet').addEventListener('click', () => ($('sheet-slot').innerHTML = ''));
-    $('sheet-slot').querySelectorAll('[data-inc]').forEach((btn) =>
-      btn.addEventListener('click', () => changeQty(btn.dataset.inc, 1)),
-    );
-    $('sheet-slot').querySelectorAll('[data-dec]').forEach((btn) =>
-      btn.addEventListener('click', () => changeQty(btn.dataset.dec, -1)),
-    );
-    $('sheet-slot').querySelectorAll('[data-note]').forEach((input) =>
+    $('sheet-close').addEventListener('click', closeSheet);
+    $('sheet-inc').addEventListener('click', () => {
+      sheet.qty = Math.min(50, sheet.qty + 1);
+      $('sheet-qty').textContent = sheet.qty;
+      animateSheetTotal();
+    });
+    $('sheet-dec').addEventListener('click', () => {
+      sheet.qty = Math.max(1, sheet.qty - 1);
+      $('sheet-qty').textContent = sheet.qty;
+      animateSheetTotal();
+    });
+    $('sheet-slot').querySelectorAll('[data-pair]').forEach((chip) =>
+      chip.addEventListener('click', () => {
+        const id = chip.dataset.pair;
+        if (sheet.pairs.has(id)) sheet.pairs.delete(id);
+        else sheet.pairs.add(id);
+        chip.classList.toggle('on', sheet.pairs.has(id));
+        chip.setAttribute('aria-pressed', String(sheet.pairs.has(id)));
+        chip.querySelector('.g-pair-add').textContent = sheet.pairs.has(id) ? '✓ Added' : '+ Add';
+        animateSheetTotal();
+      }));
+    $('sheet-note').addEventListener('input', (e) => { sheet.note = e.target.value; });
+    $('sheet-add')?.addEventListener('click', addSheetToBag);
+  }
+
+  function addToCart(menuItemId, qty, note) {
+    const line = cart.get(menuItemId) || { quantity: 0, note: '' };
+    line.quantity = Math.max(0, Math.min(50, line.quantity + qty));
+    if (note && note.trim()) line.note = note.trim();
+    if (line.quantity === 0) cart.delete(menuItemId);
+    else cart.set(menuItemId, line);
+  }
+
+  function addSheetToBag() {
+    if (!sheet || orderingBlocked()) return;
+    const item = state.menu.find((m) => m.id === sheet.itemId);
+    addToCart(sheet.itemId, sheet.qty, sheet.note);
+    for (const id of sheet.pairs) addToCart(id, 1, '');
+    saveCart();
+    paidBill = null;
+    renderMenu();
+    renderBag();
+    renderNav();
+    packAnimation(item);
+  }
+
+  /* Packing-into-box micro-animation, then "Added to your bag". */
+  function packAnimation(item) {
+    if (reducedMotion) {
+      closeSheet();
+      TT.toast('Added to your bag');
+      return;
+    }
+    $('pack-slot').innerHTML = `
+      <div class="g-pack-overlay" aria-live="polite">
+        <div class="g-pack-stage">
+          <img class="g-pack-dish" src="${TT.esc(itemImg(item))}" alt="" />
+          <svg class="g-pack-box" viewBox="0 0 128 84" aria-hidden="true">
+            <g class="g-pack-lid"><rect x="14" y="22" width="100" height="13" rx="6" fill="#141210"/></g>
+            <path d="M20 38h88l-7 40a8 8 0 0 1-8 7H35a8 8 0 0 1-8-7Z" fill="#f06428"/>
+            <path d="M46 38a18 14 0 0 1 36 0" fill="none" stroke="#141210" stroke-width="6" stroke-linecap="round"/>
+          </svg>
+          <div class="g-pack-text">Added to your bag</div>
+        </div>
+      </div>`;
+    setTimeout(() => {
+      $('pack-slot').innerHTML = '';
+      closeSheet();
+    }, 880);
+  }
+
+  /* ---------------- bag ---------------- */
+  function changeQty(menuItemId, delta) {
+    addToCart(menuItemId, delta, '');
+    saveCart();
+    paidBill = null;
+    bagError = '';
+    renderMenu();
+    renderBag();
+    renderNav();
+  }
+
+  function renderBag() {
+    if (!state) return;
+    const slot = $('bag-slot');
+    const byId = new Map(state.menu.map((m) => [m.id, m]));
+    const validLines = [...cart.entries()].filter(([id, l]) => l.quantity > 0 && byId.has(id));
+    if (!validLines.length) {
+      slot.innerHTML = `<div class="g-empty"><strong>Bag khaali hai</strong>
+        Menu se kuchh delicious add karo, phir yahin se order hoga.
+        <div style="margin-top:16px"><button type="button" class="g-btn" id="bag-to-menu">Menu dekho</button></div></div>`;
+      $('bag-to-menu')?.addEventListener('click', () => setView('menu'));
+      return;
+    }
+    const blocked = orderingBlocked();
+    slot.innerHTML = `
+      <section class="g-panel">
+        <div class="g-muted">Table ${TT.esc(state.table.label)} · GST bill par lagega</div>
+        ${validLines.map(([id, line]) => {
+          const item = byId.get(id);
+          return `<div class="g-bag-line">
+            <img class="g-bag-thumb" src="${TT.esc(itemImg(item))}" alt="" loading="lazy" />
+            <div class="g-bag-info">
+              <div class="g-bag-name">${TT.esc(item.name)}</div>
+              <div class="g-bag-unit num">${TT.money(item.pricePaise)} × ${line.quantity} = <strong>${TT.money(item.pricePaise * line.quantity)}</strong></div>
+              <input class="g-note-input" data-note="${TT.esc(id)}" maxlength="200"
+                placeholder="Note for the kitchen (optional)" value="${TT.esc(line.note)}" />
+            </div>
+            <span class="g-stepper light">
+              <button type="button" data-dec="${TT.esc(id)}" aria-label="Remove one ${TT.esc(item.name)}">−</button>
+              <span class="g-qty num">${line.quantity}</span>
+              <button type="button" data-inc="${TT.esc(id)}" aria-label="Add one ${TT.esc(item.name)}">+</button>
+            </span>
+          </div>`;
+        }).join('')}
+        <div class="g-row" style="margin-top:8px"><span>Subtotal</span><span class="num">${TT.money(cartTotalPaise())}</span></div>
+        <div class="g-row" style="color:#8a8378"><span>GST</span><span>Bill par add hoga</span></div>
+        <div class="g-row grand"><span>Total</span><span class="num">${TT.money(cartTotalPaise())}</span></div>
+      </section>
+      ${state.needsPin && !state.deviceApproved ? `
+      <section class="g-panel">
+        <div class="g-pin-box" style="margin:0">
+          <label for="table-pin">Table PIN (staff se mila 4-digit)</label>
+          <input id="table-pin" inputmode="numeric" autocomplete="one-time-code"
+            maxlength="4" pattern="[0-9]{4}" placeholder="• • • •" value="${TT.esc(tablePin)}" />
+        </div>
+      </section>` : ''}
+      ${blocked ? `<div class="g-form-error">${TT.esc(blockedReason())}</div>` : ''}
+      ${bagError ? `<div class="g-form-error" role="alert">${TT.esc(bagError)}</div>` : ''}
+      <button type="button" class="g-btn block" id="place-order" ${blocked ? 'disabled' : ''}
+        style="min-height:60px;font-size:17px">Place order · ${TT.money(cartTotalPaise())}</button>
+      <button type="button" class="g-btn light block" id="bag-back" style="margin-top:12px">Back to menu</button>`;
+
+    slot.querySelectorAll('[data-inc]').forEach((btn) =>
+      btn.addEventListener('click', () => changeQty(btn.dataset.inc, 1)));
+    slot.querySelectorAll('[data-dec]').forEach((btn) =>
+      btn.addEventListener('click', () => changeQty(btn.dataset.dec, -1)));
+    slot.querySelectorAll('[data-note]').forEach((input) =>
       input.addEventListener('input', () => {
         const line = cart.get(input.dataset.note);
         if (line) { line.note = input.value; saveCart(); }
-      }),
-    );
-    $('place-order').addEventListener('click', placeOrder);
+      }));
+    $('place-order')?.addEventListener('click', placeOrder);
+    $('bag-back')?.addEventListener('click', () => setView('menu'));
   }
 
   async function placeOrder() {
     const btn = $('place-order');
-    btn.disabled = true;
-    btn.textContent = 'Placing order…';
+    if (!btn || btn.disabled) return;
+    bagError = '';
     const pinInput = $('table-pin');
     if (pinInput) {
       tablePin = pinInput.value.trim();
       try { sessionStorage.setItem(`tableturn.pin.${qrToken}`, tablePin); } catch {}
       if (!/^\d{4}$/.test(tablePin)) {
-        TT.toast('Staff wala 4-digit Table PIN daalo', true);
-        btn.disabled = false;
-        btn.textContent = 'Place order';
-        pinInput.focus();
+        bagError = 'Staff wala 4-digit Table PIN daalo.';
+        TT.toast(bagError, true);
+        renderBag();
+        $('table-pin')?.focus();
         return;
       }
     }
+    btn.disabled = true;
+    btn.textContent = 'Placing order…';
     if (!checkoutId) {
       checkoutId = 'co-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
     }
@@ -517,44 +760,65 @@
       checkoutId = null;
       cart.clear();
       saveCart();
-      $('sheet-slot').innerHTML = '';
       TT.toast('Order placed. The kitchen has it.');
       await refresh();
-      $('orders-slot').scrollIntoView({ behavior: 'smooth' });
+      setView('orders');
     } catch (err) {
+      bagError = err.message;
       TT.toast(err.message, true);
-      btn.disabled = false;
-      btn.textContent = 'Place order';
+      renderBag();
       refresh().catch(() => {});
     }
   }
 
-  $('cart-bar').addEventListener('click', renderSheet);
-  document.querySelectorAll('.bnav').forEach((btn) =>
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.bnav').forEach((b) => b.classList.remove('active'));
-      btn.classList.add('active');
-      if (btn.dataset.nav === 'cart') {
-        if (cartCount()) renderSheet();
-        else TT.toast('Cart khaali hai — kuchh delicious add karo');
-      } else if (btn.dataset.nav === 'orders') {
-        ($('orders-slot').firstElementChild || $('menu-slot'))
-          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        if (!state?.orders?.length) TT.toast('Abhi koi order nahi — menu se shuru karo');
-      } else {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      }
-    }),
-  );
+  /* ---------------- header / search / filter / nav wiring ---------------- */
+  $('bag-btn').addEventListener('click', () => setView('bag'));
+  $('bell-btn').addEventListener('click', async () => {
+    // Bell = call waiter (rate-limited server-side, staff get a live toast).
+    try {
+      await TT.api(`/guest/${encodeURIComponent(qrToken)}/call-waiter`, {
+        method: 'POST',
+        body: '{}',
+        headers: deviceHeaders(),
+      });
+      TT.toast('Waiter ko bula liya — wo table par aa raha hai');
+    } catch (err) {
+      TT.toast(err.message, true);
+    }
+  });
+  document.querySelectorAll('.g-nav-btn').forEach((btn) =>
+    btn.addEventListener('click', () => setView(btn.dataset.nav)));
+
   $('menu-search').addEventListener('input', (e) => {
     searchQuery = e.target.value;
-    if (state) { renderSpecial(); renderMenu(); }
+    menuAnimated = false;
+    if (state) renderMenu();
+  });
+  $('filter-btn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const pop = $('filter-pop');
+    const opening = pop.classList.contains('hidden');
+    pop.classList.toggle('hidden', !opening);
+    $('filter-btn').setAttribute('aria-expanded', String(opening));
+  });
+  document.addEventListener('click', (e) => {
+    const pop = $('filter-pop');
+    if (!pop.classList.contains('hidden') && !pop.contains(e.target)) {
+      pop.classList.add('hidden');
+      $('filter-btn').setAttribute('aria-expanded', 'false');
+    }
   });
   $('veg-only').addEventListener('change', (e) => {
     vegOnly = e.target.checked;
-    if (state) { renderSpecial(); renderMenu(); }
+    $('filter-dot').classList.toggle('hidden', !vegOnly);
+    menuAnimated = false;
+    if (state) renderMenu();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && sheet) closeSheet();
   });
 
+  /* ---------------- socket + polling ---------------- */
   function connectSocket() {
     const socket = io({ auth: { qrToken, deviceToken } });
     socket.on('connect', () => {
@@ -581,6 +845,7 @@
     });
     socket.on('session:closed', () => onEvent());
     socket.on('bill:paid', (bill) => {
+      paidOrdersSnapshot = state?.orders ? [...state.orders] : [];
       paidBill = bill;
       paying = false;
       refresh().catch(() => render());
@@ -592,7 +857,7 @@
       $('loading').classList.add('hidden');
       $('fatal').classList.remove('hidden');
       $('fatal').innerHTML =
-        '<div class="empty">This link is missing its table code. Please scan the QR code on your table again.</div>';
+        '<div class="g-empty"><strong>Table code missing hai</strong>Please scan the QR code on your table again.</div>';
       return;
     }
     try {
@@ -602,7 +867,7 @@
     } catch (err) {
       $('loading').classList.add('hidden');
       $('fatal').classList.remove('hidden');
-      $('fatal').innerHTML = `<div class="empty">${TT.esc(
+      $('fatal').innerHTML = `<div class="g-empty"><strong>Menu load nahi hua</strong>${TT.esc(
         err.status === 404
           ? 'We could not find this table. Please scan the QR code on your table again.'
           : 'Something went wrong loading the menu. Please try again.',

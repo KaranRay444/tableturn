@@ -24,6 +24,10 @@ export interface Restaurant {
    * enters it once to bind their phone to the session.
    */
   pinModeEnabled: boolean;
+  /** Owner switch: disabled restaurants cannot take guest orders or staff logins. */
+  isActive: boolean;
+  /** Manual plan label set by the owner (trial/active/paused…), no gateway. */
+  planStatus: string;
   createdAt: Date;
 }
 
@@ -49,6 +53,8 @@ export interface MenuItem {
   spiceLevel: number | null;
   /** Typical kitchen prep time in minutes. Null when unknown. */
   prepMinutes: number | null;
+  /** Photo URL (https) or small data:image URL uploaded by staff. Null = illustration. */
+  imageUrl: string | null;
   createdAt: Date;
 }
 

@@ -115,3 +115,8 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS client_order_id TEXT;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS device_token_hash TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS orders_client_order_id_per_session
   ON orders (session_id, client_order_id) WHERE client_order_id IS NOT NULL;
+
+-- Owner dashboard + menu photos (added 29 Dec 2026; idempotent).
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS plan_status TEXT NOT NULL DEFAULT 'trial';
+ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS image_url TEXT;

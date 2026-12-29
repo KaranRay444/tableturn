@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#FAF5EC" />
+<meta name="robots" content="noindex, nofollow" />
+<title>TableTurn — Owner dashboard</title>
+<link rel="stylesheet" href="/css/owner.css" />
+</head>
+<body>
+<header class="o-top">
+  <div class="o-brand"><span class="o-mark">T</span>TableTurn <span class="o-owner-tag">Owner</span></div>
+  <div class="o-spacer"></div>
+  <span id="o-who" class="o-who hidden"></span>
+  <button id="o-logout" class="o-btn ghost small hidden" type="button">Log out</button>
+</header>
+
+<main class="o-wrap">
+  <section id="o-login" class="o-card o-login">
+    <h1>Owner login</h1>
+    <p class="o-muted">Sirf owner ke liye. Restaurant staff yahan login nahi kar sakte.</p>
+    <div id="o-login-error" class="o-error hidden"></div>
+    <form id="o-login-form">
+      <label>Email<input id="o-email" type="email" autocomplete="username" required /></label>
+      <label>Password<input id="o-password" type="password" autocomplete="current-password" required /></label>
+      <button class="o-btn block" type="submit" id="o-login-submit">Log in</button>
+    </form>
+  </section>
+
+  <section id="o-main" class="hidden">
+    <div class="o-head">
+      <div>
+        <h1>Restaurants</h1>
+        <p class="o-muted" id="o-sub">Sab restaurants, aaj ki sale ke saath.</p>
+      </div>
+      <button class="o-btn" id="o-new-btn" type="button">+ Naya restaurant</button>
+    </div>
+
+    <div class="o-stats" id="o-stats"></div>
+    <div id="o-list"></div>
+
+    <section id="o-create" class="o-card hidden">
+      <h2>Naya restaurant onboard karo</h2>
+      <p class="o-muted">Restaurant + tables (QR ke saath) + admin login ek saath ban jayega. Admin password restaurant ko safe tareeke se do — demo password kabhi nahi.</p>
+      <form id="o-create-form" class="o-grid">
+        <label>Restaurant naam<input id="c-name" maxlength="120" required placeholder="Sharma Dhaba" /></label>
+        <label>Admin email<input id="c-admin-email" type="email" required placeholder="owner@restaurant.in" /></label>
+        <label>Admin password (min 8)<input id="c-admin-password" type="text" minlength="8" required autocomplete="off" /></label>
+        <label>Tables kitni?<input id="c-tables" type="number" min="1" max="200" value="6" required /></label>
+        <label>GST % (0 = GST nahi)<input id="c-gst" type="number" min="0" max="28" step="0.5" value="5" required /></label>
+        <label>Plan status
+          <select id="c-plan">
+            <option value="trial">trial</option>
+            <option value="active">active</option>
+            <option value="paused">paused</option>
+          </select>
+        </label>
+        <div class="o-form-actions">
+          <button class="o-btn" type="submit" id="c-submit">Restaurant banao</button>
+          <button class="o-btn ghost" type="button" id="c-cancel">Cancel</button>
+        </div>
+      </form>
+      <div id="o-created" class="hidden"></div>
+    </section>
+  </section>
+</main>
+
+<div id="o-toasts"></div>
+<script src="/js/owner.js"></script>
+</body>
+</html>

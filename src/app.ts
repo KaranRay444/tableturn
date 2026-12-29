@@ -5,6 +5,7 @@ import type { Config } from './config';
 import { errorHandler } from './errors';
 import { attachRealtime, type Realtime } from './realtime/socket';
 import { guestRouter } from './routes/guest';
+import { ownerRouter } from './routes/owner';
 import { staffRouter } from './routes/staff';
 import { webhookRouter } from './routes/webhooks';
 import type { Store } from './store/store';
@@ -29,7 +30,8 @@ export function createApp(store: Store, config: Config): AppHandle {
   // Webhooks need the raw body for signature verification, so they are
   // mounted before the JSON parser.
   app.use('/webhooks', webhookRouter(store, config, realtime));
-  app.use(express.json({ limit: '256kb' }));
+  // 1mb so staff can upload a compressed menu photo (data URL) in JSON.
+  app.use(express.json({ limit: '1mb' }));
 
   // Browser pages (vanilla JS in public/, no build step). Declared before
   // the API routers so /staff serves the staff app while /staff/* API paths
@@ -38,9 +40,11 @@ export function createApp(store: Store, config: Config): AppHandle {
     res.sendFile(join(__dirname, '..', 'public', file));
   app.get('/t/:qrToken', page('guest.html'));
   app.get(['/staff', '/staff/kitchen', '/staff/floor', '/staff/admin'], page('staff.html'));
+  app.get('/owner', page('owner.html'));
 
   app.use('/guest', guestRouter(store, config, realtime));
   app.use('/staff', staffRouter(store, config, realtime));
+  app.use('/owner/api', ownerRouter(store, config));
 
   app.use(express.static(join(__dirname, '..', 'public')));
   app.use(errorHandler);

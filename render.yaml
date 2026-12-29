@@ -37,3 +37,9 @@ services:
         sync: false
       - key: RAZORPAY_WEBHOOK_SECRET
         sync: false
+      # Owner (super-admin) dashboard login at /owner — set both in the
+      # Render Dashboard. Without them owner login stays disabled (503).
+      - key: OWNER_EMAIL
+        sync: false
+      - key: OWNER_PASSWORD
+        sync: false

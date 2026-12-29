@@ -19,7 +19,7 @@ import type {
   StaffUser,
   TableSession,
 } from '../domain/types';
-import type { GuestOrderContext, MenuItemInput, NewOrderItem, Store } from './store';
+import type { GuestOrderContext, MenuItemInput, NewOrderItem, RestaurantPatch, Store } from './store';
 
 function codedError(code: string, message: string): Error {
   return Object.assign(new Error(message), { code });
@@ -33,6 +33,8 @@ const toRestaurant = (r: Row): Restaurant => ({
   name: r.name,
   gstRateBps: r.gst_rate_bps,
   pinModeEnabled: r.pin_mode_enabled ?? false,
+  isActive: r.is_active ?? true,
+  planStatus: r.plan_status ?? 'trial',
   createdAt: new Date(r.created_at),
 });
 
@@ -55,6 +57,7 @@ const toMenuItem = (r: Row): MenuItem => ({
   isVeg: r.is_veg ?? true,
   spiceLevel: r.spice_level ?? null,
   prepMinutes: r.prep_minutes ?? null,
+  imageUrl: r.image_url ?? null,
   createdAt: new Date(r.created_at),
 });
 
@@ -125,13 +128,40 @@ export class PgStore implements Store {
     return rows.map(map);
   }
 
-  async createRestaurant(name: string, gstRateBps: number): Promise<Restaurant> {
+  async createRestaurant(name: string, gstRateBps: number, planStatus = 'trial'): Promise<Restaurant> {
     const row = await this.one(
-      'INSERT INTO restaurants (name, gst_rate_bps) VALUES ($1, $2) RETURNING *',
-      [name, gstRateBps],
+      'INSERT INTO restaurants (name, gst_rate_bps, plan_status) VALUES ($1, $2, $3) RETURNING *',
+      [name, gstRateBps, planStatus],
       toRestaurant,
     );
     return row!;
+  }
+
+  async listRestaurants(): Promise<Restaurant[]> {
+    return this.many('SELECT * FROM restaurants ORDER BY created_at', [], toRestaurant);
+  }
+
+  async updateRestaurant(id: string, patch: RestaurantPatch): Promise<Restaurant | null> {
+    const columns: Record<string, string> = {
+      name: 'name',
+      gstRateBps: 'gst_rate_bps',
+      isActive: 'is_active',
+      planStatus: 'plan_status',
+    };
+    const sets: string[] = [];
+    const values: unknown[] = [id];
+    for (const [field, column] of Object.entries(columns)) {
+      if (field in patch) {
+        values.push((patch as Record<string, unknown>)[field]);
+        sets.push(`${column} = $${values.length}`);
+      }
+    }
+    if (!sets.length) return this.getRestaurant(id);
+    return this.one(
+      `UPDATE restaurants SET ${sets.join(', ')} WHERE id = $1 RETURNING *`,
+      values,
+      toRestaurant,
+    );
   }
 
   async getRestaurant(id: string): Promise<Restaurant | null> {
@@ -178,8 +208,8 @@ export class PgStore implements Store {
   async createMenuItem(restaurantId: string, input: MenuItemInput): Promise<MenuItem> {
     const row = await this.one(
       `INSERT INTO menu_items
-         (restaurant_id, name, description, price_paise, category, is_veg, spice_level, prep_minutes)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+         (restaurant_id, name, description, price_paise, category, is_veg, spice_level, prep_minutes, image_url)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
       [
         restaurantId,
         input.name,
@@ -189,6 +219,7 @@ export class PgStore implements Store {
         input.isVeg ?? true,
         input.spiceLevel ?? null,
         input.prepMinutes ?? null,
+        input.imageUrl ?? null,
       ],
       toMenuItem,
     );
@@ -204,6 +235,7 @@ export class PgStore implements Store {
       isVeg: 'is_veg',
       spiceLevel: 'spice_level',
       prepMinutes: 'prep_minutes',
+      imageUrl: 'image_url',
     };
     const sets: string[] = [];
     const values: unknown[] = [id];
@@ -258,6 +290,22 @@ export class PgStore implements Store {
 
   async getStaffByEmail(email: string): Promise<StaffUser | null> {
     return this.one('SELECT * FROM staff_users WHERE email = $1', [email.toLowerCase()], toStaff);
+  }
+
+  async listStaff(restaurantId: string): Promise<StaffUser[]> {
+    return this.many(
+      'SELECT * FROM staff_users WHERE restaurant_id = $1 ORDER BY created_at',
+      [restaurantId],
+      toStaff,
+    );
+  }
+
+  async updateStaffPassword(id: string, passwordHash: string): Promise<StaffUser | null> {
+    return this.one(
+      'UPDATE staff_users SET password_hash = $2 WHERE id = $1 RETURNING *',
+      [id, passwordHash],
+      toStaff,
+    );
   }
 
   async getOpenSession(tableId: string): Promise<TableSession | null> {
@@ -757,5 +805,20 @@ export class PgStore implements Store {
       toBill,
     );
     return computeDaySummary(date, orders, bills);
+  }
+
+  async getLastPaidBillForTable(tableId: string) {
+    const bill = await this.one(
+      `SELECT b.* FROM bills b
+       JOIN table_sessions s ON s.id = b.session_id
+       WHERE s.table_id = $1 AND b.status = 'paid'
+       ORDER BY b.paid_at DESC NULLS LAST LIMIT 1`,
+      [tableId],
+      toBill,
+    );
+    if (!bill) return null;
+    const session = await this.getSession(bill.sessionId);
+    if (!session) return null;
+    return { bill, session, orders: await this.listOrdersBySession(session.id) };
   }
 }

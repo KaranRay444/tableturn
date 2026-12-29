@@ -19,6 +19,14 @@ export interface MenuItemInput {
   isVeg?: boolean;
   spiceLevel?: number | null;
   prepMinutes?: number | null;
+  imageUrl?: string | null;
+}
+
+export interface RestaurantPatch {
+  name?: string;
+  gstRateBps?: number;
+  isActive?: boolean;
+  planStatus?: string;
 }
 
 export interface NewOrderItem {
@@ -50,8 +58,11 @@ export interface Store {
   init(): Promise<void>;
   close(): Promise<void>;
 
-  createRestaurant(name: string, gstRateBps: number): Promise<Restaurant>;
+  createRestaurant(name: string, gstRateBps: number, planStatus?: string): Promise<Restaurant>;
   getRestaurant(id: string): Promise<Restaurant | null>;
+  /** Owner dashboard: every restaurant, oldest first. */
+  listRestaurants(): Promise<Restaurant[]>;
+  updateRestaurant(id: string, patch: RestaurantPatch): Promise<Restaurant | null>;
   /** Admin toggle for Table PIN mode. Null when restaurant unknown. */
   setPinModeEnabled(restaurantId: string, enabled: boolean): Promise<Restaurant | null>;
 
@@ -81,6 +92,8 @@ export interface Store {
     role: StaffRole,
   ): Promise<StaffUser>;
   getStaffByEmail(email: string): Promise<StaffUser | null>;
+  listStaff(restaurantId: string): Promise<StaffUser[]>;
+  updateStaffPassword(id: string, passwordHash: string): Promise<StaffUser | null>;
 
   getOpenSession(tableId: string): Promise<TableSession | null>;
   getSession(id: string): Promise<TableSession | null>;
@@ -161,4 +174,14 @@ export interface Store {
   recordWebhookEvent(eventId: string, eventType: string): Promise<boolean>;
 
   daySummary(restaurantId: string, date: string): Promise<DaySummary>;
+
+  /**
+   * Most recent PAID bill for a table with its session + orders, so the
+   * guest who paid can still see/print the receipt after the session
+   * closes. Callers must check the device hash against the session
+   * before exposing it to a guest.
+   */
+  getLastPaidBillForTable(
+    tableId: string,
+  ): Promise<{ bill: Bill; session: TableSession; orders: Order[] } | null>;
 }

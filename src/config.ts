@@ -10,6 +10,9 @@ export interface Config {
     webhookSecret: string | null;
   };
   seedDemo: boolean;
+  /** Super-admin (owner) login, env-only. Null = owner dashboard login disabled. */
+  ownerEmail: string | null;
+  ownerPassword: string | null;
 }
 
 export const DEV_JWT_SECRET = 'dev-only-secret-change-me';
@@ -38,6 +41,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       webhookSecret: env.RAZORPAY_WEBHOOK_SECRET || null,
     },
     seedDemo: env.SEED_DEMO !== 'false',
+    ownerEmail: env.OWNER_EMAIL ? env.OWNER_EMAIL.toLowerCase() : null,
+    ownerPassword: env.OWNER_PASSWORD || null,
   };
 }
 

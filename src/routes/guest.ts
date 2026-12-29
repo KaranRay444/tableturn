@@ -90,18 +90,43 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
       ]);
       const deviceToken = deviceTokenOf(req);
       const deviceTokenHash = deviceToken ? hashDeviceToken(deviceToken) : null;
+      if (restaurant && !restaurant.isActive) {
+        throw new ApiError(
+          403,
+          'RESTAURANT_DISABLED',
+          'Ye restaurant abhi TableTurn par active nahi hai. Staff se baat karo.',
+        );
+      }
       const pinModeEnabled = restaurant?.pinModeEnabled ?? false;
       const decision = decideGuestAccess({ session, pinModeEnabled, deviceTokenHash });
       const canView = deviceCanView(session, deviceTokenHash);
       const orders = session && canView ? await store.listOrdersBySession(session.id) : [];
       const bill = session && canView ? await store.getBillBySession(session.id) : null;
+      // Receipt after payment: session closes on pay, so the paid bill is
+      // exposed only to a device that was bound to that session — the next
+      // customer scanning the same QR never sees the previous bill.
+      let lastPaidBill = null;
+      let lastPaidOrders: ReturnType<typeof publicOrder>[] = [];
+      if (!session && deviceTokenHash) {
+        const last = await store.getLastPaidBillForTable(table.id);
+        if (last && last.session.deviceTokenHashes.includes(deviceTokenHash)) {
+          lastPaidBill = last.bill;
+          lastPaidOrders = last.orders
+            .filter((o) => o.status !== 'cancelled')
+            .map(publicOrder);
+        }
+      }
       res.json({
-        restaurant: restaurant ? { id: restaurant.id, name: restaurant.name } : null,
+        restaurant: restaurant
+          ? { id: restaurant.id, name: restaurant.name, gstRateBps: restaurant.gstRateBps }
+          : null,
         table: { id: table.id, label: table.label },
         menu: menu.filter((m) => m.isAvailable),
         session: publicSessionForGuest(session),
         orders: orders.map(publicOrder),
         bill,
+        lastPaidBill,
+        lastPaidOrders,
         paymentsEnabled: paymentsConfigured(config),
         // Anti-mischief state for the guest UI.
         pinModeEnabled,
@@ -132,6 +157,10 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
     }),
     asyncHandler(async (req, res) => {
       const table = await resolveTable(req.params.qrToken);
+      const restaurant = await store.getRestaurant(table.restaurantId);
+      if (restaurant && !restaurant.isActive) {
+        throw new ApiError(403, 'RESTAURANT_DISABLED', 'Ye restaurant abhi active nahi hai.');
+      }
       const body = placeOrderSchema.parse(req.body);
 
       // Prices and names come from the menu, never from the client.
@@ -224,6 +253,30 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
           keyId: config.razorpay.keyId,
         },
       });
+    }),
+  );
+
+  // Call waiter: bell button on the guest page. Rate-limited hard so a
+  // bored guest cannot spam the staff board; staff get a live toast.
+  router.post(
+    '/:qrToken/call-waiter',
+    rateLimit({
+      windowMs: 60_000,
+      max: 3,
+      keyFn: ipAndParam('qrToken'),
+      message: 'Waiter ko bula liya hai — thoda ruko, wo aa raha hai.',
+    }),
+    asyncHandler(async (req, res) => {
+      const table = await resolveTable(req.params.qrToken);
+      const restaurant = await store.getRestaurant(table.restaurantId);
+      if (restaurant && !restaurant.isActive) {
+        throw new ApiError(403, 'RESTAURANT_DISABLED', 'Ye restaurant abhi active nahi hai.');
+      }
+      realtime.emitToRestaurant(table.restaurantId, 'waiter:called', {
+        tableId: table.id,
+        tableLabel: table.label,
+      });
+      res.json({ called: true, tableLabel: table.label });
     }),
   );
 

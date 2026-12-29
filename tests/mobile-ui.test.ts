@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 const pub = join(__dirname, '..', 'public');
 
 describe('mobile UI: zoom disabled + navigation guards', () => {
-  for (const page of ['index.html', 'guest.html', 'staff.html']) {
+  for (const page of ['index.html', 'guest.html', 'staff.html', 'owner.html']) {
     it(`${page} locks mobile zoom`, () => {
       const html = readFileSync(join(pub, page), 'utf8');
       expect(html).toContain('maximum-scale=1');
@@ -14,18 +14,22 @@ describe('mobile UI: zoom disabled + navigation guards', () => {
     });
   }
 
-  it('rich mix redesign: hero, dish cards, specials, bottom nav, local images only', () => {
+  it('reel redesign: greeting header, category tiles, 2-col cards, pill nav, receipt', () => {
     const index = readFileSync(join(pub, 'index.html'), 'utf8');
     const guest = readFileSync(join(pub, 'guest.html'), 'utf8');
     const guestJs = readFileSync(join(pub, 'js', 'guest.js'), 'utf8');
+    const guestCss = readFileSync(join(pub, 'css', 'guest.css'), 'utf8');
     const commonJs = readFileSync(join(pub, 'js', 'common.js'), 'utf8');
     expect(index).toContain('/img/hero-thali.svg');
     expect(index).toContain('preview-grid');
     expect(index).toContain('feature-grid');
-    expect(guest).toContain('guest-hero');
-    expect(guest).toContain('bottom-nav');
-    expect(guestJs).toContain('renderSpecial');
-    expect(guestJs).toContain('dish-thumb');
+    // Reel 1 customer UI (29 Dec 2026): cream, greeting, tiles, pill nav.
+    expect(guestCss).toContain('#FAF5EC');
+    expect(guest).toContain('g-header');
+    expect(guest).toContain('Good food');
+    expect(guestJs).toContain('imageUrl');
+    expect(guest).toContain('receipt.css');
+    expect(guest).toContain('receipt.js');
     expect(commonJs).toContain('dishImg');
     // no hotlinked imagery anywhere in pages
     for (const html of [index, guest]) {

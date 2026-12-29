@@ -6,7 +6,7 @@ import type { Config } from '../config';
 import { STAFF_SETTABLE, TRANSITION_ROLES, canTransition } from '../domain/orderState';
 import { publicOrder, publicSessionForStaff } from '../domain/sessionAccess';
 import type { OrderStatus } from '../domain/types';
-import { asyncHandler, conflict, forbidden, notFound, unauthorized } from '../errors';
+import { ApiError, asyncHandler, conflict, forbidden, notFound, unauthorized } from '../errors';
 import { createRazorpayOrder } from '../payments/razorpay';
 import type { Realtime } from '../realtime/socket';
 import { istDateString } from '../domain/daySummary';
@@ -22,6 +22,21 @@ const statusSchema = z.object({
   status: z.enum(['accepted', 'preparing', 'ready', 'served', 'cancelled']),
 });
 
+// Menu photo: an https URL, a local /img path, or a small uploaded
+// data:image (staff UI compresses before sending; cap ~520KB decoded).
+const imageUrlSchema = z
+  .string()
+  .max(700_000)
+  .refine(
+    (v) =>
+      /^https:\/\/[^\s]+$/.test(v) ||
+      /^\/img\/[\w.-]+$/.test(v) ||
+      /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v),
+    { message: 'Photo must be an https URL or an uploaded image' },
+  )
+  .nullable()
+  .optional();
+
 const menuItemSchema = z.object({
   name: z.string().min(1).max(120),
   description: z.string().max(300).nullable().optional(),
@@ -30,6 +45,7 @@ const menuItemSchema = z.object({
   isVeg: z.boolean().optional(),
   spiceLevel: z.number().int().min(0).max(3).nullable().optional(),
   prepMinutes: z.number().int().min(0).max(240).nullable().optional(),
+  imageUrl: imageUrlSchema,
 });
 
 const menuItemPatchSchema = menuItemSchema.partial().refine(
@@ -60,6 +76,14 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
       // Same error for unknown email and wrong password: no account probing.
       if (!user || !(await verifyPassword(body.password, user.passwordHash))) {
         throw unauthorized('Invalid email or password');
+      }
+      const restaurant = await store.getRestaurant(user.restaurantId);
+      if (restaurant && !restaurant.isActive) {
+        throw new ApiError(
+          403,
+          'RESTAURANT_DISABLED',
+          'Ye restaurant abhi active nahi hai. Owner se baat karo.',
+        );
       }
       res.json({
         token: signStaffToken(config, user),
@@ -271,6 +295,7 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
         isVeg: body.isVeg,
         spiceLevel: body.spiceLevel ?? null,
         prepMinutes: body.prepMinutes ?? null,
+        imageUrl: body.imageUrl ?? null,
       });
       res.status(201).json({ item });
     }),
@@ -411,12 +436,51 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
       const bill = await store.getBill(req.params.id);
       if (!bill || bill.restaurantId !== req.staff!.restaurantId) throw notFound('Bill');
       const result = await store.markBillPaid(bill.id, 'cash', null);
+      const session = await store.getSession(bill.sessionId);
       if (!result.alreadyPaid) {
         realtime.emitToRestaurant(bill.restaurantId, 'bill:paid', result.bill);
-        const session = await store.getSession(bill.sessionId);
         if (session) realtime.emitToTable(session.tableId, 'bill:paid', result.bill);
       }
-      res.json(result);
+      // Receipt context so the billing screen can print immediately.
+      const [orders, restaurant, tables] = await Promise.all([
+        store.listOrdersBySession(bill.sessionId),
+        store.getRestaurant(bill.restaurantId),
+        store.listTables(bill.restaurantId),
+      ]);
+      res.json({
+        ...result,
+        receipt: {
+          restaurantName: restaurant?.name ?? 'Restaurant',
+          gstRateBps: restaurant?.gstRateBps ?? 0,
+          tableLabel: tables.find((t) => t.id === session?.tableId)?.label ?? '',
+          orders: orders.filter((o) => o.status !== 'cancelled').map(publicOrder),
+        },
+      });
+    }),
+  );
+
+  // Full receipt data for a bill (billing screen re-print any time).
+  router.get(
+    '/bills/:id/receipt',
+    requireRole('cashier', 'admin', 'waiter'),
+    asyncHandler(async (req, res) => {
+      const bill = await store.getBill(req.params.id);
+      if (!bill || bill.restaurantId !== req.staff!.restaurantId) throw notFound('Bill');
+      const [session, orders, restaurant, tables] = await Promise.all([
+        store.getSession(bill.sessionId),
+        store.listOrdersBySession(bill.sessionId),
+        store.getRestaurant(bill.restaurantId),
+        store.listTables(bill.restaurantId),
+      ]);
+      res.json({
+        bill,
+        receipt: {
+          restaurantName: restaurant?.name ?? 'Restaurant',
+          gstRateBps: restaurant?.gstRateBps ?? 0,
+          tableLabel: tables.find((t) => t.id === session?.tableId)?.label ?? '',
+          orders: orders.filter((o) => o.status !== 'cancelled').map(publicOrder),
+        },
+      });
     }),
   );
 

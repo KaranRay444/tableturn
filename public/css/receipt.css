@@ -1,0 +1,388 @@
+/* TableTurn receipt-print component (Reel 2).
+   Standalone: pair with public/js/receipt.js. All classes are ttr- prefixed
+   so nothing leaks into guest/staff styles. */
+
+.ttr-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: radial-gradient(120% 90% at 50% 0%, #ffffff 0%, #faf5ec 70%, #f5eddd 100%);
+  color: #16130e;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+.ttr-overlay *, .ttr-overlay *::before, .ttr-overlay *::after { box-sizing: border-box; }
+
+.ttr-scroll {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+.ttr-inner {
+  max-width: 430px;
+  margin: 0 auto;
+  padding: 56px 20px 40px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+/* ---------- close ---------- */
+.ttr-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 5;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid #e8e0cf;
+  background: #fff;
+  color: #16130e;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: 0 2px 10px rgba(60, 45, 15, .08);
+}
+.ttr-close svg { width: 18px; height: 18px; }
+
+/* ---------- printer slot ---------- */
+.ttr-printer {
+  position: relative;
+  z-index: 3;
+  width: min(320px, 88vw);
+  height: 46px;
+  border-radius: 16px;
+  background: linear-gradient(180deg, #fdfdfd 0%, #eef0f2 45%, #d9dde1 100%);
+  box-shadow:
+    inset 0 1px 0 #fff,
+    inset 0 -6px 12px rgba(20, 25, 35, .10),
+    0 14px 28px rgba(60, 45, 15, .14);
+  flex: none;
+}
+.ttr-slot {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 9px;
+  height: 13px;
+  border-radius: 7px;
+  background: #14181f;
+  overflow: hidden;
+  box-shadow: inset 0 3px 5px rgba(0, 0, 0, .85);
+}
+/* serrated cutter teeth hanging into the slot */
+.ttr-slot::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 7px;
+  background:
+    linear-gradient(45deg, transparent 50%, #3a414c 50%),
+    linear-gradient(-45deg, transparent 50%, #3a414c 50%);
+  background-size: 9px 9px;
+  background-repeat: repeat-x;
+  background-position: 0 -4px;
+}
+
+/* ---------- paper ---------- */
+.ttr-paper-wrap {
+  position: relative;
+  z-index: 2;
+  width: min(300px, 84vw);
+  margin-top: -14px; /* tucks under the printer bar */
+  display: none;
+}
+.ttr-paper-wrap.ttr-show { display: block; }
+.ttr-paper {
+  filter: drop-shadow(0 18px 26px rgba(60, 45, 15, .18));
+  clip-path: inset(0 0 100% 0);
+  transform: rotate(-2deg);
+  transform-origin: 50% 0;
+  will-change: clip-path, transform, opacity;
+}
+.ttr-paper.ttr-fed {
+  clip-path: inset(-30px -30px -30px -30px);
+  transition: clip-path 1.15s cubic-bezier(.45, .05, .35, 1);
+}
+.ttr-paper.ttr-tearing {
+  transition: transform .75s cubic-bezier(.55, -0.1, .8, .4), opacity .75s ease-in;
+  transform: translateY(62vh) rotate(16deg);
+  opacity: 0;
+}
+/* zig-zag torn paper edges */
+.ttr-serration {
+  height: 9px;
+  background:
+    linear-gradient(45deg, transparent 50%, #fff 50%),
+    linear-gradient(-45deg, transparent 50%, #fff 50%);
+  background-size: 12px 12px;
+  background-repeat: repeat-x;
+}
+.ttr-serration-top { background-position: 0 4px; }
+.ttr-serration-bottom { background-position: 0 -4px; transform: scaleY(-1); }
+
+/* ---------- receipt body ---------- */
+.ttr-receipt {
+  background: #fff;
+  color: #1b2430;
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  padding: 20px 22px 18px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.ttr-r-name {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: .22em;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+.ttr-r-meta {
+  margin-top: 3px;
+  font-size: 11px;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: #6b7684;
+  overflow-wrap: anywhere;
+}
+.ttr-r-total-big {
+  margin-top: 14px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+  font-size: 38px;
+  font-weight: 800;
+  letter-spacing: -.02em;
+  line-height: 1.05;
+}
+.ttr-r-when {
+  margin-top: 4px;
+  font-size: 11px;
+  letter-spacing: .12em;
+  color: #6b7684;
+  text-transform: uppercase;
+}
+.ttr-r-sep {
+  border: 0;
+  border-top: 1.5px dashed #c9d1db;
+  margin: 14px 0;
+}
+.ttr-r-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 2.5px 0;
+}
+.ttr-r-line .ttr-r-amt { flex: none; text-align: right; }
+.ttr-r-line .ttr-r-label { overflow-wrap: anywhere; }
+.ttr-r-grand {
+  border-top: 1.5px solid #1b2430;
+  margin-top: 12px;
+  padding-top: 10px;
+  font-weight: 700;
+  letter-spacing: .08em;
+}
+.ttr-r-grand .ttr-r-amt { font-size: 15px; }
+.ttr-r-thanks {
+  margin-top: 18px;
+  text-align: center;
+  font-size: 11px;
+  letter-spacing: .34em;
+  color: #6b7684;
+}
+.ttr-barcode {
+  margin: 12px auto 6px;
+  height: 46px;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0;
+  overflow: hidden;
+}
+.ttr-barcode i { background: #14181f; flex: none; }
+.ttr-barcode i.ttr-gap { background: transparent; }
+.ttr-r-id {
+  text-align: center;
+  font-size: 10.5px;
+  letter-spacing: .18em;
+  color: #6b7684;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- headline + actions ---------- */
+.ttr-headline {
+  margin: 30px 0 0;
+  font-size: 27px;
+  font-weight: 800;
+  letter-spacing: -.02em;
+  text-align: center;
+}
+.ttr-subline {
+  margin: 7px 0 0;
+  font-size: 14.5px;
+  color: #7a7263;
+  text-align: center;
+  max-width: 320px;
+}
+.ttr-actions {
+  margin-top: 26px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: center;
+  width: 100%;
+}
+.ttr-btn {
+  appearance: none;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+  border-radius: 16px;
+  padding: 15px 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 52px;
+  transition: transform .12s ease, box-shadow .12s ease, opacity .12s ease;
+}
+.ttr-btn svg { width: 19px; height: 19px; flex: none; }
+.ttr-btn:active { transform: scale(.97); }
+.ttr-btn[disabled] { opacity: .75; cursor: default; }
+.ttr-btn-black {
+  background: #16130e;
+  color: #fff;
+  border-radius: 999px;
+  padding: 16px 34px;
+  box-shadow: 0 12px 24px rgba(22, 19, 14, .25);
+}
+.ttr-btn-outline {
+  background: #fff;
+  color: #16130e;
+  border: 1.5px solid #e3dac6;
+  box-shadow: 0 4px 14px rgba(60, 45, 15, .07);
+  flex: 1 1 150px;
+}
+.ttr-btn-orange {
+  background: linear-gradient(180deg, #fb8c1a, #f97316);
+  color: #fff;
+  box-shadow: 0 12px 24px rgba(249, 115, 22, .35);
+  flex: 1 1 150px;
+}
+.ttr-spinner {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(255, 255, 255, .35);
+  border-top-color: #fff;
+  animation: ttr-spin .7s linear infinite;
+  flex: none;
+}
+@keyframes ttr-spin { to { transform: rotate(360deg); } }
+
+/* ---------- real-print tools ---------- */
+.ttr-print-tools {
+  margin-top: 30px;
+  padding-top: 20px;
+  border-top: 1px dashed #e0d5bd;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.ttr-print-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .18em;
+  text-transform: uppercase;
+  color: #9a8f76;
+}
+.ttr-seg {
+  display: inline-flex;
+  background: #fff;
+  border: 1.5px solid #e3dac6;
+  border-radius: 999px;
+  padding: 3px;
+  gap: 2px;
+}
+.ttr-seg button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  color: #7a7263;
+  padding: 7px 16px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.ttr-seg button.ttr-seg-on { background: #16130e; color: #fff; }
+.ttr-thermal-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  color: #16130e;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ttr-thermal-btn svg { width: 17px; height: 17px; }
+
+/* ---------- print-only copy ---------- */
+.ttr-print-area { display: none; }
+
+@media print {
+  /* Print ONLY the receipt copy, whatever else is on the page. */
+  body * { visibility: hidden !important; }
+  .ttr-print-area, .ttr-print-area * { visibility: visible !important; }
+  .ttr-print-area {
+    display: block !important;
+    position: absolute;
+    top: 0;
+    left: 0;
+    background: #fff;
+  }
+  .ttr-print-area .ttr-receipt {
+    padding: 6px 8px;
+    color: #000;
+  }
+  .ttr-print-area .ttr-r-meta,
+  .ttr-print-area .ttr-r-when,
+  .ttr-print-area .ttr-r-thanks,
+  .ttr-print-area .ttr-r-id { color: #000; }
+  .ttr-print-area .ttr-r-sep { border-top-color: #000; }
+  .ttr-print-area .ttr-barcode i { background: #000; }
+  .ttr-print-area .ttr-barcode i.ttr-gap { background: transparent; }
+
+  .ttr-print-58 { width: 58mm; }
+  .ttr-print-58 .ttr-receipt { font-size: 11px; }
+  .ttr-print-58 .ttr-r-total-big { font-size: 26px; }
+  .ttr-print-80 { width: 80mm; }
+  .ttr-print-80 .ttr-receipt { font-size: 12.5px; }
+  .ttr-print-80 .ttr-r-total-big { font-size: 32px; }
+  .ttr-print-a4 { width: 100%; max-width: 420px; margin: 0 auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ttr-paper, .ttr-paper.ttr-fed, .ttr-paper.ttr-tearing, .ttr-btn {
+    transition: none !important;
+    animation: none !important;
+  }
+  .ttr-spinner { animation: none !important; }
+}

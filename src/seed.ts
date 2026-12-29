@@ -17,21 +17,22 @@ const DEMO_MENU: Array<{
   isVeg: boolean;
   spiceLevel: number | null;
   prepMinutes: number | null;
+  imageUrl: string;
 }> = [
-  { name: 'Masala Dosa', description: 'Crisp dosa, spiced potato filling, sambar and coconut chutney.', pricePaise: 12900, category: 'South Indian', isVeg: true, spiceLevel: 1, prepMinutes: 10 },
-  { name: 'Idli Sambar (4 pc)', description: 'Steamed rice cakes with hot sambar and chutney.', pricePaise: 8900, category: 'South Indian', isVeg: true, spiceLevel: 0, prepMinutes: 5 },
-  { name: 'Paneer Butter Masala', description: 'Cottage cheese simmered in a creamy tomato-butter gravy.', pricePaise: 24900, category: 'Main', isVeg: true, spiceLevel: 1, prepMinutes: 15 },
-  { name: 'Dal Tadka', description: 'Yellow dal finished with ghee, garlic and red chilli tadka.', pricePaise: 17900, category: 'Main', isVeg: true, spiceLevel: 1, prepMinutes: 12 },
-  { name: 'Butter Naan', description: 'Tandoor-baked leavened bread brushed with butter.', pricePaise: 4900, category: 'Breads', isVeg: true, spiceLevel: 0, prepMinutes: 4 },
-  { name: 'Jeera Rice', description: 'Basmati rice tossed with cumin and ghee.', pricePaise: 14900, category: 'Main', isVeg: true, spiceLevel: 0, prepMinutes: 10 },
-  { name: 'Veg Biryani', description: 'Layered basmati with vegetables, saffron and whole spices, served with raita.', pricePaise: 19900, category: 'Main', isVeg: true, spiceLevel: 2, prepMinutes: 18 },
-  { name: 'Chicken Biryani', description: 'Dum-cooked basmati layered with spiced chicken, served with raita.', pricePaise: 27900, category: 'Main', isVeg: false, spiceLevel: 2, prepMinutes: 20 },
-  { name: 'Chicken Curry', description: 'Home-style chicken curry with onion-tomato gravy.', pricePaise: 26900, category: 'Main', isVeg: false, spiceLevel: 2, prepMinutes: 18 },
-  { name: 'Hakka Noodles', description: 'Wok-tossed noodles with crunchy vegetables and schezwan sauce.', pricePaise: 16900, category: 'Chinese', isVeg: true, spiceLevel: 2, prepMinutes: 10 },
-  { name: 'Cold Coffee', description: 'Blended chilled coffee with vanilla ice cream.', pricePaise: 9900, category: 'Beverages', isVeg: true, spiceLevel: null, prepMinutes: 5 },
-  { name: 'Masala Chai', description: 'Strong tea brewed with ginger and spices.', pricePaise: 4000, category: 'Beverages', isVeg: true, spiceLevel: null, prepMinutes: 4 },
-  { name: 'Sweet Lassi', description: 'Thick Punjabi-style sweet curd drink.', pricePaise: 8900, category: 'Beverages', isVeg: true, spiceLevel: null, prepMinutes: 4 },
-  { name: 'Gulab Jamun (2 pc)', description: 'Warm milk dumplings in rose-cardamom syrup.', pricePaise: 7900, category: 'Desserts', isVeg: true, spiceLevel: null, prepMinutes: 3 },
+  { name: 'Masala Dosa', description: 'Crisp dosa, spiced potato filling, sambar and coconut chutney.', pricePaise: 12900, category: 'South Indian', isVeg: true, spiceLevel: 1, prepMinutes: 10, imageUrl: '/img/masala-dosa.svg' },
+  { name: 'Idli Sambar (4 pc)', description: 'Steamed rice cakes with hot sambar and chutney.', pricePaise: 8900, category: 'South Indian', isVeg: true, spiceLevel: 0, prepMinutes: 5, imageUrl: '/img/idli-sambar.svg' },
+  { name: 'Paneer Butter Masala', description: 'Cottage cheese simmered in a creamy tomato-butter gravy.', pricePaise: 24900, category: 'Main', isVeg: true, spiceLevel: 1, prepMinutes: 15, imageUrl: '/img/paneer-butter-masala.svg' },
+  { name: 'Dal Tadka', description: 'Yellow dal finished with ghee, garlic and red chilli tadka.', pricePaise: 17900, category: 'Main', isVeg: true, spiceLevel: 1, prepMinutes: 12, imageUrl: '/img/dal-tadka.svg' },
+  { name: 'Butter Naan', description: 'Tandoor-baked leavened bread brushed with butter.', pricePaise: 4900, category: 'Breads', isVeg: true, spiceLevel: 0, prepMinutes: 4, imageUrl: '/img/butter-naan.svg' },
+  { name: 'Jeera Rice', description: 'Basmati rice tossed with cumin and ghee.', pricePaise: 14900, category: 'Main', isVeg: true, spiceLevel: 0, prepMinutes: 10, imageUrl: '/img/jeera-rice.svg' },
+  { name: 'Veg Biryani', description: 'Layered basmati with vegetables, saffron and whole spices, served with raita.', pricePaise: 19900, category: 'Main', isVeg: true, spiceLevel: 2, prepMinutes: 18, imageUrl: '/img/veg-biryani.svg' },
+  { name: 'Chicken Biryani', description: 'Dum-cooked basmati layered with spiced chicken, served with raita.', pricePaise: 27900, category: 'Main', isVeg: false, spiceLevel: 2, prepMinutes: 20, imageUrl: '/img/chicken-biryani.svg' },
+  { name: 'Chicken Curry', description: 'Home-style chicken curry with onion-tomato gravy.', pricePaise: 26900, category: 'Main', isVeg: false, spiceLevel: 2, prepMinutes: 18, imageUrl: '/img/chicken-curry.svg' },
+  { name: 'Hakka Noodles', description: 'Wok-tossed noodles with crunchy vegetables and schezwan sauce.', pricePaise: 16900, category: 'Chinese', isVeg: true, spiceLevel: 2, prepMinutes: 10, imageUrl: '/img/hakka-noodles.svg' },
+  { name: 'Cold Coffee', description: 'Blended chilled coffee with vanilla ice cream.', pricePaise: 9900, category: 'Beverages', isVeg: true, spiceLevel: null, prepMinutes: 5, imageUrl: '/img/cold-coffee.svg' },
+  { name: 'Masala Chai', description: 'Strong tea brewed with ginger and spices.', pricePaise: 4000, category: 'Beverages', isVeg: true, spiceLevel: null, prepMinutes: 4, imageUrl: '/img/masala-chai.svg' },
+  { name: 'Sweet Lassi', description: 'Thick Punjabi-style sweet curd drink.', pricePaise: 8900, category: 'Beverages', isVeg: true, spiceLevel: null, prepMinutes: 4, imageUrl: '/img/sweet-lassi.svg' },
+  { name: 'Gulab Jamun (2 pc)', description: 'Warm milk dumplings in rose-cardamom syrup.', pricePaise: 7900, category: 'Desserts', isVeg: true, spiceLevel: null, prepMinutes: 3, imageUrl: '/img/gulab-jamun.svg' },
 ];
 
 export interface SeedResult {
@@ -47,7 +48,7 @@ export async function seedDemo(store: Store): Promise<SeedResult | null> {
     return null;
   }
 
-  const restaurant = await store.createRestaurant('Demo Restaurant', 500);
+  const restaurant = await store.createRestaurant('Demo Restaurant', 500, 'demo');
   const tables = [];
   for (let i = 1; i <= 6; i += 1) {
     const table = await store.createTable(restaurant.id, `T${i}`);
@@ -84,6 +85,7 @@ async function backfillDemoMenu(store: Store, restaurantId: string): Promise<voi
     }
     const patch: Record<string, unknown> = {};
     if (!item.description) patch.description = demo.description;
+    if (!item.imageUrl) patch.imageUrl = demo.imageUrl;
     if (item.spiceLevel === null && demo.spiceLevel !== null) patch.spiceLevel = demo.spiceLevel;
     if (item.prepMinutes === null && demo.prepMinutes !== null) patch.prepMinutes = demo.prepMinutes;
     // is_veg defaulted to true for old rows; correct the non-veg demo items.

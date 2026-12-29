@@ -3,89 +3,133 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-<meta name="theme-color" content="#2b1608" />
+<meta name="theme-color" content="#FAF5EC" />
 <title>TableTurn — Order at your table</title>
 <link rel="stylesheet" href="/css/app.css" />
+<link rel="stylesheet" href="/css/receipt.css" />
+<link rel="stylesheet" href="/css/guest.css" />
 </head>
-<body>
-<header class="topbar">
-  <div class="topbar-inner">
-    <div class="brand"><span class="brand-mark" aria-hidden="true">T</span>Table<span class="dot">Turn</span></div>
-    <div class="spacer"></div>
-    <span class="conn" id="conn"><span class="lamp"></span><span id="conn-text">Connecting</span></span>
-  </div>
-</header>
-
-<main class="guest-wrap" id="app">
+<body class="guest-page">
+<main class="g-app" id="app">
   <div id="loading" aria-label="Loading menu">
-    <div class="skel skel-hero"></div>
-    <div class="skel skel-card"></div>
-    <div class="skel skel-card"></div>
-    <div class="skel skel-card"></div>
-    <div class="skel skel-card"></div>
+    <div class="g-skel-head">
+      <div class="g-skel g-skel-avatar"></div>
+      <div class="g-skel-lines"><div class="g-skel g-skel-line w60"></div><div class="g-skel g-skel-line w40"></div></div>
+    </div>
+    <div class="g-skel g-skel-headline"></div>
+    <div class="g-skel g-skel-search"></div>
+    <div class="g-skel-tiles">
+      <div class="g-skel g-skel-tile"></div><div class="g-skel g-skel-tile"></div>
+      <div class="g-skel g-skel-tile"></div><div class="g-skel g-skel-tile"></div>
+    </div>
+    <div class="g-grid">
+      <div class="g-skel g-skel-card"></div><div class="g-skel g-skel-card"></div>
+      <div class="g-skel g-skel-card"></div><div class="g-skel g-skel-card"></div>
+    </div>
   </div>
+
   <div id="content" class="hidden">
-    <div class="guest-hero">
-      <img src="/img/hero-thali.svg" alt="" fetchpriority="high" />
-      <div class="guest-hero-shade"></div>
-      <div class="guest-hero-copy">
-        <span class="hero-pill small-pill">● Table par baithe-baithe order</span>
-        <h1 id="restaurant-name">Restaurant</h1>
-        <div class="sub" id="table-sub">Table</div>
-        <div class="guest-hero-meta">
-          <span class="meta-chip">★ 4.8 rated</span>
-          <span class="meta-chip">♨ Fresh from kitchen</span>
-          <span class="meta-chip">₹ GST bill</span>
+    <!-- Greeting header (reel: avatar + name + grey subtitle + bell/bag) -->
+    <header class="guest-hero g-header">
+      <div class="g-avatar" id="restaurant-avatar" aria-hidden="true">R</div>
+      <div class="g-header-copy">
+        <div class="g-restaurant" id="restaurant-name">Restaurant</div>
+        <div class="g-subtitle">
+          <span id="table-sub">Table</span>
+          <span class="g-conn" id="conn"><span class="g-lamp" aria-hidden="true"></span><span id="conn-text">Connecting</span></span>
         </div>
       </div>
-    </div>
+      <div class="g-header-actions">
+        <button type="button" class="g-icon-btn" id="bell-btn" aria-label="Call waiter / see your orders">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+        </button>
+        <button type="button" class="g-icon-btn" id="bag-btn" aria-label="Open your bag">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+          <em class="g-badge hidden" id="bag-badge">0</em>
+        </button>
+      </div>
+    </header>
 
     <div id="banner"></div>
-    <div id="bill-slot"></div>
-    <div id="orders-slot"></div>
 
-    <div class="menu-tools">
-      <label class="search-box">
-        <span aria-hidden="true">⌕</span>
-        <input id="menu-search" type="search" placeholder="Search biryani, dosa, chai…" autocomplete="off"
-          aria-label="Search the menu" />
-      </label>
-      <label class="veg-toggle" title="Show vegetarian items only">
-        <span class="veg-dot" aria-hidden="true"></span> Veg only
-        <span class="switch">
-          <input type="checkbox" id="veg-only" />
-          <span class="track"></span>
-        </span>
-      </label>
-    </div>
+    <!-- MENU VIEW -->
+    <section id="view-menu" class="g-view" aria-label="Menu">
+      <h1 class="g-headline">Good food, <span>made fresh</span></h1>
 
-    <div id="special-slot"></div>
-    <nav class="cat-bar" id="cat-bar" aria-label="Menu categories"></nav>
-    <div id="menu-slot"></div>
+      <div class="g-search-row">
+        <label class="g-search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+          <input id="menu-search" type="search" placeholder="Search the menu…" autocomplete="off"
+            aria-label="Search the menu" />
+        </label>
+        <div class="g-filter-wrap">
+          <button type="button" class="g-filter-btn" id="filter-btn" aria-label="Filters" aria-expanded="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h13M21 18h-1"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="19" cy="18" r="2"/></svg>
+            <em class="g-filter-dot hidden" id="filter-dot"></em>
+          </button>
+          <div class="g-filter-pop hidden" id="filter-pop" role="dialog" aria-label="Menu filters">
+            <label class="g-veg-row" for="veg-only">
+              <span class="g-mark veg" aria-hidden="true"><span></span></span>
+              <span class="g-veg-label">Veg only<small>Sirf vegetarian items</small></span>
+              <span class="g-switch">
+                <input type="checkbox" id="veg-only" />
+                <span class="g-switch-track"></span>
+              </span>
+            </label>
+          </div>
+        </div>
+      </div>
 
-    <footer class="guest-foot">
-      <div class="brand"><span class="brand-mark" aria-hidden="true">T</span>Table<span class="dot">Turn</span></div>
-      <p>Scan karke order karo — kitchen tak seedha, bina waiter ko bulaye.</p>
-    </footer>
+      <nav class="g-cat-tiles" id="cat-bar" aria-label="Menu categories"></nav>
+      <div id="menu-slot"></div>
+
+      <footer class="g-foot">
+        <p>Scan karke order karo — kitchen tak seedha, bina waiter ko bulaye.</p>
+        <p class="g-foot-brand">Table<span>Turn</span></p>
+      </footer>
+    </section>
+
+    <!-- BAG VIEW -->
+    <section id="view-bag" class="g-view hidden" aria-label="Your bag">
+      <h2 class="g-view-title">Your bag</h2>
+      <div id="bag-slot"></div>
+    </section>
+
+    <!-- ORDERS VIEW -->
+    <section id="view-orders" class="g-view hidden" aria-label="Your orders">
+      <h2 class="g-view-title">Your orders</h2>
+      <div id="bill-slot"></div>
+      <div id="orders-slot"></div>
+    </section>
   </div>
+
   <div id="fatal" class="hidden"></div>
 </main>
 
-<button class="cart-bar hidden" id="cart-bar" type="button">
-  <span id="cart-bar-label">View cart</span>
-  <span class="total num" id="cart-bar-total"></span>
-</button>
-
-<nav class="bottom-nav" aria-label="Guest">
-  <button type="button" class="bnav active" data-nav="menu"><span>▦</span>Menu</button>
-  <button type="button" class="bnav" data-nav="orders"><span>♨</span>Orders</button>
-  <button type="button" class="bnav" data-nav="cart"><span>🛒</span>Cart <em id="bnav-cart-count" class="hidden">0</em></button>
+<!-- Floating black pill bottom nav (reel) -->
+<nav class="bottom-nav g-bottom-nav" aria-label="Guest">
+  <button type="button" class="g-nav-btn active" data-nav="menu" aria-label="Menu">
+    <span class="g-nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9 22V12h6v10"/></svg></span>
+    <span class="g-nav-label">Menu</span>
+  </button>
+  <button type="button" class="g-nav-btn" data-nav="bag" aria-label="Bag">
+    <span class="g-nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg></span>
+    <span class="g-nav-label">Bag</span>
+    <em class="g-nav-badge hidden" id="bnav-cart-count">0</em>
+  </button>
+  <button type="button" class="g-nav-btn" data-nav="orders" aria-label="Orders">
+    <span class="g-nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v7a2 2 0 0 0 2 2h0a2 2 0 0 0 2-2V2"/><path d="M6 2v20"/><path d="M20 15V2a5 5 0 0 0-4 5v6a2 2 0 0 0 2 2h2Zm0 0v7"/></svg></span>
+    <span class="g-nav-label">Orders</span>
+    <em class="g-nav-dot hidden" id="bnav-orders-dot"></em>
+  </button>
 </nav>
 
 <div id="sheet-slot"></div>
+<div id="pack-slot"></div>
 
 <script src="/socket.io/socket.io.js"></script>
 <script src="/js/common.js"></script>
+<script src="/js/receipt.js"></script>
 <script src="/js/guest.js"></script>
 </body>
 </html>

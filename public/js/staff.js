@@ -87,6 +87,11 @@
     }
   });
 
+  // Demo logins sirf ?demo=1 par — real restaurant ke staff page par
+  // demo password public nahi dikhna chahiye.
+  if (new URLSearchParams(location.search).get('demo') === '1') {
+    $('demo-logins').classList.remove('hidden');
+  }
   $('demo-buttons').innerHTML = ['kitchen', 'waiter', 'cashier', 'admin']
     .map(
       (r) =>
@@ -169,6 +174,9 @@
     socket.on('device:join-request', (info) => {
       TT.toast(`Table ${tableLabel(info.tableId)} par naya phone join maang raha hai — Floor me Allow karo`);
       onEvent();
+    });
+    socket.on('waiter:called', (info) => {
+      TT.toast(`Table ${info.tableLabel || tableLabel(info.tableId)} par waiter bulaya hai`);
     });
     socket.on('session:closed', onEvent);
     socket.on('session:opened', onEvent);
@@ -368,6 +376,46 @@
     $('modal-slot').innerHTML = '';
   }
 
+  // Reel-2 receipt printer (public/js/receipt.js) with real bill data.
+  function showReceipt(bill, receipt) {
+    if (!bill || !window.TableTurnReceipt) return;
+    const items = [];
+    const byName = new Map();
+    for (const order of receipt?.orders || []) {
+      for (const line of order.items || []) {
+        const key = `${line.name}|${line.pricePaise}`;
+        const existing = byName.get(key);
+        if (existing) {
+          existing.quantity += line.quantity;
+          existing.amountPaise += line.pricePaise * line.quantity;
+        } else {
+          const entry = {
+            name: line.name,
+            quantity: line.quantity,
+            amountPaise: line.pricePaise * line.quantity,
+          };
+          byName.set(key, entry);
+          items.push(entry);
+        }
+      }
+    }
+    window.TableTurnReceipt.show({
+      restaurantName: receipt?.restaurantName || 'Restaurant',
+      tableLabel: receipt?.tableLabel || '',
+      orderLabel: bill.id ? `#${String(bill.id).slice(0, 8).toUpperCase()}` : '',
+      billId: bill.id,
+      paidAt: bill.paidAt || bill.createdAt,
+      paid: bill.status === 'paid',
+      items,
+      subtotalPaise: bill.subtotalPaise,
+      cgstPaise: bill.cgstPaise,
+      sgstPaise: bill.sgstPaise,
+      gstRateBps: receipt?.gstRateBps,
+      totalPaise: bill.totalPaise,
+      paymentMethod: bill.paymentMethod,
+    });
+  }
+
   function renderTableModal(tableId, keepIfOpen = false) {
     const table = tables.find((t) => t.id === tableId);
     if (!table) return closeModal();
@@ -389,7 +437,8 @@
     } else if (table.bill && table.bill.status === 'unpaid') {
       actions = canBill
         ? `<button type="button" class="btn success" id="m-pay-cash">Record cash payment</button>
-           <button type="button" class="btn secondary" id="m-pay-online">Collect online</button>`
+           <button type="button" class="btn secondary" id="m-pay-online">Collect online</button>
+           <button type="button" class="btn secondary" id="m-receipt">Receipt / print</button>`
         : '<span class="muted small">Payment is collected by the cashier or the guest online.</span>';
     }
 
@@ -545,13 +594,28 @@
       cashBtn.addEventListener('click', async () => {
         cashBtn.disabled = true;
         try {
-          await staffApi(`/staff/bills/${table.bill.id}/pay-cash`, { method: 'POST', body: '{}' });
+          const out = await staffApi(`/staff/bills/${table.bill.id}/pay-cash`, { method: 'POST', body: '{}' });
           TT.toast(`Cash payment recorded — Table ${table.label}`);
           closeModal();
           await refresh();
+          showReceipt(out.bill, out.receipt);
         } catch (err) {
           TT.toast(err.message, true);
           cashBtn.disabled = false;
+        }
+      });
+
+    const receiptBtn = $('m-receipt');
+    if (receiptBtn)
+      receiptBtn.addEventListener('click', async () => {
+        receiptBtn.disabled = true;
+        try {
+          const out = await staffApi(`/staff/bills/${table.bill.id}/receipt`);
+          showReceipt(out.bill, out.receipt);
+        } catch (err) {
+          TT.toast(err.message, true);
+        } finally {
+          receiptBtn.disabled = false;
         }
       });
 
@@ -726,7 +790,7 @@
             ${menu
               .map(
                 (item) => `<div class="card menu-admin-row ${item.isAvailable ? '' : 'unavailable'}">
-                  <img class="admin-thumb" src="${TT.dishImg(item)}" alt="" loading="lazy" />
+                  <img class="admin-thumb" src="${TT.esc(item.imageUrl || TT.dishImg(item))}" alt="" loading="lazy" onerror="this.onerror=null;this.src='${TT.dishImg(item)}'" />
                   <div class="info">
                     <div class="name">${item.isVeg ? '<span class="mark veg"><span></span></span>' : '<span class="mark nonveg"><span></span></span>'}${TT.esc(item.name)}</div>
                     <div class="muted small">${TT.esc(item.category)}${item.prepMinutes ? ` · ${item.prepMinutes} min` : ''}${item.spiceLevel ? ` · spice ${item.spiceLevel}/3` : ''}</div>
@@ -737,6 +801,7 @@
                     <input type="number" min="0" step="0.01" value="${(item.pricePaise / 100).toFixed(2)}"
                       data-price-input="${item.id}" aria-label="Price for ${TT.esc(item.name)}" />
                     <button type="button" class="btn secondary small" data-price-save="${item.id}">Save</button>
+                    <button type="button" class="btn secondary small" data-photo-change="${item.id}">Photo</button>
                   </div>
                   <label class="switch" title="${item.isAvailable ? 'Available' : 'Unavailable'}">
                     <input type="checkbox" data-availability="${item.id}" ${item.isAvailable ? 'checked' : ''} />
@@ -765,6 +830,11 @@
                 <input id="item-spice" type="number" min="0" max="3" step="1" placeholder="—" /></div>
               <div class="field"><label for="item-prep">Prep (min)</label>
                 <input id="item-prep" type="number" min="0" max="240" step="1" placeholder="—" /></div>
+            </div>
+            <div class="field"><label for="item-photo">Photo (optional) — upload ya https URL</label>
+              <input id="item-photo-file" type="file" accept="image/*" />
+              <input id="item-photo-url" type="url" placeholder="https://… photo ka link" style="margin-top:8px" />
+              <div class="muted small">Photo nahi doge to dish illustration lagega. Upload wali photo auto-compress ho jayegi.</div>
             </div>
             <button class="btn block" type="submit">Add item</button>
           </form>
@@ -944,6 +1014,53 @@
       }
     });
 
+
+    // Menu photo: compress upload to a small JPEG data URL (max 640px),
+    // so it fits the API body limit and loads fast on cheap phones.
+    function compressPhoto(file) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        const url = URL.createObjectURL(file);
+        img.onload = () => {
+          URL.revokeObjectURL(url);
+          const scale = Math.min(1, 640 / Math.max(img.width, img.height));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', 0.82));
+        };
+        img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Photo padh nahi paya')); };
+        img.src = url;
+      });
+    }
+
+    $('view-slot').querySelectorAll('[data-photo-change]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const picker = document.createElement('input');
+        picker.type = 'file';
+        picker.accept = 'image/*';
+        picker.addEventListener('change', async () => {
+          const file = picker.files && picker.files[0];
+          if (!file) return;
+          btn.disabled = true;
+          try {
+            const imageUrl = await compressPhoto(file);
+            await staffApi(`/staff/menu/${btn.dataset.photoChange}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ imageUrl }),
+            });
+            TT.toast('Photo lag gayi — customer menu me dikhegi');
+            renderAdmin();
+          } catch (err) {
+            TT.toast(err.message, true);
+            btn.disabled = false;
+          }
+        });
+        picker.click();
+      }),
+    );
+
     $('add-item').addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
@@ -957,6 +1074,11 @@
             isVeg: $('item-veg').value === 'veg',
             spiceLevel: $('item-spice').value === '' ? null : Number($('item-spice').value),
             prepMinutes: $('item-prep').value === '' ? null : Number($('item-prep').value),
+            imageUrl: await (async () => {
+              const file = $('item-photo-file').files && $('item-photo-file').files[0];
+              if (file) return compressPhoto(file);
+              return $('item-photo-url').value.trim() || null;
+            })(),
           }),
         });
         TT.toast('Menu item added');

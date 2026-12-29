@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#2b1608" />
 <title>TableTurn — Staff</title>
 <link rel="stylesheet" href="/css/app.css" />
+<link rel="stylesheet" href="/css/receipt.css" />
 </head>
 <body>
 <header class="topbar">
@@ -23,7 +24,7 @@
   <div class="login-wrap" id="login-view">
     <section class="card login-card">
       <div class="login-hero">
-        <img src="/img/hero-thali.jpg" alt="" />
+        <img src="/img/hero-thali.svg" alt="" />
         <div class="login-hero-copy">
           <span class="hero-pill small-pill">● Restaurant staff</span>
           <h1>Staff login</h1>
@@ -42,7 +43,7 @@
         </div>
         <button class="btn block" type="submit" id="login-submit">Log in</button>
       </form>
-      <div class="demo-logins">
+      <div class="demo-logins hidden" id="demo-logins">
         <div class="small muted">Demo logins (password <strong>demo1234</strong>)</div>
         <div class="row" id="demo-buttons"></div>
       </div>
@@ -58,6 +59,7 @@
 
 <script src="/socket.io/socket.io.js"></script>
 <script src="/js/common.js"></script>
+<script src="/js/receipt.js"></script>
 <script src="/js/staff.js"></script>
 </body>
 </html>

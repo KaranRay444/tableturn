@@ -15,7 +15,7 @@ import type {
   StaffUser,
   TableSession,
 } from '../domain/types';
-import type { GuestOrderContext, MenuItemInput, NewOrderItem, Store } from './store';
+import type { GuestOrderContext, MenuItemInput, NewOrderItem, RestaurantPatch, Store } from './store';
 
 function codedError(code: string, message: string): Error {
   return Object.assign(new Error(message), { code });
@@ -51,12 +51,14 @@ export class MemoryStore implements Store {
     return run;
   }
 
-  async createRestaurant(name: string, gstRateBps: number): Promise<Restaurant> {
+  async createRestaurant(name: string, gstRateBps: number, planStatus = 'trial'): Promise<Restaurant> {
     const restaurant: Restaurant = {
       id: randomUUID(),
       name,
       gstRateBps,
       pinModeEnabled: false,
+      isActive: true,
+      planStatus,
       createdAt: new Date(),
     };
     this.restaurants.set(restaurant.id, restaurant);
@@ -65,6 +67,19 @@ export class MemoryStore implements Store {
 
   async getRestaurant(id: string): Promise<Restaurant | null> {
     return this.restaurants.get(id) ?? null;
+  }
+
+  async listRestaurants(): Promise<Restaurant[]> {
+    return [...this.restaurants.values()].sort(
+      (a, b) => a.createdAt.getTime() - b.createdAt.getTime(),
+    );
+  }
+
+  async updateRestaurant(id: string, patch: RestaurantPatch): Promise<Restaurant | null> {
+    const restaurant = this.restaurants.get(id);
+    if (!restaurant) return null;
+    Object.assign(restaurant, patch);
+    return restaurant;
   }
 
   async setPinModeEnabled(restaurantId: string, enabled: boolean): Promise<Restaurant | null> {
@@ -112,6 +127,7 @@ export class MemoryStore implements Store {
       isVeg: input.isVeg ?? true,
       spiceLevel: input.spiceLevel ?? null,
       prepMinutes: input.prepMinutes ?? null,
+      imageUrl: input.imageUrl ?? null,
       isAvailable: true,
       createdAt: new Date(),
     };
@@ -162,6 +178,17 @@ export class MemoryStore implements Store {
   async getStaffByEmail(email: string): Promise<StaffUser | null> {
     const normalized = email.toLowerCase();
     return [...this.staff.values()].find((s) => s.email === normalized) ?? null;
+  }
+
+  async listStaff(restaurantId: string): Promise<StaffUser[]> {
+    return [...this.staff.values()].filter((s) => s.restaurantId === restaurantId);
+  }
+
+  async updateStaffPassword(id: string, passwordHash: string): Promise<StaffUser | null> {
+    const user = this.staff.get(id);
+    if (!user) return null;
+    user.passwordHash = passwordHash;
+    return user;
   }
 
   async getOpenSession(tableId: string): Promise<TableSession | null> {
@@ -454,5 +481,18 @@ export class MemoryStore implements Store {
     const orders = [...this.orders.values()].filter((o) => o.restaurantId === restaurantId);
     const bills = [...this.bills.values()].filter((b) => b.restaurantId === restaurantId);
     return computeDaySummary(date, orders, bills);
+  }
+
+  async getLastPaidBillForTable(tableId: string) {
+    const paid = [...this.bills.values()]
+      .filter((b) => b.status === 'paid')
+      .sort((a, b) => (b.paidAt?.getTime() ?? 0) - (a.paidAt?.getTime() ?? 0));
+    for (const bill of paid) {
+      const session = this.sessions.get(bill.sessionId);
+      if (session && session.tableId === tableId) {
+        return { bill, session, orders: await this.listOrdersBySession(session.id) };
+      }
+    }
+    return null;
   }
 }

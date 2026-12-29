@@ -208,7 +208,7 @@ takes ~30–60 seconds to wake the service.
 npm test
 ```
 
-44 tests cover the order state machine, GST bill math (including rounding),
+71 tests cover the order state machine, GST bill math (including rounding),
 webhook signature verification and duplicate delivery, role gating, the
 full guest → kitchen → bill → paid flow, the UI-facing endpoints (floor
 state, availability toggle, QR SVG, guest payment order, page routes),
@@ -285,3 +285,47 @@ disagree.
   shared store.
 - One restaurant per deployment in practice (data model is multi-tenant,
   but there is no restaurant signup flow).
+
+## Owner dashboard + production operations (29 Dec 2026)
+
+`/owner` is the super-admin dashboard (Karan only): onboard a restaurant
+(name, GST %, table count, admin login, plan status), enable/disable a
+restaurant (disabled = guest orders + staff logins refused), reset staff
+passwords, add staff, and see every restaurant's today orders/sale.
+Login comes from env only — set `OWNER_EMAIL` + `OWNER_PASSWORD` on
+Render; unset means owner login is disabled (503), never a default
+password. Staff tokens cannot open the owner API and owner tokens
+cannot act as staff (token `kind` check).
+
+Menu items carry a photo (`imageUrl`): staff upload (auto-compressed
+JPEG data URL) or an https URL from the Admin tab; guests see the photo,
+falling back to the dish illustration. After a bill is paid, the guest
+phone that paid and the staff billing screen get the receipt-print
+experience (printer slot → print → tear) plus real thermal printing
+(58mm/80mm/A4 browser print, only the receipt prints).
+
+**Deploy (Render, manual):** push `main` to GitHub (excluding
+`.github/workflows/*` — the connector app has no workflows permission),
+then Render Dashboard → tableturn → Manual Deploy → Deploy latest
+commit. Schema changes apply idempotently on boot
+(`src/store/schema.sql`). Verify `/health`, then `/`, `/staff`,
+`/owner`, and one guest QR link.
+
+**Database backup (Neon):** Neon keeps point-in-time restore on the
+project (Console → project → Restore). Before a risky change, create a
+branch in the Neon console as a snapshot; to roll back, restore/branch
+from the timestamp before the change and point `DATABASE_URL` at it.
+Never test against the production database.
+
+**Demo vs real restaurants:** the demo restaurant is a separate tenant
+(`planStatus: demo`); demo logins can only touch demo data. Real
+restaurants get their own admin credentials from the owner dashboard —
+never the demo password. Staff page demo buttons show only with
+`?demo=1`; the staff APK ships with no prefilled credentials. Set
+`SEED_DEMO=false` once demo seeding is no longer wanted (existing demo
+data stays until removed manually).
+
+**Keep-alive:** UptimeRobot pings `/health` (verified running 29 Dec
+2026, weekly report 20–26 Dec: 100% uptime). Render free tier still
+sleeps between pings if the monitor pauses — check the monitor first
+when the site feels slow to wake.
