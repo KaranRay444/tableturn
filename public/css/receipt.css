@@ -395,3 +395,22 @@
 .ttr-seg button:focus-visible, .ttr-thermal-btn:focus-visible {
   outline: 3px solid rgba(20,18,16,.45); outline-offset: 2px;
 }
+
+/* Reel-2 exact look (Karan 29 Dec): white screen, wide silver printer,
+   receipt tilt, feed jitter. */
+.ttr-overlay{background:radial-gradient(120% 90% at 50% 0%,#ffffff 0%,#f7f9fb 75%,#eef2f5 100%)}
+.ttr-printer{width:min(350px,92vw);height:52px;border-radius:18px}
+.ttr-paper-wrap{width:min(320px,88vw)}
+.ttr-paper{transform:rotate(-5deg)}
+.ttr-paper.ttr-fed{animation:ttr-feed-jitter 1.15s steps(9,end)}
+@keyframes ttr-feed-jitter{
+  0%{transform:rotate(-5deg) translateY(-4px)}
+  25%{transform:rotate(-4.6deg) translateY(1px)}
+  50%{transform:rotate(-5.3deg) translateY(-2px)}
+  75%{transform:rotate(-4.8deg) translateY(1px)}
+  100%{transform:rotate(-5deg) translateY(0)}
+}
+.ttr-mute{right:66px;font-size:17px}
+.ttr-headline{color:#101828}
+.ttr-subline{color:#667085}
+@media (prefers-reduced-motion: reduce){.ttr-paper.ttr-fed{animation:none!important}}

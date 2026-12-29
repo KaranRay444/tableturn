@@ -13,6 +13,8 @@
 <title>TableTurn — Owner dashboard</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🍽️</text></svg>" />
 <link rel="stylesheet" href="/css/owner.css" />
+<link rel="stylesheet" href="/css/settings.css" />
+<script src="/js/settings.js"></script>
 </head>
 <body>
 <header class="o-top">
@@ -35,21 +37,46 @@
   </section>
 
   <section id="o-main" class="hidden">
-    <div class="o-head">
-      <div>
-        <h1>Restaurants</h1>
-        <p class="o-muted" id="o-sub">Sab restaurants, aaj ki sale ke saath.</p>
+    <nav class="o-tabs" id="o-tabs" aria-label="Owner dashboard">
+      <button type="button" class="o-tab active" data-tab="overview"><span class="o-tab-ico" aria-hidden="true">◉</span><span>Overview</span></button>
+      <button type="button" class="o-tab" data-tab="restaurants"><span class="o-tab-ico" aria-hidden="true">🏪</span><span>Restaurants</span></button>
+      <button type="button" class="o-tab" data-tab="sales"><span class="o-tab-ico" aria-hidden="true">₹</span><span>Sales</span></button>
+      <button type="button" class="o-tab" data-tab="subscriptions"><span class="o-tab-ico" aria-hidden="true">⭐</span><span>Subscriptions</span></button>
+      <button type="button" class="o-tab" data-tab="settings"><span class="o-tab-ico" aria-hidden="true">⚙︎</span><span>Settings</span></button>
+    </nav>
+
+    <section class="o-view" id="o-view-overview"></section>
+
+    <section class="o-view hidden" id="o-view-restaurants">
+      <div class="o-head" id="o-rest-head">
+        <div>
+          <h1>Restaurants</h1>
+          <p class="o-muted" id="o-sub">Sab restaurants, aaj ki sale ke saath.</p>
+        </div>
+        <button class="o-btn" id="o-new-btn" type="button">+ Naya restaurant</button>
       </div>
-      <button class="o-btn" id="o-new-btn" type="button">+ Naya restaurant</button>
-    </div>
+      <div id="o-rest-tools">
+        <label class="o-search"><span class="hidden">Search</span>
+          <input id="o-search" type="search" placeholder="Restaurant naam search karo" autocomplete="off" /></label>
+        <div class="o-filter-row" id="o-filter-row" role="group" aria-label="Filter">
+          <button type="button" class="o-filter active" data-filter="all">All</button>
+          <button type="button" class="o-filter" data-filter="active">Active</button>
+          <button type="button" class="o-filter" data-filter="disabled">Disabled</button>
+          <button type="button" class="o-filter" data-filter="trial">Trial</button>
+        </div>
+      </div>
+      <div id="o-list"></div>
+      <div id="o-detail" class="hidden"></div>
+    </section>
 
-    <div class="o-stats" id="o-stats"></div>
-    <div id="o-list"></div>
-
+    <section class="o-view hidden" id="o-view-sales"></section>
+    <section class="o-view hidden" id="o-view-subscriptions"></section>
+    <section class="o-view hidden" id="o-view-settings"></section>
   </section>
 </main>
 
 <div id="o-toasts"></div>
+<div id="tt-settings-slot"></div>
 <script src="/js/i18n.js"></script>
 <script src="/js/pwa.js"></script>
 <script src="/js/owner.js"></script>

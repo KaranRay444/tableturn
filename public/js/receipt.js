@@ -9,7 +9,8 @@
      totalPaise, paymentMethod ('cash' | 'online' | null),
      paid (bool, default true)
    }
-   options = { printSize: '58' | '80' | 'a4' }  (default '80')
+   options = { printSize: '58'|'80'|'a4', audience: 'staff'|'customer' }
+   customer: NO print buttons — view + tear + download + sound only.
    window.TableTurnReceipt.close()
 */
 (function () {
@@ -102,7 +103,14 @@
     var paid = data.paid !== false;
     var r = el('div', 'ttr-receipt');
 
+    if (data.logoUrl) {
+      var logo = document.createElement('img');
+      logo.src = data.logoUrl; logo.alt = '';
+      logo.style.cssText = 'width:54px;height:54px;object-fit:contain;display:block;margin:0 auto 8px;border-radius:12px';
+      r.appendChild(logo);
+    }
     r.appendChild(el('div', 'ttr-r-name', data.restaurantName || 'Restaurant'));
+    if (data.gstin) r.appendChild(el('div', 'ttr-r-meta', 'GSTIN: ' + data.gstin));
 
     var metaBits = [];
     if (data.orderLabel) metaBits.push(String(data.orderLabel));
@@ -139,7 +147,7 @@
     }
     r.appendChild(line('TOTAL', money(data.totalPaise), 'ttr-r-grand'));
 
-    r.appendChild(el('div', 'ttr-r-thanks', 'HAVE A NICE DAY!'));
+    r.appendChild(el('div', 'ttr-r-thanks', data.receiptFooter || 'HAVE A NICE DAY!'));
     r.appendChild(barcode(data.billId));
     if (data.billId != null && data.billId !== '') {
       r.appendChild(el('div', 'ttr-r-id', String(data.billId)));
@@ -182,6 +190,136 @@
     state = null;
   }
 
+
+  /* ---- WebAudio sounds (no files): printer whir, tear rip, success ding.
+     Created/resumed only inside a user tap, so autoplay policy is fine. */
+  var audioCtx = null;
+  function soundOn() {
+    try { return localStorage.getItem('tableturn.receiptSound') !== 'off'; } catch (e) { return true; }
+  }
+  function setSoundOn(on) {
+    try { localStorage.setItem('tableturn.receiptSound', on ? 'on' : 'off'); } catch (e) {}
+  }
+  function ac() {
+    if (!soundOn()) return null;
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      return audioCtx;
+    } catch (e) { return null; }
+  }
+  function noiseBuffer(ctx, secs) {
+    var buf = ctx.createBuffer(1, Math.max(1, ctx.sampleRate * secs), ctx.sampleRate);
+    var d = buf.getChannelData(0);
+    for (var i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    return buf;
+  }
+  function playPrinter() { // stepper-motor whir + paper feed hiss, ~1.6s
+    var ctx = ac(); if (!ctx) return;
+    var t = ctx.currentTime;
+    var src = ctx.createBufferSource(); src.buffer = noiseBuffer(ctx, 1.7);
+    var bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 0.8;
+    bp.frequency.setValueAtTime(900, t);
+    bp.frequency.linearRampToValueAtTime(1500, t + 0.5);
+    bp.frequency.linearRampToValueAtTime(1100, t + 1.5);
+    var g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.16, t + 0.12);
+    // feed pulses: chatter like a thermal head stepping
+    for (var i = 0; i < 9; i++) {
+      g.gain.setValueAtTime(0.16, t + 0.15 + i * 0.16);
+      g.gain.linearRampToValueAtTime(0.07, t + 0.23 + i * 0.16);
+    }
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.65);
+    src.connect(bp); bp.connect(g); g.connect(ctx.destination);
+    src.start(t); src.stop(t + 1.7);
+    var osc = ctx.createOscillator(); osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(140, t);
+    osc.frequency.linearRampToValueAtTime(190, t + 1.4);
+    var og = ctx.createGain();
+    og.gain.setValueAtTime(0.0001, t);
+    og.gain.exponentialRampToValueAtTime(0.025, t + 0.15);
+    og.gain.exponentialRampToValueAtTime(0.0001, t + 1.55);
+    osc.connect(og); og.connect(ctx.destination);
+    osc.start(t); osc.stop(t + 1.6);
+  }
+  function playTear() { // paper rip: bright noise burst sweeping down
+    var ctx = ac(); if (!ctx) return;
+    var t = ctx.currentTime;
+    var src = ctx.createBufferSource(); src.buffer = noiseBuffer(ctx, 0.55);
+    var hp = ctx.createBiquadFilter(); hp.type = 'highpass';
+    hp.frequency.setValueAtTime(3200, t);
+    hp.frequency.exponentialRampToValueAtTime(700, t + 0.45);
+    var g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.34, t + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+    src.connect(hp); hp.connect(g); g.connect(ctx.destination);
+    src.start(t); src.stop(t + 0.55);
+  }
+  function playDing() { // payment success: two soft sine notes
+    var ctx = ac(); if (!ctx) return;
+    var t = ctx.currentTime;
+    [880, 1318.5].forEach(function (f, i) {
+      var o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = f;
+      var g = ctx.createGain();
+      var at = t + i * 0.14;
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.exponentialRampToValueAtTime(0.14, at + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + 0.55);
+      o.connect(g); g.connect(ctx.destination);
+      o.start(at); o.stop(at + 0.6);
+    });
+  }
+
+  /* Customer download: draw the receipt on canvas -> PNG save. */
+  function downloadReceipt(data) {
+    var items = Array.isArray(data.items) ? data.items : [];
+    var W = 640, lineH = 34;
+    var H = 430 + items.length * lineH;
+    var c = document.createElement('canvas'); c.width = W; c.height = H;
+    var x = c.getContext('2d');
+    x.fillStyle = '#ffffff'; x.fillRect(0, 0, W, H);
+    x.fillStyle = '#1b2430'; x.textBaseline = 'top';
+    var y = 36;
+    x.font = '700 26px monospace'; x.fillText(String(data.restaurantName || 'Restaurant').toUpperCase(), 40, y); y += 40;
+    x.font = '20px monospace'; x.fillStyle = '#6b7684';
+    x.fillText([data.orderLabel, data.tableLabel, 'PAID'].filter(Boolean).join('  ·  '), 40, y); y += 34;
+    x.fillStyle = '#1b2430'; x.font = '800 56px sans-serif';
+    x.fillText(money(data.totalPaise), 40, y); y += 72;
+    x.font = '19px monospace'; x.fillStyle = '#6b7684';
+    x.fillText(formatWhen(data.paidAt), 40, y); y += 40;
+    x.strokeStyle = '#c9d1db'; x.setLineDash([6, 6]);
+    x.beginPath(); x.moveTo(40, y); x.lineTo(W - 40, y); x.stroke(); y += 18;
+    x.fillStyle = '#1b2430'; x.font = '21px monospace';
+    items.forEach(function (it) {
+      x.fillText((Number(it.quantity) || 1) + 'x ' + (it.name || 'Item'), 40, y);
+      var amt = money(it.amountPaise);
+      x.fillText(amt, W - 40 - x.measureText(amt).width, y);
+      y += lineH;
+    });
+    x.beginPath(); x.moveTo(40, y); x.lineTo(W - 40, y); x.stroke(); y += 18;
+    x.setLineDash([]);
+    function row(label, amt, bold) {
+      x.font = (bold ? '700 ' : '') + '21px monospace';
+      x.fillText(label, 40, y);
+      x.fillText(amt, W - 40 - x.measureText(amt).width, y);
+      y += lineH;
+    }
+    row('Subtotal', money(data.subtotalPaise));
+    if (Number(data.cgstPaise) > 0) row('CGST', money(data.cgstPaise));
+    if (Number(data.sgstPaise) > 0) row('SGST', money(data.sgstPaise));
+    row('TOTAL', money(data.totalPaise), true);
+    y += 16;
+    x.font = '19px monospace'; x.fillStyle = '#6b7684';
+    var thanks = 'H A V E  A  N I C E  D A Y !';
+    x.fillText(thanks, (W - x.measureText(thanks).width) / 2, y);
+    var a = document.createElement('a');
+    a.download = 'tableturn-receipt.png';
+    a.href = c.toDataURL('image/png');
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+
   function show(data, options) {
     data = data || {};
     options = options || {};
@@ -190,6 +328,7 @@
     var paid = data.paid !== false;
     var printSize = ['58', '80', 'a4'].indexOf(String(options.printSize)) >= 0
       ? String(options.printSize) : '80';
+    var customer = options.audience === 'customer';
 
     var overlay = el('div', 'ttr-overlay');
     overlay.setAttribute('role', 'dialog');
@@ -202,6 +341,15 @@
     closeBtn.innerHTML = ICONS.close;
     closeBtn.addEventListener('click', close);
     overlay.appendChild(closeBtn);
+    var muteBtn = el('button', 'ttr-close ttr-mute');
+    muteBtn.type = 'button';
+    function paintMute() {
+      muteBtn.textContent = soundOn() ? '🔊' : '🔇';
+      muteBtn.setAttribute('aria-label', soundOn() ? 'Sound band karo' : 'Sound chalu karo');
+    }
+    paintMute();
+    muteBtn.addEventListener('click', function () { setSoundOn(!soundOn()); paintMute(); if (soundOn()) playDing(); });
+    overlay.appendChild(muteBtn);
     // Tap outside the receipt (backdrop) closes, back to where you were.
     overlay.addEventListener('click', function (e) {
       if (e.target === overlay || e.target.classList.contains('ttr-scroll')
@@ -230,7 +378,8 @@
 
     var headline = el('h2', 'ttr-headline', paid ? 'Payment Successful' : 'Bill ready');
     var subline = el('p', 'ttr-subline',
-      paid ? "You're all set — now let the receipt roll!" : 'Your bill is ready — print a copy if you like.');
+      paid ? "You're all set — now let the receipt roll!"
+        : (customer ? 'Your bill is ready.' : 'Your bill is ready — print a copy if you like.'));
     inner.appendChild(headline);
     inner.appendChild(subline);
 
@@ -261,12 +410,12 @@
       window.print();
     });
     tools.appendChild(thermalBtn);
-    inner.appendChild(tools);
+    if (!customer) inner.appendChild(tools);
 
     // Print-only copy (hidden on screen, sole visible node in @media print)
     var printArea = el('div', 'ttr-print-area');
     printArea.appendChild(buildReceipt(data));
-    overlay.appendChild(printArea);
+    if (!customer) overlay.appendChild(printArea);
 
     function rollHeightMm(size) {
       var items = Array.isArray(data.items) ? data.items.length : 0;
@@ -294,22 +443,37 @@
     /* ---- states ---- */
     function renderIdle(torn) {
       actions.textContent = '';
-      if (torn) subline.textContent = 'Receipt Torn — ready to print a fresh copy';
+      if (torn) subline.textContent = customer
+        ? 'Receipt Torn — dekho phir se kabhi bhi'
+        : 'Receipt Torn — ready to print a fresh copy';
       var btn = el('button', 'ttr-btn ttr-btn-black');
       btn.type = 'button';
-      btn.innerHTML = ICONS.printer;
-      btn.appendChild(document.createTextNode('Print receipt'));
+      btn.innerHTML = customer ? ICONS.receipt : ICONS.printer;
+      btn.appendChild(document.createTextNode(customer ? 'Receipt dekho' : 'Print receipt'));
       btn.addEventListener('click', function () { startPrint(btn); });
       actions.appendChild(btn);
+      if (customer && torn) {
+        var dl = el('button', 'ttr-btn ttr-btn-outline');
+        dl.type = 'button';
+        dl.appendChild(document.createTextNode('Download receipt'));
+        dl.addEventListener('click', function () { downloadReceipt(data); });
+        actions.appendChild(dl);
+      }
     }
 
     function renderPrinted() {
+      if (paid) playDing();
       actions.textContent = '';
       var reprint = el('button', 'ttr-btn ttr-btn-outline');
       reprint.type = 'button';
-      reprint.innerHTML = ICONS.printer;
-      reprint.appendChild(document.createTextNode('Re-print receipt'));
-      reprint.addEventListener('click', function () { startPrint(reprint); });
+      if (customer) {
+        reprint.appendChild(document.createTextNode('Download receipt'));
+        reprint.addEventListener('click', function () { downloadReceipt(data); });
+      } else {
+        reprint.innerHTML = ICONS.printer;
+        reprint.appendChild(document.createTextNode('Re-print receipt'));
+        reprint.addEventListener('click', function () { startPrint(reprint); });
+      }
 
       var tear = el('button', 'ttr-btn ttr-btn-orange');
       tear.type = 'button';
@@ -322,6 +486,7 @@
     }
 
     function startPrint(btn) {
+      playPrinter();
       if (btn) btn.disabled = true;
       actions.querySelectorAll('button').forEach(function (b) { b.disabled = true; });
       // Reset paper to inside the slot.
@@ -339,7 +504,7 @@
       if (btn) {
         btn.textContent = '';
         btn.appendChild(el('span', 'ttr-spinner'));
-        btn.appendChild(document.createTextNode('Printing…'));
+        btn.appendChild(document.createTextNode(customer ? 'Receipt aa rahi hai…' : 'Printing…'));
       }
       later(function () {
         paperWrap.classList.add('ttr-show');
@@ -356,6 +521,7 @@
     }
 
     function startTear() {
+      playTear();
       actions.querySelectorAll('button').forEach(function (b) { b.disabled = true; });
       if (reducedMotion()) {
         paperWrap.classList.remove('ttr-show');

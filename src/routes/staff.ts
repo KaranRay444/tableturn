@@ -95,6 +95,30 @@ const openStatusSchema = z
   })
   .refine((body) => Object.keys(body).length > 0, { message: 'Nothing to update' });
 
+// Branding (Settings, 29 Dec 2026): restaurant logo, receipt footer line
+// and GSTIN — admin only, like payment settings. Logo is a small
+// data:image URL (browser compresses to <=256px first; cap ~300KB decoded)
+// or an https URL. Empty string clears a field back to the default.
+const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+const brandingSchema = z
+  .object({
+    logoUrl: z
+      .string()
+      .max(400_000)
+      .refine(
+        (v) =>
+          v === '' ||
+          /^https:\/\/[^\s]+$/.test(v) ||
+          /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v),
+        { message: 'Logo photo sahi nahi hai — dobara choose karo' },
+      )
+      .nullable()
+      .optional(),
+    receiptFooter: z.string().trim().max(120).nullable().optional(),
+    gstin: z.string().trim().max(20).nullable().optional(),
+  })
+  .refine((body) => Object.keys(body).length > 0, { message: 'Nothing to update' });
+
 // Admin staff management (Batch A): admin manages waiter/kitchen/cashier
 // logins of their OWN restaurant. Creating another admin (or owner) from
 // here is impossible by schema; owner route stays the only admin source.
@@ -443,6 +467,64 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
       }
       realtime.emitToRestaurant(restaurant.id, 'payment:updated', { restaurantId: restaurant.id });
       res.json({ payment: paymentSettingsOf(updated) });
+    }),
+  );
+
+  // --- Branding settings (restaurant admin only) --------------------------
+  // Logo + receipt footer + GSTIN. Shown to guests/receipt (public info),
+  // but only the admin (malik) may change them.
+  const brandingView = (r: {
+    logoUrl: string | null;
+    receiptFooter: string | null;
+    gstin: string | null;
+  }) => ({ logoUrl: r.logoUrl, receiptFooter: r.receiptFooter, gstin: r.gstin });
+
+  router.get(
+    '/settings/branding',
+    requireRole('admin'),
+    asyncHandler(async (req, res) => {
+      const restaurant = await store.getRestaurant(req.staff!.restaurantId);
+      if (!restaurant) throw notFound('Restaurant');
+      res.json({ branding: brandingView(restaurant) });
+    }),
+  );
+
+  router.patch(
+    '/settings/branding',
+    requireRole('admin'),
+    asyncHandler(async (req, res) => {
+      const body = brandingSchema.parse(req.body);
+      const restaurant = await store.getRestaurant(req.staff!.restaurantId);
+      if (!restaurant) throw notFound('Restaurant');
+      const patch: {
+        logoUrl?: string | null;
+        receiptFooter?: string | null;
+        gstin?: string | null;
+      } = {};
+      if (body.logoUrl !== undefined) patch.logoUrl = body.logoUrl?.trim() || null;
+      if (body.receiptFooter !== undefined) {
+        patch.receiptFooter = body.receiptFooter?.trim() || null;
+      }
+      if (body.gstin !== undefined) {
+        const gstin = body.gstin?.trim().toUpperCase() || null;
+        if (gstin && !GSTIN_RE.test(gstin)) {
+          throw badRequest(
+            'GSTIN format sahi nahi hai — 15 character ka hota hai, jaise 24ABCDE1234F1Z5',
+          );
+        }
+        patch.gstin = gstin;
+      }
+      const updated = await store.updateRestaurant(restaurant.id, patch);
+      if (!updated) throw notFound('Restaurant');
+      // Guest phones at tables pick the new logo/footer on next state sync.
+      const tables = await store.listTables(restaurant.id);
+      for (const table of tables) {
+        realtime.emitToTable(table.id, 'branding:updated', { restaurantId: restaurant.id });
+      }
+      realtime.emitToRestaurant(restaurant.id, 'branding:updated', {
+        restaurantId: restaurant.id,
+      });
+      res.json({ branding: brandingView(updated) });
     }),
   );
 
@@ -959,6 +1041,55 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
           : istDateString(new Date());
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw conflict('date must be YYYY-MM-DD');
       res.json({ summary: await store.daySummary(req.staff!.restaurantId, date) });
+    }),
+  );
+
+  // Malik dashboard + reports: sales over a date range (max 62 days).
+  router.get(
+    '/reports/sales',
+    requireRole('cashier', 'admin'),
+    asyncHandler(async (req, res) => {
+      const today = istDateString(new Date());
+      const to = typeof req.query.to === 'string' ? req.query.to : today;
+      const from = typeof req.query.from === 'string' ? req.query.from : to;
+      const ok = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d));
+      if (!ok(from) || !ok(to) || from > to) throw conflict('from/to must be YYYY-MM-DD, from <= to');
+      const days: string[] = [];
+      for (let t = Date.parse(from); t <= Date.parse(to); t += 86_400_000) {
+        days.push(new Date(t).toISOString().slice(0, 10));
+        if (days.length > 62) throw conflict('Range zyada bada hai — max 62 din');
+      }
+      const daily = await Promise.all(
+        days.map((d) => store.daySummary(req.staff!.restaurantId, d)),
+      );
+      const sum = (fn: (d: (typeof daily)[number]) => number) =>
+        daily.reduce((a, d) => a + fn(d), 0);
+      const itemMap = new Map<string, { name: string; quantity: number; revenuePaise: number }>();
+      for (const d of daily) for (const i of d.items) {
+        const e = itemMap.get(i.name) ?? { name: i.name, quantity: 0, revenuePaise: 0 };
+        e.quantity += i.quantity; e.revenuePaise += i.revenuePaise;
+        itemMap.set(i.name, e);
+      }
+      res.json({
+        from, to,
+        totals: {
+          revenuePaise: sum((d) => d.revenuePaise),
+          billsPaid: sum((d) => d.billsPaid),
+          ordersPlaced: sum((d) => d.ordersPlaced),
+          cashPaise: sum((d) => d.cashPaise), upiPaise: sum((d) => d.upiPaise),
+          cardPaise: sum((d) => d.cardPaise), onlinePaise: sum((d) => d.onlinePaise),
+          gstPaise: sum((d) => d.cgstPaise + d.sgstPaise),
+        },
+        daily: daily.map((d) => ({
+          date: d.date, revenuePaise: d.revenuePaise,
+          billsPaid: d.billsPaid, ordersPlaced: d.ordersPlaced,
+        })),
+        topItems: [...itemMap.values()]
+          .sort((a, b) => b.quantity - a.quantity || b.revenuePaise - a.revenuePaise)
+          .slice(0, 5),
+        cancelledOrders: daily.flatMap((d) =>
+          d.cancelledOrders.map((o) => ({ ...o, date: d.date }))),
+      });
     }),
   );
 

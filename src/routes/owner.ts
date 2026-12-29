@@ -46,6 +46,9 @@ const patchRestaurantSchema = z
     acceptUpi: z.boolean().optional(),
     acceptCash: z.boolean().optional(),
     acceptCard: z.boolean().optional(),
+    // Profile fixes from the owner detail view (timing / open-closed).
+    isOpen: z.boolean().optional(),
+    openingHoursNote: z.string().max(120).nullable().optional(),
     // Monthly subscription (owner-managed; pricing TBD by Karan).
     subscriptionAmountPaise: z.number().int().min(0).nullable().optional(),
     subscriptionStatus: z.enum(['trial', 'active', 'expired', 'paused']).optional(),
@@ -74,6 +77,79 @@ const createStaffSchema = z.object({
   password: z.string().min(8).max(200),
   role: z.enum(['admin', 'waiter', 'kitchen', 'cashier']),
 });
+
+/* ---------- dashboard aggregates (29 Dec 2026 proper control panel) ----------
+   Everything below is computed from store.daySummary loops — no new
+   tables, no invented numbers. Ranges are capped so a fat-fingered
+   query can never fan out into thousands of day summaries. */
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function addDays(date: string, days: number): string {
+  return new Date(Date.parse(`${date}T00:00:00.000Z`) + days * DAY_MS)
+    .toISOString()
+    .slice(0, 10);
+}
+
+/** Inclusive list of YYYY-MM-DD from `from` to `to` (assumes from <= to). */
+function datesBetween(from: string, to: string): string[] {
+  const out: string[] = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) out.push(d);
+  return out;
+}
+
+interface SalesTotals {
+  ordersPlaced: number;
+  billsPaid: number;
+  revenuePaise: number;
+  upiPaise: number;
+  upiBills: number;
+  cashPaise: number;
+  cashBills: number;
+  cardPaise: number;
+  cardBills: number;
+  onlinePaise: number;
+  onlineBills: number;
+  cancelledCount: number;
+}
+
+const emptyTotals = (): SalesTotals => ({
+  ordersPlaced: 0,
+  billsPaid: 0,
+  revenuePaise: 0,
+  upiPaise: 0,
+  upiBills: 0,
+  cashPaise: 0,
+  cashBills: 0,
+  cardPaise: 0,
+  cardBills: 0,
+  onlinePaise: 0,
+  onlineBills: 0,
+  cancelledCount: 0,
+});
+
+type DaySummaryLike = Awaited<ReturnType<Store['daySummary']>>;
+
+function addSummary(totals: SalesTotals, s: DaySummaryLike): void {
+  totals.ordersPlaced += s.ordersPlaced;
+  totals.billsPaid += s.billsPaid;
+  totals.revenuePaise += s.revenuePaise;
+  totals.upiPaise += s.upiPaise;
+  totals.upiBills += s.upiBills;
+  totals.cashPaise += s.cashPaise;
+  totals.cashBills += s.cashBills;
+  totals.cardPaise += s.cardPaise;
+  totals.cardBills += s.cardBills;
+  totals.onlinePaise += s.onlinePaise;
+  totals.onlineBills += s.onlineBills;
+  totals.cancelledCount += s.cancelledOrders.length;
+}
+
+/** Never let the SMS webhook secret leave the server — 'set' or null. */
+function maskRestaurant<T extends { smsWebhookToken: string | null }>(r: T): T {
+  return { ...r, smsWebhookToken: r.smsWebhookToken ? 'set' : null };
+}
 
 export function ownerRouter(store: Store, config: Config): Router {
   const router = Router();
@@ -107,6 +183,213 @@ export function ownerRouter(store: Store, config: Config): Router {
   router.get('/me', (req, res) => {
     res.json({ email: req.owner!.email });
   });
+
+  // Overview tab: every restaurant's today + this month + last 7 days,
+  // subscription dues and recent activity, in one call.
+  router.get(
+    '/overview',
+    asyncHandler(async (_req, res) => {
+      const today = istDateString(new Date());
+      const monthFrom = `${today.slice(0, 7)}-01`;
+      const last7 = datesBetween(addDays(today, -6), today);
+      // One pass over the union of dates we need (month-to-date ∪ last 7).
+      const needed = [...new Set([...datesBetween(monthFrom, today), ...last7])].sort();
+      const restaurants = await store.listRestaurants();
+
+      const perRestaurant = await Promise.all(
+        restaurants.map(async (restaurant) => {
+          const summaries = new Map<string, DaySummaryLike>();
+          for (const date of needed) {
+            summaries.set(date, await store.daySummary(restaurant.id, date));
+          }
+          const todaySummary = summaries.get(today)!;
+          const month = emptyTotals();
+          for (const date of datesBetween(monthFrom, today)) {
+            addSummary(month, summaries.get(date)!);
+          }
+          return { restaurant, summaries, todaySummary, month };
+        }),
+      );
+
+      const todayTotals = emptyTotals();
+      const monthTotals = emptyTotals();
+      for (const row of perRestaurant) {
+        addSummary(todayTotals, row.todaySummary);
+        for (const key of Object.keys(monthTotals) as Array<keyof SalesTotals>) {
+          monthTotals[key] += row.month[key];
+        }
+      }
+
+      const last7Days = last7.map((date) => {
+        const totals = emptyTotals();
+        for (const row of perRestaurant) addSummary(totals, row.summaries.get(date)!);
+        return { date, revenuePaise: totals.revenuePaise, ordersPlaced: totals.ordersPlaced };
+      });
+
+      const dues = perRestaurant
+        .map(({ restaurant }) => ({ restaurant, sub: subscriptionView(restaurant, today) }))
+        .filter(({ sub }) => sub.warning)
+        .sort((a, b) => (a.sub.daysLeft ?? 999) - (b.sub.daysLeft ?? 999))
+        .map(({ restaurant, sub }) => ({
+          id: restaurant.id,
+          name: restaurant.name,
+          isActive: restaurant.isActive,
+          amountPaise: sub.amountPaise,
+          status: sub.status,
+          renewalDate: sub.renewalDate,
+          daysLeft: sub.daysLeft,
+          lastPaidDate: sub.lastPaidDate,
+        }));
+
+      // Recent activity = only facts we actually store: subscription
+      // payments recorded by the owner + today's sale per restaurant.
+      const recentPayments = perRestaurant
+        .filter(({ restaurant }) => restaurant.subscriptionLastPaidDate)
+        .map(({ restaurant }) => ({
+          id: restaurant.id,
+          name: restaurant.name,
+          paidDate: restaurant.subscriptionLastPaidDate,
+          method: restaurant.subscriptionLastPaidMethod,
+          amountPaise: restaurant.subscriptionAmountPaise,
+        }))
+        .sort((a, b) => (b.paidDate! < a.paidDate! ? -1 : 1))
+        .slice(0, 5);
+
+      res.json({
+        date: today,
+        month: { from: monthFrom, to: today },
+        counts: {
+          total: restaurants.length,
+          active: restaurants.filter((r) => r.isActive).length,
+          disabled: restaurants.filter((r) => !r.isActive).length,
+          closedNow: restaurants.filter((r) => r.isActive && r.isOpen === false).length,
+          trial: restaurants.filter(
+            (r) => r.planStatus === 'trial' || r.subscriptionStatus === 'trial',
+          ).length,
+        },
+        today: todayTotals,
+        monthTotals,
+        last7Days,
+        dues,
+        recentPayments,
+        todayByRestaurant: perRestaurant
+          .map(({ restaurant, todaySummary, month }) => ({
+            id: restaurant.id,
+            name: restaurant.name,
+            isActive: restaurant.isActive,
+            isOpen: restaurant.isOpen,
+            ordersPlaced: todaySummary.ordersPlaced,
+            billsPaid: todaySummary.billsPaid,
+            revenuePaise: todaySummary.revenuePaise,
+            monthRevenuePaise: month.revenuePaise,
+            monthOrdersPlaced: month.ordersPlaced,
+          }))
+          .sort((a, b) => b.revenuePaise - a.revenuePaise),
+      });
+    }),
+  );
+
+  // Sales tab: arbitrary range (max 62 days), per-restaurant breakdown,
+  // method split, cancelled orders with reasons.
+  router.get(
+    '/sales',
+    asyncHandler(async (req, res) => {
+      const today = istDateString(new Date());
+      const from = typeof req.query.from === 'string' ? req.query.from : addDays(today, -6);
+      const to = typeof req.query.to === 'string' ? req.query.to : today;
+      if (!DATE_RE.test(from) || !DATE_RE.test(to)) {
+        throw badRequest('Date format YYYY-MM-DD rakho');
+      }
+      if (from > to) throw badRequest('From date, To date se pehle honi chahiye');
+      const dates = datesBetween(from, to);
+      if (dates.length > 62) {
+        throw badRequest('Ek baar me zyada se zyada 62 din ki sale dekh sakte ho');
+      }
+      const restaurants = await store.listRestaurants();
+      const totals = emptyTotals();
+      const daily = dates.map((date) => ({ date, revenuePaise: 0, ordersPlaced: 0 }));
+      const cancelled: Array<Record<string, unknown>> = [];
+
+      const rows = await Promise.all(
+        restaurants.map(async (restaurant) => {
+          const row = emptyTotals();
+          for (let i = 0; i < dates.length; i += 1) {
+            const summary = await store.daySummary(restaurant.id, dates[i]);
+            addSummary(row, summary);
+            daily[i].revenuePaise += summary.revenuePaise;
+            daily[i].ordersPlaced += summary.ordersPlaced;
+            for (const c of summary.cancelledOrders) {
+              cancelled.push({
+                restaurantId: restaurant.id,
+                restaurantName: restaurant.name,
+                date: dates[i],
+                reason: c.reason,
+                cancelledBy: c.cancelledBy,
+                itemsLabel: c.itemsLabel,
+                totalPaise: c.totalPaise,
+              });
+            }
+          }
+          for (const key of Object.keys(totals) as Array<keyof SalesTotals>) {
+            totals[key] += row[key];
+          }
+          return {
+            id: restaurant.id,
+            name: restaurant.name,
+            isActive: restaurant.isActive,
+            ...row,
+            avgBillPaise: row.billsPaid ? Math.round(row.revenuePaise / row.billsPaid) : 0,
+          };
+        }),
+      );
+      cancelled.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+
+      res.json({
+        from,
+        to,
+        days: dates.length,
+        totals: {
+          ...totals,
+          avgBillPaise: totals.billsPaid
+            ? Math.round(totals.revenuePaise / totals.billsPaid)
+            : 0,
+        },
+        restaurants: rows.sort((a, b) => b.revenuePaise - a.revenuePaise),
+        daily,
+        cancelled: cancelled.slice(0, 200),
+        cancelledTruncated: cancelled.length > 200,
+      });
+    }),
+  );
+
+  // Settings tab: honest system facts. The owner password lives in the
+  // server environment (Render), so there is deliberately no fake
+  // "change password" form here — only where to change it.
+  router.get(
+    '/settings',
+    asyncHandler(async (req, res) => {
+      const restaurants = await store.listRestaurants();
+      const demo = restaurants.find((r) => r.name === 'Demo Restaurant') ?? null;
+      res.json({
+        ownerEmail: req.owner!.email,
+        passwordSource: 'env',
+        defaults: { gstRateBps: 500, language: 'en' },
+        demo: demo
+          ? { id: demo.id, name: demo.name, isActive: demo.isActive, isOpen: demo.isOpen }
+          : null,
+        system: {
+          database: config.databaseUrl ? 'postgres' : 'memory',
+          seedDemo: config.seedDemo,
+          nodeEnv: config.nodeEnv,
+          razorpayConfigured: Boolean(config.razorpay.keyId && config.razorpay.keySecret),
+          ownerConfigured: Boolean(config.ownerEmail && config.ownerPassword),
+        },
+        // The onboarding guide PDF is not shipped inside the app/repo,
+        // so no download link is offered rather than a dead one.
+        guide: { available: false },
+      });
+    }),
+  );
 
   // All restaurants with live counts + today's sales (IST).
   router.get(
@@ -169,7 +452,7 @@ export function ownerRouter(store: Store, config: Config): Router {
         'admin',
       );
       res.status(201).json({
-        restaurant,
+        restaurant: maskRestaurant(restaurant),
         tables,
         admin: { id: admin.id, email: admin.email, role: admin.role },
       });
@@ -188,22 +471,61 @@ export function ownerRouter(store: Store, config: Config): Router {
       if (next.acceptUpi && !next.upiId) throw badRequest('UPI on karne ke liye UPI ID chahiye');
       const restaurant = await store.updateRestaurant(req.params.id, body);
       if (!restaurant) throw notFound('Restaurant');
-      res.json({ restaurant });
+      res.json({
+        restaurant: maskRestaurant(restaurant),
+        subscription: subscriptionView(restaurant),
+      });
     }),
   );
 
+  // Detail view for one restaurant: profile, counts, today + month
+  // sales, payment settings, SMS-auto status (token value NEVER leaves
+  // the server — only whether one is set), subscription, staff list.
   router.get(
     '/restaurants/:id',
     asyncHandler(async (req, res) => {
       const restaurant = await store.getRestaurant(req.params.id);
       if (!restaurant) throw notFound('Restaurant');
+      const today = istDateString(new Date());
+      const monthFrom = `${today.slice(0, 7)}-01`;
       const [tables, staff, menu] = await Promise.all([
         store.listTables(restaurant.id),
         store.listStaff(restaurant.id),
         store.listMenu(restaurant.id),
       ]);
+      const month = emptyTotals();
+      let todaySummary: DaySummaryLike | null = null;
+      for (const date of datesBetween(monthFrom, today)) {
+        const summary = await store.daySummary(restaurant.id, date);
+        addSummary(month, summary);
+        if (date === today) todaySummary = summary;
+      }
       res.json({
-        restaurant,
+        restaurant: maskRestaurant(restaurant),
+        subscription: subscriptionView(restaurant, today),
+        payment: paymentSettingsOf(restaurant),
+        sms: {
+          tokenSet: Boolean(restaurant.smsWebhookToken),
+          lastSmsAt: restaurant.lastSmsAt,
+          lastSmsStatus: restaurant.lastSmsStatus,
+        },
+        counts: { tables: tables.length, menu: menu.length, staff: staff.length },
+        today: {
+          date: today,
+          ordersPlaced: todaySummary!.ordersPlaced,
+          billsPaid: todaySummary!.billsPaid,
+          revenuePaise: todaySummary!.revenuePaise,
+          upiPaise: todaySummary!.upiPaise,
+          upiBills: todaySummary!.upiBills,
+          cashPaise: todaySummary!.cashPaise,
+          cashBills: todaySummary!.cashBills,
+          cardPaise: todaySummary!.cardPaise,
+          cardBills: todaySummary!.cardBills,
+          onlinePaise: todaySummary!.onlinePaise,
+          onlineBills: todaySummary!.onlineBills,
+          cancelledCount: todaySummary!.cancelledOrders.length,
+        },
+        month: { from: monthFrom, to: today, ...month },
         tables,
         staff: staff.map((s) => ({ id: s.id, email: s.email, role: s.role })),
         menuCount: menu.length,
@@ -245,7 +567,7 @@ export function ownerRouter(store: Store, config: Config): Router {
         subscriptionRenewalDate: body.renewalDate ?? addOneMonth(base),
       });
       if (!updated) throw notFound('Restaurant');
-      res.json({ restaurant: updated, subscription: subscriptionView(updated) });
+      res.json({ restaurant: maskRestaurant(updated), subscription: subscriptionView(updated) });
     }),
   );
 

@@ -77,6 +77,15 @@ export interface Restaurant {
   isOpen: boolean;
   /** Optional timing text shown to guests, e.g. "11 AM – 11 PM". */
   openingHoursNote: string | null;
+  /**
+   * Branding (Settings, 29 Dec 2026): admin-set logo (small data:image URL
+   * compressed in the browser, or https URL), custom receipt footer line
+   * and GSTIN printed on the receipt. All null = defaults (initial avatar,
+   * "HAVE A NICE DAY!", no GSTIN line). Exposed to guests (public info).
+   */
+  logoUrl: string | null;
+  receiptFooter: string | null;
+  gstin: string | null;
   smsWebhookToken: string | null;
   lastSmsAt: Date | null;
   /** Human status of the last forwarded SMS, e.g. auto-matched/evidence. */

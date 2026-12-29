@@ -43,6 +43,9 @@ export interface RestaurantPatch {
   subscriptionLastPaidMethod?: string | null;
   isOpen?: boolean;
   openingHoursNote?: string | null;
+  logoUrl?: string | null;
+  receiptFooter?: string | null;
+  gstin?: string | null;
   smsWebhookToken?: string | null;
   lastSmsAt?: Date | null;
   lastSmsStatus?: string | null;

@@ -9,10 +9,12 @@
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-<title>TableTurn — Staff</title>
+<title>TableTurn — Restaurant Login</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🍽️</text></svg>" />
 <link rel="stylesheet" href="/css/app.css" />
 <link rel="stylesheet" href="/css/receipt.css" />
+<link rel="stylesheet" href="/css/settings.css" />
+<script src="/js/settings.js"></script>
 </head>
 <body>
 <header class="topbar">
@@ -32,9 +34,9 @@
       <div class="login-hero">
         <img src="/img/hero-thali.svg" alt="" />
         <div class="login-hero-copy">
-          <span class="hero-pill small-pill">● Restaurant staff</span>
-          <h1>Staff login</h1>
-          <p>Kitchen, floor and billing — sab ek jagah.</p>
+          <span class="hero-pill small-pill">● Restaurant Login</span>
+          <h1>Restaurant Login</h1>
+          <p>Restaurant malik (admin), waiter, kitchen aur cashier — sabka login yahi hai. Login ke baad role ke hisaab se screen khulegi. Malik ko UPI QR setting Admin tab me sabse upar milegi.</p>
         </div>
       </div>
       <div class="form-error hidden" id="login-error"></div>
@@ -64,6 +66,7 @@
 
 <div id="modal-slot"></div>
 
+<div id="tt-settings-slot"></div>
 <script src="/socket.io/socket.io.js"></script>
 <script src="/js/i18n.js"></script>
 <script src="/js/pwa.js"></script>

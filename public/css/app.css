@@ -919,3 +919,22 @@ select:focus-visible, textarea:focus-visible, .table-card:focus-visible,
 @media (max-width: 640px) {
   .topbar-inner #conn { margin-left: 0; }
 }
+
+/* Discoverability (Karan 29 Dec): entry cards, admin chips + setup checklist */
+.entry-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+@media(max-width:860px){.entry-grid{grid-template-columns:1fr}}
+.entry-card{display:block;text-decoration:none;color:inherit;padding:24px;border-radius:22px;min-height:44px}
+.entry-card h3{margin:10px 0 6px;font-size:19px}
+.entry-card p{color:var(--ink-2);margin:0 0 14px;font-size:14.5px;line-height:1.55}
+.entry-go{font-weight:800;color:#c2410c}
+.entry-card-main{outline:2.5px solid #141210}
+.admin-chips{position:sticky;top:64px;z-index:20;display:flex;gap:8px;overflow-x:auto;padding:10px 2px;background:#FAF5EC;scrollbar-width:none}
+.admin-chips::-webkit-scrollbar{display:none}
+.admin-chip{flex:none;display:inline-flex;align-items:center;min-height:44px;padding:10px 16px;border-radius:999px;background:#fff;border:1.5px solid #e5d9c6;color:#141210;font-weight:700;font-size:14px;text-decoration:none;cursor:pointer}
+.admin-chip:active{transform:scale(.97)}
+.setup-checklist{border:2px solid #f59e0b;background:#fffbeb;border-radius:22px;padding:20px 22px;margin-bottom:18px}
+.setup-checklist h3{margin:0 0 6px;font-size:18px}
+.setup-checklist ol{margin:10px 0 0;padding-left:22px;line-height:2}
+.setup-checklist a{font-weight:800;color:#c2410c}
+.setup-done{color:#15803d;font-weight:700}
+.payment-hero{outline:2.5px solid #141210}

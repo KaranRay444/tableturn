@@ -273,13 +273,16 @@
       gstRateBps: bill.gstRateBps ?? state.restaurant?.gstRateBps ?? undefined,
       totalPaise: bill.totalPaise,
       paymentMethod: bill.paymentMethod || undefined,
+      logoUrl: state.restaurant?.logoUrl || undefined,
+      receiptFooter: state.restaurant?.receiptFooter || undefined,
+      gstin: state.restaurant?.gstin || undefined,
     };
   }
 
   function openReceipt() {
     const data = receiptData();
     if (!data) return;
-    if (window.TableTurnReceipt?.show) window.TableTurnReceipt.show(data);
+    if (window.TableTurnReceipt?.show) window.TableTurnReceipt.show(data, { audience: 'customer' });
     else TT.toast('Receipt abhi load nahi hui — ek second me phir try karo', true);
   }
 
@@ -292,7 +295,7 @@
       if (sessionStorage.getItem(key)) return;
       sessionStorage.setItem(key, '1');
     } catch { /* storage blocked — still show once this load */ }
-    window.TableTurnReceipt.show(data);
+    window.TableTurnReceipt.show(data, { audience: 'customer' });
   }
 
   /* ---------------- bill ---------------- */

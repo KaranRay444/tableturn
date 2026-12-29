@@ -47,12 +47,22 @@ const TT = (() => {
   let audioCtx = null;
   function beep() {
     try {
-      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-      const o = audioCtx.createOscillator(); const g = audioCtx.createGain();
-      o.frequency.value = 880; g.gain.value = 0.08;
-      o.connect(g); g.connect(audioCtx.destination);
-      o.start(); o.stop(audioCtx.currentTime + 0.18);
-      if (navigator.vibrate) navigator.vibrate(120);
+      if (localStorage.getItem('tableturn.alertSound') === 'off'
+        && localStorage.getItem('tableturn.vibration') === 'off') return;
+    } catch (e) { /* storage blocked */ }
+    try {
+      let snd = true;
+      try { snd = localStorage.getItem('tableturn.alertSound') !== 'off'; } catch (e) {}
+      if (snd) {
+        audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+        const o = audioCtx.createOscillator(); const g = audioCtx.createGain();
+        o.frequency.value = 880; g.gain.value = 0.08;
+        o.connect(g); g.connect(audioCtx.destination);
+        o.start(); o.stop(audioCtx.currentTime + 0.18);
+      }
+      let vib = true;
+      try { vib = localStorage.getItem('tableturn.vibration') !== 'off'; } catch (e) {}
+      if (vib && navigator.vibrate) navigator.vibrate(120);
     } catch { /* sound blocked — toast hi kaafi hai */ }
   }
   window.addEventListener('offline', () => toast('Internet band ho gaya — wapas aate hi page khud update hoga.', true));

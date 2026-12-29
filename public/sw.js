@@ -13,7 +13,7 @@
  */
 'use strict';
 
-const CACHE = 'tableturn-shell-v1';
+const CACHE = 'tableturn-shell-v2';
 const SHELL = [
   '/',
   '/staff',
@@ -24,6 +24,7 @@ const SHELL = [
   '/css/guest.css',
   '/css/owner.css',
   '/css/receipt.css',
+  '/css/settings.css',
   '/js/common.js',
   '/js/i18n.js',
   '/js/guest.js',
@@ -31,6 +32,7 @@ const SHELL = [
   '/js/owner.js',
   '/js/receipt.js',
   '/js/pwa.js',
+  '/js/settings.js',
   '/img/hero-thali.svg',
   '/img/icon.svg',
   '/icons/icon-192.png',

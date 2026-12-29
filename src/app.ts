@@ -56,6 +56,15 @@ export function createApp(store: Store, config: Config): AppHandle {
   app.get('/t/:qrToken', page('guest.html'));
   app.get(['/staff', '/staff/kitchen', '/staff/floor', '/staff/summary', '/staff/admin'], page('staff.html'));
   app.get('/owner', page('owner.html'));
+  // Customer demo entry (landing card): seedha demo table ke guest page par.
+  app.get('/demo', async (_req, res, next) => {
+    try {
+      const demo = (await store.listRestaurants()).find((r) => r.name === 'Demo Restaurant');
+      const tables = demo ? await store.listTables(demo.id) : [];
+      if (tables.length) return res.redirect(`/t/${tables[0].qrToken}`);
+      return res.redirect('/');
+    } catch (err) { return next(err); }
+  });
 
   app.use('/guest', guestRouter(store, config, realtime));
   app.use('/staff', staffRouter(store, config, realtime));
@@ -77,7 +86,7 @@ export function createApp(store: Store, config: Config): AppHandle {
       <p>Link galat ho sakta hai. Table ka QR dobara scan karo, ya staff se bolo.</p>
       <p style="margin-top:22px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
       <a href="/" style="background:#141210;color:#fff;text-decoration:none;font-weight:700;padding:14px 24px;border-radius:999px;min-height:48px;display:inline-flex;align-items:center">Home par jao</a>
-      <a href="/staff" style="background:#fff;color:#141210;text-decoration:none;font-weight:700;padding:14px 24px;border-radius:999px;min-height:48px;display:inline-flex;align-items:center;border:1.5px solid #e5d9c6">Staff login</a>
+      <a href="/staff" style="background:#fff;color:#141210;text-decoration:none;font-weight:700;padding:14px 24px;border-radius:999px;min-height:48px;display:inline-flex;align-items:center;border:1.5px solid #e5d9c6">Restaurant Login</a>
       </p></div></body></html>`);
   });
   app.use(errorHandler);

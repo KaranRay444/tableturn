@@ -194,3 +194,9 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMPTZ;
 -- still bill/pay, staff login keeps working (unlike is_active).
 ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS is_open BOOLEAN NOT NULL DEFAULT true;
 ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS opening_hours_note TEXT;
+
+-- Branding (Settings, 29 Dec 2026; idempotent): admin logo (small
+-- data:image URL), custom receipt footer line, GSTIN for the receipt.
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS logo_url TEXT;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS receipt_footer TEXT;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS gstin TEXT;

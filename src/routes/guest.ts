@@ -137,6 +137,11 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
               gstRateBps: restaurant.gstRateBps,
               isOpen: restaurantOpen,
               openingHoursNote: restaurant.openingHoursNote,
+              // Branding (Settings, 29 Dec 2026): public info for the
+              // guest header avatar + receipt footer/GSTIN line.
+              logoUrl: restaurant.logoUrl,
+              receiptFooter: restaurant.receiptFooter,
+              gstin: restaurant.gstin,
             }
           : null,
         // Open/closed (Batch A): closed shows a friendly message and

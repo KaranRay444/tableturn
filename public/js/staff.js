@@ -37,10 +37,10 @@
   const VIEWS = [
     { id: 'kitchen', label: 'Kitchen', roles: ['kitchen', 'waiter', 'cashier', 'admin'] },
     { id: 'floor', label: 'Floor & billing', roles: ['waiter', 'cashier', 'admin'] },
-    { id: 'summary', label: 'Day summary', roles: ['cashier', 'admin'] },
-    { id: 'admin', label: 'Admin', roles: ['admin'] },
+    { id: 'summary', label: 'Reports', roles: ['cashier', 'admin'] },
+    { id: 'admin', label: 'Malik Dashboard', roles: ['admin'] },
   ];
-  const LANDING = { kitchen: 'kitchen', waiter: 'floor', cashier: 'floor', admin: 'floor' };
+  const LANDING = { kitchen: 'kitchen', waiter: 'floor', cashier: 'floor', admin: 'admin' };
 
   // Mirrors TRANSITION_ROLES in src/domain/orderState.ts — the API enforces
   // it; this only decides which buttons to offer.
@@ -826,7 +826,7 @@
       gstRateBps: receipt?.gstRateBps,
       totalPaise: bill.totalPaise,
       paymentMethod: bill.paymentMethod,
-    });
+    }, { audience: 'staff' });
   }
 
   function renderTableModal(tableId, keepIfOpen = false) {
@@ -1108,7 +1108,54 @@
         <button type="button" class="btn secondary small" id="summary-csv">⬇ CSV download</button>
         <button type="button" class="btn secondary small" id="summary-print">🖨 Print</button>
       </div>
-      <div id="summary-body" style="margin-top:16px"><div class="skeleton">Loading…</div></div>`;
+      <div id="summary-body" style="margin-top:16px"><div class="skeleton">Loading…</div></div>
+      <section class="card" style="padding:18px;margin-top:18px" id="reports-range">
+        <h3 class="section-title" style="margin-top:0">📅 Date range sales report</h3>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+          <div class="field" style="margin:0"><label for="range-from">From</label>
+            <input type="date" id="range-from" value="${istToday().slice(0, 8)}01" /></div>
+          <div class="field" style="margin:0"><label for="range-to">To</label>
+            <input type="date" id="range-to" value="${istToday()}" /></div>
+          <button type="button" class="btn" id="range-load">Report dekho</button>
+          <button type="button" class="btn secondary" id="range-csv">⬇ Range CSV</button>
+        </div>
+        <div id="range-body" style="margin-top:14px"><p class="muted small">Date chun ke Report dekho dabao — total sale, method split aur cancel reasons aayenge.</p></div>
+      </section>`;
+    let rangeData = null;
+    const loadRange = async () => {
+      const from = $('range-from').value; const to = $('range-to').value;
+      $('range-body').innerHTML = '<div class="skeleton">Loading…</div>';
+      try {
+        rangeData = await staffApi(`/staff/reports/sales?from=${from}&to=${to}`);
+        const t = rangeData.totals;
+        $('range-body').innerHTML = `
+          <div class="stat-grid">
+            <div class="card stat-card stat-green"><div class="value num">${TT.money(t.revenuePaise)}</div><div class="label">Total sale · ${t.billsPaid} bill</div></div>
+            <div class="card stat-card stat-orange"><div class="value num">${t.ordersPlaced}</div><div class="label">Orders</div></div>
+            <div class="card stat-card"><div class="value num">${TT.money(t.upiPaise)} / ${TT.money(t.cashPaise)} / ${TT.money(t.cardPaise)}</div><div class="label">UPI / Cash / Card</div></div>
+            <div class="card stat-card"><div class="value num">${TT.money(t.gstPaise)}</div><div class="label">GST collected</div></div>
+          </div>
+          ${rangeData.cancelledOrders.length ? `<h4 style="margin:14px 0 8px">Cancel hue order (${rangeData.cancelledOrders.length})</h4>
+            <div class="table-scroll"><table class="data"><thead><tr><th>Date</th><th>Items</th><th>Reason</th><th class="r">Amount</th></tr></thead>
+            <tbody>${rangeData.cancelledOrders.map((o) => `<tr><td>${TT.esc(o.date)}</td><td>${TT.esc(o.itemsLabel)}</td>
+              <td><strong>${TT.esc(o.reason || '—')}</strong></td><td class="r num">${TT.money(o.totalPaise)}</td></tr>`).join('')}</tbody></table></div>`
+            : '<p class="muted small">Is range me koi order cancel nahi hua. 🎉</p>'}`;
+      } catch (err) { $('range-body').innerHTML = `<div class="empty">${TT.esc(err.message)}</div>`; }
+    };
+    $('range-load').addEventListener('click', loadRange);
+    $('range-csv').addEventListener('click', async () => {
+      if (!rangeData) await loadRange();
+      if (!rangeData) return;
+      const rows = [['Date', 'Sale (Rs)', 'Bills', 'Orders'],
+        ...rangeData.daily.map((d) => [d.date, d.revenuePaise / 100, d.billsPaid, d.ordersPlaced]),
+        [], ['Cancelled date', 'Items', 'Reason', 'Amount (Rs)'],
+        ...rangeData.cancelledOrders.map((o) => [o.date, o.itemsLabel, o.reason || '', o.totalPaise / 100])];
+      const csv = rows.map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+      a.download = `tableturn-sales-${rangeData.from}-${rangeData.to}.csv`;
+      a.click(); URL.revokeObjectURL(a.href);
+    });
     $('summary-date').addEventListener('change', (e) => {
       summaryDate = e.target.value;
       renderSummary();
@@ -1240,15 +1287,20 @@
     let sms = null;
     let members = [];
     let selfId = null;
+    let sales7 = null; let salesMonth = null;
+    const istD = (off) => new Date(Date.now() + 5.5 * 3600e3 - off * 86400e3).toISOString().slice(0, 10);
     try {
-      const [menuRes, payRes, subRes, smsRes, profileRes, membersRes] = await Promise.all([
+      const [menuRes, payRes, subRes, smsRes, profileRes, membersRes, s7, sM] = await Promise.all([
         staffApi('/staff/menu'),
         staffApi('/staff/settings/payment'),
         staffApi('/staff/settings/subscription'),
         staffApi('/staff/settings/payment-sms'),
         staffApi('/staff/settings/restaurant'),
         staffApi('/staff/members'),
+        staffApi(`/staff/reports/sales?from=${istD(6)}&to=${istD(0)}`).catch(() => null),
+        staffApi(`/staff/reports/sales?from=${istD(0).slice(0, 8)}01&to=${istD(0)}`).catch(() => null),
       ]);
+      sales7 = s7; salesMonth = sM;
       profile = profileRes.restaurant;
       menu = menuRes.menu;
       payment = payRes.payment;
@@ -1263,10 +1315,81 @@
     if (view !== 'admin') return;
 
     $('view-slot').innerHTML = `
-      ${dashHead('Admin', 'Table QR print karo, menu aur price yahin se badlo.')}
+      ${dashHead('Admin — Restaurant Malik', 'UPI QR setting sabse upar hai. Menu, tables, staff sab yahin se badlo.')}
+      ${sales7 ? (() => {
+        const today = sales7.daily[sales7.daily.length - 1] || { revenuePaise: 0, ordersPlaced: 0, billsPaid: 0 };
+        const maxRev = Math.max(1, ...sales7.daily.map((d) => d.revenuePaise));
+        const occupied = tables.filter((t) => t.session).length;
+        const pending = orders.filter((o) => ['placed', 'accepted', 'preparing', 'ready'].includes(o.status)).length;
+        return `<section class="card" style="padding:18px;margin-bottom:18px" id="malik-overview">
+          <h3 class="section-title" style="margin-top:0">📊 Malik Overview — aaj ka haal</h3>
+          <div class="stat-grid">
+            <div class="card stat-card stat-green"><div class="value num">${TT.money(today.revenuePaise)}</div><div class="label">Aaj ki sale · ${today.billsPaid} bill</div></div>
+            <div class="card stat-card stat-orange"><div class="value num">${today.ordersPlaced}</div><div class="label">Aaj ke orders</div></div>
+            <div class="card stat-card stat-violet"><div class="value num">${salesMonth ? TT.money(salesMonth.totals.revenuePaise) : '—'}</div><div class="label">Is mahine ki sale</div></div>
+            <div class="card stat-card stat-teal"><div class="value num">${occupied}/${tables.length}</div><div class="label">Occupied tables · ${pending} pending order</div></div>
+            <div class="card stat-card"><div class="value num">${paymentClaims.length}</div><div class="label">Payment claims waiting</div></div>
+            <div class="card stat-card"><div class="value num">${TT.money(sales7.totals.upiPaise)} / ${TT.money(sales7.totals.cashPaise)} / ${TT.money(sales7.totals.cardPaise)}</div><div class="label">7 din UPI / Cash / Card</div></div>
+          </div>
+          <h4 style="margin:16px 0 8px">Pichhle 7 din ki sale</h4>
+          <div class="hourly-chart" role="img" aria-label="7 day sales chart">
+            ${sales7.daily.map((d) => `<div class="hour-col" title="${d.date}: ${TT.money(d.revenuePaise)}">
+              <div class="hour-bar" style="height:${Math.max(2, Math.round((d.revenuePaise / maxRev) * 100))}%"></div>
+              <div class="hour-label">${d.date.slice(8)}</div></div>`).join('')}
+          </div>
+          ${sales7.topItems.length ? `<h4 style="margin:16px 0 8px">Top selling items (7 din)</h4>
+            <div>${sales7.topItems.map((i) => `<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px dashed #e5d9c6"><span data-i18n-skip>${TT.esc(i.name)}</span><strong>${i.quantity} × · ${TT.money(i.revenuePaise)}</strong></div>`).join('')}</div>`
+            : '<p class="muted small">Abhi sale nahi hui — pehla order aate hi yahan dikhega.</p>'}
+          ${subscription ? `<p class="muted small" style="margin:14px 0 0">Subscription: <strong>${TT.esc(subscription.status)}</strong>${subscription.renewalDate ? ` · due ${TT.esc(subscription.renewalDate)}` : ''} — <a href="#admin-subscription" data-admin-jump="admin-subscription">detail dekho</a></p>` : ''}
+        </section>`;
+      })() : ''}
+      ${(!payment.upiId || !menu.length || !tables.length) ? `<div class="setup-checklist" id="setup-checklist">
+        <h3>⚠️ Setup baki hai — pehle ye 3 kaam karo</h3>
+        <ol>
+          <li>${payment.upiId ? '<span class="setup-done">✓ UPI ID set hai</span>' : '<a href="#admin-payment" data-admin-jump="admin-payment">1) UPI ID dalo — Payment / UPI QR setting</a>'}${payment.upiId ? '' : ' (bina iske customer ko UPI QR nahi dikhega)'}</li>
+          <li>${menu.length ? '<span class="setup-done">✓ Menu ready hai</span>' : '<a href="#admin-menu" data-admin-jump="admin-menu">2) Menu check karo / item add karo</a>'}</li>
+          <li>${tables.length ? '<span class="setup-done">✓ Tables ready hain — QR print karke chipkao</span>' : '<a href="#admin-tables" data-admin-jump="admin-tables">3) Table banao aur QR print karo</a>'}</li>
+        </ol>
+      </div>` : `<div class="setup-checklist" style="border-color:#86efac;background:#f0fdf4"><h3>✓ Setup complete hai</h3><p class="muted small" style="margin:4px 0 0">UPI QR, menu aur tables — teeno ready hain.</p></div>`}
+      <nav class="admin-chips" aria-label="Admin sections">
+        <a class="admin-chip" href="#admin-payment" data-admin-jump="admin-payment">💳 Payment / UPI QR</a>
+        <a class="admin-chip" href="#admin-menu" data-admin-jump="admin-menu">🍽️ Menu</a>
+        <a class="admin-chip" href="#admin-tables" data-admin-jump="admin-tables">▦ Tables &amp; QR</a>
+        <a class="admin-chip" href="#admin-staff" data-admin-jump="admin-staff">👥 Staff</a>
+        <a class="admin-chip" href="#admin-sms" data-admin-jump="admin-sms">📩 SMS Auto</a>
+        <a class="admin-chip" href="#admin-subscription" data-admin-jump="admin-subscription">⭐ Subscription</a>
+        <a class="admin-chip" href="#admin-restaurant" data-admin-jump="admin-restaurant">🏪 Restaurant</a>
+      </nav>
       <div class="two-col">
         <section>
-          <div class="card security-box" style="margin-bottom:18px">
+          <div class="card security-box payment-hero" id="admin-payment" style="margin-bottom:18px">
+            <h3>💳 Payment / UPI QR Settings</h3>
+            <p class="muted small">Bill ready hone par customer ko yahi methods dikhenge.
+            UPI ID daal ke UPI on karo to customer ke phone par exact amount wala QR aayega —
+            paisa seedha tumhare UPI par. Ye sirf restaurant admin badal sakta hai.</p>
+            <form id="payment-settings">
+              <div class="field">
+                <label for="pay-upi-id">Apni UPI ID</label>
+                <input id="pay-upi-id" maxlength="120" placeholder="naam@okhdfcbank" autocomplete="off"
+                  value="${TT.esc(payment.upiId || '')}" />
+                <div class="muted small">PhonePe/GPay/Paytm me jo UPI ID dikhti hai wahi daalo. Khali chhoda to QR nahi dikhega.</div>
+              </div>
+              <label class="switch-row">
+                <span>UPI QR ${payment.acceptUpi ? '· ON' : '· OFF'}</span>
+                <label class="switch"><input type="checkbox" id="pay-accept-upi" ${payment.acceptUpi ? 'checked' : ''} /><span class="track"></span></label>
+              </label>
+              <label class="switch-row">
+                <span>Cash (counter) ${payment.acceptCash ? '· ON' : '· OFF'}</span>
+                <label class="switch"><input type="checkbox" id="pay-accept-cash" ${payment.acceptCash ? 'checked' : ''} /><span class="track"></span></label>
+              </label>
+              <label class="switch-row">
+                <span>Card (counter) ${payment.acceptCard ? '· ON' : '· OFF'}</span>
+                <label class="switch"><input type="checkbox" id="pay-accept-card" ${payment.acceptCard ? 'checked' : ''} /><span class="track"></span></label>
+              </label>
+              <button class="btn block" type="submit" style="margin-top:12px">Payment / UPI QR save karo</button>
+            </form>
+          </div>
+          <div class="card security-box" id="admin-restaurant" style="margin-bottom:18px">
             <h3>Restaurant open / closed</h3>
             <p class="muted small">Band karne par customer QR par band hone ka message dikhega aur naya order nahi hoga.
             Chal rahi table ka bill, payment aur receipt normal chalega. Staff login bhi chalta rahega.</p>
@@ -1305,35 +1428,8 @@
               <label class="switch"><input type="checkbox" id="pin-mode-toggle" ${pinModeEnabled ? 'checked' : ''} /><span class="track"></span></label>
             </label>
           </div>
-          <div class="card security-box" style="margin-bottom:18px">
-            <h3>Payment settings</h3>
-            <p class="muted small">Bill ready hone par customer ko yahi methods dikhenge.
-            UPI ID daal ke UPI on karo to customer ke phone par exact amount wala QR aayega —
-            paisa seedha tumhare UPI par. Ye sirf restaurant admin badal sakta hai.</p>
-            <form id="payment-settings">
-              <div class="field">
-                <label for="pay-upi-id">Apni UPI ID</label>
-                <input id="pay-upi-id" maxlength="120" placeholder="naam@okhdfcbank" autocomplete="off"
-                  value="${TT.esc(payment.upiId || '')}" />
-                <div class="muted small">PhonePe/GPay/Paytm me jo UPI ID dikhti hai wahi daalo. Khali chhoda to QR nahi dikhega.</div>
-              </div>
-              <label class="switch-row">
-                <span>UPI QR ${payment.acceptUpi ? '· ON' : '· OFF'}</span>
-                <label class="switch"><input type="checkbox" id="pay-accept-upi" ${payment.acceptUpi ? 'checked' : ''} /><span class="track"></span></label>
-              </label>
-              <label class="switch-row">
-                <span>Cash (counter) ${payment.acceptCash ? '· ON' : '· OFF'}</span>
-                <label class="switch"><input type="checkbox" id="pay-accept-cash" ${payment.acceptCash ? 'checked' : ''} /><span class="track"></span></label>
-              </label>
-              <label class="switch-row">
-                <span>Card (counter) ${payment.acceptCard ? '· ON' : '· OFF'}</span>
-                <label class="switch"><input type="checkbox" id="pay-accept-card" ${payment.acceptCard ? 'checked' : ''} /><span class="track"></span></label>
-              </label>
-              <button class="btn block" type="submit" style="margin-top:12px">Payment settings save karo</button>
-            </form>
-          </div>
-          ${sms ? `<div class="card security-box" style="margin-bottom:18px">
-            <h3>Auto verification (bank SMS) · FREE</h3>
+          ${sms ? `<div class="card security-box" id="admin-sms" style="margin-bottom:18px">
+            <h3>📩 SMS Auto Verification · FREE</h3>
             <p class="muted small">Restaurant ke Android phone par (jis par bank/UPI credit SMS aata hai)
               ek SMS-forwarder app lagao. Bank ka credit SMS aate hi TableTurn amount/UTR match karke
               payment <strong>khud confirm</strong> kar dega. Match pakka na ho to staff ko evidence dikhega —
@@ -1366,7 +1462,7 @@
             </div>
             <div id="sms-test-result" class="muted small" style="margin-top:10px"></div>
           </div>` : ''}
-          ${subscription ? `<div class="card security-box" style="margin-bottom:18px">
+          ${subscription ? `<div class="card security-box" id="admin-subscription" style="margin-bottom:18px">
             <h3>TableTurn subscription · ${TT.esc(subscription.status)}</h3>
             <p class="muted small">
               ${subscription.amountPaise ? `Monthly <strong>${TT.money(subscription.amountPaise)}</strong>` : 'Abhi free/trial chal raha hai — amount set nahi hai.'}
@@ -1376,8 +1472,8 @@
             ${subscription.warning ? `<div class="join-flag">${TT.esc(subscription.warningText || 'Renewal due hai.')}</div>` : ''}
             <p class="muted small" style="margin:8px 0 0">Ye sirf jaankari hai — plan/amount owner set karta hai, yahan se badla nahi ja sakta.</p>
           </div>` : ''}
-          <div class="card security-box" style="margin-bottom:18px">
-            <h3>Staff management</h3>
+          <div class="card security-box" id="admin-staff" style="margin-bottom:18px">
+            <h3>👥 Staff management</h3>
             <p class="muted small">Apne restaurant ke waiter, kitchen aur cashier login yahin se banao, hatao ya password reset karo.
             Admin login sirf owner bana sakta hai.</p>
             <div id="member-list">
@@ -1410,7 +1506,7 @@
               <button class="btn block" type="submit" style="margin-top:12px">Staff login banao</button>
             </form>
           </div>
-          <h2 class="section-title">Tables &amp; QR codes</h2>
+          <h2 class="section-title" id="admin-tables">▦ Tables &amp; QR codes</h2>
           <p class="muted small">Har table ka QR permanent hai — ek baar print karke chipka do, roz nahi badalna padega.</p>
           <button type="button" class="btn" id="print-all-qr" style="margin-bottom:14px">🖨 Print all table QRs (A4 sheet)</button>
           <div class="admin-grid" id="qr-grid">
@@ -1441,7 +1537,7 @@
         </section>
 
         <section>
-          <h2 class="section-title">Menu availability</h2>
+          <h2 class="section-title" id="admin-menu">🍽️ Menu availability</h2>
           <div class="field"><input id="menu-search" type="search" placeholder="🔍 Menu item search karo…" autocomplete="off" /></div>
           <div id="menu-admin">
             ${menu
@@ -1498,6 +1594,12 @@
         </section>
       </div>`;
 
+
+    $('view-slot').querySelectorAll('[data-admin-jump]').forEach((a) =>
+      a.addEventListener('click', (e) => {
+        e.preventDefault();
+        document.getElementById(a.dataset.adminJump)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }));
 
     const openToggle = $('open-toggle');
     if (openToggle)
