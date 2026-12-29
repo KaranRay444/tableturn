@@ -66,6 +66,17 @@ export interface Restaurant {
    * per-restaurant bank-SMS webhook. Admin-only visibility; null until
    * the admin opens the setting (generated then). Never sent to staff.
    */
+  /**
+   * Open/closed switch (Batch A, 29 Dec 2026): admin toggles it for the
+   * day (holiday, kitchen band, private event). Closed = guest QR shows
+   * a friendly closed message and no new order/session starts, but an
+   * existing session can still bill, pay and see its receipt, and staff
+   * keep working existing tables. Different from isActive (owner kill
+   * switch): closing never blocks staff login.
+   */
+  isOpen: boolean;
+  /** Optional timing text shown to guests, e.g. "11 AM – 11 PM". */
+  openingHoursNote: string | null;
   smsWebhookToken: string | null;
   lastSmsAt: Date | null;
   /** Human status of the last forwarded SMS, e.g. auto-matched/evidence. */

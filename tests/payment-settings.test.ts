@@ -122,6 +122,8 @@ describe('UPI domain', () => {
       subscriptionRenewalDate: null,
       subscriptionLastPaidDate: null,
       subscriptionLastPaidMethod: null,
+      isOpen: true,
+      openingHoursNote: null,
       smsWebhookToken: null,
       lastSmsAt: null,
       lastSmsStatus: null,

@@ -79,3 +79,31 @@ input:focus, select:focus { border-color: #171310; }
   .o-stat .v { font-size: 18px; }
   .o-head { align-items: flex-start; flex-direction: column; }
 }
+
+/* Batch A: modal forms + open/closed chip */
+.o-chip.open { background: #e3f4e5; color: #1c6b2a; }
+.o-chip.closed { background: #fdecea; color: #9c1c1c; }
+.o-modal-backdrop {
+  position: fixed; inset: 0; background: rgba(23, 19, 16, .48); z-index: 60;
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+}
+.o-modal {
+  background: #fff; border-radius: 24px; width: min(520px, 100%);
+  max-height: 90vh; overflow-y: auto; padding: 22px;
+  box-shadow: 0 24px 60px rgba(60, 42, 20, .25);
+  animation: o-sheet-in .2s ease;
+}
+@keyframes o-sheet-in { from { transform: translateY(18px); opacity: .6; } to { transform: none; opacity: 1; } }
+.o-modal .o-head-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+.o-modal h2 { margin: 0; font-size: 20px; letter-spacing: -.01em; }
+.o-icon-btn {
+  border: none; background: #f3ead9; width: 32px; height: 32px; border-radius: 9px;
+  font-size: 16px; line-height: 1; color: #6d5c43; cursor: pointer; flex: none;
+}
+.o-form-error {
+  background: #fdecea; color: #9c1c1c; border-radius: 14px;
+  padding: 11px 14px; font-size: 14px; margin: 14px 0 0; line-height: 1.45;
+}
+.o-modal .o-form-actions { margin-top: 20px; }
+.o-modal .o-form-actions .o-btn { flex: 1; }
+.o-field-note { color: #8a7f72; font-size: 12.5px; margin-top: 6px; line-height: 1.45; }

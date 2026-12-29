@@ -127,11 +127,22 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
               table.label,
             )
           : null;
+      const restaurantOpen = restaurant?.isOpen ?? true;
       res.json({
         payment,
         restaurant: restaurant
-          ? { id: restaurant.id, name: restaurant.name, gstRateBps: restaurant.gstRateBps }
+          ? {
+              id: restaurant.id,
+              name: restaurant.name,
+              gstRateBps: restaurant.gstRateBps,
+              isOpen: restaurantOpen,
+              openingHoursNote: restaurant.openingHoursNote,
+            }
           : null,
+        // Open/closed (Batch A): closed shows a friendly message and
+        // blocks new orders; bill/payment/receipt below still work.
+        restaurantOpen,
+        openingHoursNote: restaurant?.openingHoursNote ?? null,
         table: { id: table.id, label: table.label },
         menu: menu.filter((m) => m.isAvailable),
         session: publicSessionForGuest(session),
@@ -146,7 +157,9 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
         deviceApproved: canView && Boolean(session),
         needsPin: decision === 'pin-required',
         tableNotOpen: decision === 'not-open',
-        canOrder: ['create', 'allow', 'claim', 'join-with-pin', 'pin-required'].includes(decision),
+        canOrder:
+          restaurantOpen &&
+          ['create', 'allow', 'claim', 'join-with-pin', 'pin-required'].includes(decision),
       });
     }),
   );
@@ -172,6 +185,18 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
       const restaurant = await store.getRestaurant(table.restaurantId);
       if (restaurant && !restaurant.isActive) {
         throw new ApiError(403, 'RESTAURANT_DISABLED', 'Ye restaurant abhi active nahi hai.');
+      }
+      // Closed (Batch A): no new orders at all. Bill request, payment
+      // claim and receipt routes below deliberately stay open so an
+      // existing session can settle up.
+      if (restaurant && !restaurant.isOpen) {
+        throw new ApiError(
+          403,
+          'RESTAURANT_CLOSED',
+          restaurant.openingHoursNote
+            ? `Restaurant abhi band hai. Timing: ${restaurant.openingHoursNote}`
+            : 'Restaurant abhi band hai — thodi der me dobara try karo ya staff se puchho.',
+        );
       }
       const body = placeOrderSchema.parse(req.body);
 

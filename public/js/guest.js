@@ -98,6 +98,7 @@
     return false;
   }
   function blockedReason() {
+    if (state && state.restaurantOpen === false) return 'Restaurant abhi band hai — naya order nahi hoga.';
     if (state?.bill && state.bill.status === 'unpaid') return 'Bill ready hai — pehle bill clear karo, phir naya order hoga.';
     if (state?.tableNotOpen) return 'Table abhi open nahi hai — staff se table open karwao.';
     if (state?.tableOccupied && !state.deviceApproved) return 'Table dusre phone se chal rahi hai — staff se "Allow new device" karwao.';
@@ -176,6 +177,10 @@
       const total = (paidBill || state.lastPaidBill).totalPaise;
       slot.innerHTML = `<div class="g-banner ok"><span><strong>Payment received — thank you.</strong>
         Your table is settled (${TT.money(total)}). You can order again any time.</span>${receiptBtn}</div>`;
+    } else if (state.restaurantOpen === false && !(state.bill && state.bill.status === 'unpaid')) {
+      slot.innerHTML = `<div class="g-banner warn"><span><strong>Restaurant abhi band hai.</strong>
+        Naya order abhi nahi hoga — thodi der me dobara try karo ya staff se puchho.</span>
+        ${state.openingHoursNote ? `<span>Timing: <strong>${TT.esc(state.openingHoursNote)}</strong></span>` : ''}</div>`;
     } else if (state.tableNotOpen) {
       slot.innerHTML = `<div class="g-banner warn"><span><strong>Table abhi open nahi hai.</strong>
         Staff ko bolo table open karke PIN de dein, phir yahin order ho jayega.</span></div>`;
@@ -1011,6 +1016,12 @@
     });
     socket.on('session:closed', () => onEvent());
     socket.on('payment:updated', () => onEvent());
+    socket.on('restaurant:status', (info) => {
+      TT.toast(info?.isOpen
+        ? 'Restaurant open ho gaya — ab order kar sakte ho'
+        : 'Restaurant abhi band ho gaya hai');
+      onEvent();
+    });
     socket.on('payment:claim-rejected', (info) => {
       TT.toast(
         info?.reason === 'wrong_amount'

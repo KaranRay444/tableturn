@@ -829,3 +829,28 @@ body{background:
 .btn.danger-solid:disabled { opacity: .45; }
 .g-pay-cta { border: 2px solid #141414; }
 .table-card { cursor: pointer; text-align: left; }
+
+/* Batch A: open/closed + subscription banners, staff management, modals */
+.app-banner{display:flex;gap:12px;align-items:flex-start;justify-content:space-between;
+  border-radius:16px;padding:13px 16px;margin:0 0 14px;font-size:14px;line-height:1.45}
+.app-banner.closed{background:#fdecea;border:1.5px solid #f0c9c6;color:#7c1d16}
+.app-banner.sub-due{background:#fff3da;border:1.5px solid #f0d9a8;color:#6d4a00}
+.app-banner strong{font-weight:800}
+.app-banner .dismiss{flex:none;background:transparent;border:0;font-size:18px;line-height:1;
+  cursor:pointer;color:inherit;padding:2px 4px}
+.member-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:11px 0;
+  border-bottom:1px solid var(--line-soft)}
+.member-row:last-child{border-bottom:0}
+.member-row .who{flex:1;min-width:160px}
+.member-row .email{font-weight:700;word-break:break-all}
+.member-row .meta{color:var(--muted);font-size:12.5px;margin-top:2px}
+.role-chip{display:inline-block;background:#f3ead9;color:#6d5c43;font-size:11px;font-weight:750;
+  padding:3px 9px;border-radius:999px;text-transform:uppercase;letter-spacing:.04em}
+.role-chip.admin{background:#171310;color:#FAF5EC}
+.form-error{background:#fdecea;color:#9c1c1c;border-radius:12px;padding:10px 13px;
+  font-size:13.5px;margin:12px 0 0;line-height:1.45}
+.open-state{display:inline-flex;align-items:center;gap:7px;font-weight:800}
+.open-state .dot{width:10px;height:10px;border-radius:50%;background:#2e9e4f}
+.open-state.closed .dot{background:#c0392b}
+.table-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.table-scroll table.data{min-width:340px}

@@ -73,6 +73,8 @@ export class MemoryStore implements Store {
       subscriptionRenewalDate: null,
       subscriptionLastPaidDate: null,
       subscriptionLastPaidMethod: null,
+      isOpen: true,
+      openingHoursNote: null,
       smsWebhookToken: null,
       lastSmsAt: null,
       lastSmsStatus: null,
@@ -206,6 +208,10 @@ export class MemoryStore implements Store {
     if (!user) return null;
     user.passwordHash = passwordHash;
     return user;
+  }
+
+  async deleteStaff(id: string): Promise<boolean> {
+    return this.staff.delete(id);
   }
 
   async getOpenSession(tableId: string): Promise<TableSession | null> {

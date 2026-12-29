@@ -20,6 +20,9 @@
   let firstLoad = true;
   let refreshTimer = null;
   let openTableId = null;
+  let restaurantOpen = true; // open/closed toggle (Batch A)
+  let openingHoursNote = null;
+  let subscriptionInfo = null; // admin due-banner source (Batch A)
   let paymentClaims = []; // pending UPI claims (cashier/admin)
   let smsEvidence = []; // unmatched bank SMS evidence
   const istTime = (iso) =>
@@ -70,6 +73,105 @@
   }
   function tableLabel(tableId) {
     return tables.find((t) => t.id === tableId)?.label || '—';
+  }
+
+  /* ---------------- modal forms (Batch A) ----------------
+     Proper cream/black modal forms + confirm dialogs, replacing
+     browser prompt()/confirm() in new flows. onSubmit(values) may
+     throw — the message lands in the form error slot, modal stays. */
+  function openModal({ title, bodyHtml, submitLabel, danger = false, onSubmit }) {
+    $('modal-slot').innerHTML = `
+      <div class="modal-backdrop" id="form-backdrop">
+        <div class="modal" role="dialog" aria-label="${TT.esc(title)}">
+          <div class="head"><h2>${TT.esc(title)}</h2>
+            <button type="button" class="icon-btn" id="form-close" aria-label="Close">×</button></div>
+          <form id="form-modal" novalidate>
+            ${bodyHtml}
+            <div class="form-error hidden" id="form-error"></div>
+            <div class="actions">
+              <button type="button" class="btn secondary" id="form-cancel">Cancel</button>
+              <button type="submit" class="btn ${danger ? 'danger-solid' : ''}" id="form-submit">${TT.esc(submitLabel)}</button>
+            </div>
+          </form>
+        </div>
+      </div>`;
+    const close = () => { $('modal-slot').innerHTML = ''; };
+    $('form-close').addEventListener('click', close);
+    $('form-cancel').addEventListener('click', close);
+    $('form-backdrop').addEventListener('click', (e) => {
+      if (e.target.id === 'form-backdrop') close();
+    });
+    const first = $('form-modal').querySelector('input, select, textarea');
+    if (first) setTimeout(() => first.focus(), 60);
+    $('form-modal').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = $('form-submit');
+      const errBox = $('form-error');
+      btn.disabled = true;
+      errBox.classList.add('hidden');
+      try {
+        await onSubmit(new FormData(e.target));
+        close();
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.classList.remove('hidden');
+        btn.disabled = false;
+      }
+    });
+    return close;
+  }
+
+  function confirmModal({ title, message, submitLabel, danger = false, onConfirm }) {
+    return openModal({
+      title,
+      bodyHtml: `<p class="muted" style="margin:4px 0 0;line-height:1.55">${TT.esc(message)}</p>`,
+      submitLabel,
+      danger,
+      onSubmit: onConfirm,
+    });
+  }
+
+  /* ---------------- app banners (Batch A) ----------------
+     Closed banner for every staff role; subscription due banner for
+     the restaurant admin only (renewal within 3 days or overdue,
+     dismissible for the day, never a lock). */
+  function renderBanners() {
+    const slot = $('app-banners');
+    if (!slot || !session) return;
+    let html = '';
+    if (!restaurantOpen) {
+      html += `<div class="app-banner closed"><span><strong>Restaurant band hai.</strong>
+        Naya order/session nahi hoga — chal rahi tables ka bill/payment normal chalega.
+        ${openingHoursNote ? `Timing: <strong>${TT.esc(openingHoursNote)}</strong>` : ''}</span></div>`;
+    }
+    const sub = subscriptionInfo;
+    const todayIst = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    let dismissed = '';
+    try { dismissed = localStorage.getItem('tableturn.subBannerDismissed') || ''; } catch {}
+    if (
+      role() === 'admin' && sub && sub.daysLeft !== null && sub.daysLeft <= 3 &&
+      sub.status !== 'paused' && dismissed !== todayIst
+    ) {
+      html += `<div class="app-banner sub-due"><span><strong>Subscription renewal due hai.</strong>
+        ${sub.daysLeft < 0 ? 'Renewal date nikal gayi hai' : sub.daysLeft === 0 ? 'Aaj renewal hai' : 'Renewal jald hai'}
+        ${sub.renewalDate ? `— due date <strong>${TT.esc(sub.renewalDate)}</strong>` : ''}.
+        Kaam band nahi hoga, sirf yaad dila rahe hain — owner se baat karke renew kar lo.</span>
+        <button type="button" class="dismiss" id="sub-banner-dismiss" aria-label="Close">×</button></div>`;
+    }
+    slot.innerHTML = html;
+    $('sub-banner-dismiss')?.addEventListener('click', () => {
+      try { localStorage.setItem('tableturn.subBannerDismissed', todayIst); } catch {}
+      renderBanners();
+    });
+  }
+
+  async function loadSubscriptionBanner() {
+    if (role() !== 'admin') { subscriptionInfo = null; return; }
+    try {
+      const res = await staffApi('/staff/settings/subscription');
+      subscriptionInfo = res.subscription;
+    } catch { subscriptionInfo = null; }
+    renderBanners();
   }
 
   /* ---------------- login ---------------- */
@@ -152,6 +254,7 @@
     knownOrderIds = new Set();
     connectSocket();
     await refresh();
+    loadSubscriptionBanner();
   }
 
   function renderTabs() {
@@ -231,6 +334,12 @@
       onEvent();
     });
     socket.on('payment:claim-rejected', () => onEvent());
+    socket.on('restaurant:status', (info) => {
+      TT.toast(info?.isOpen
+        ? 'Restaurant open ho gaya — naya order chalega'
+        : 'Restaurant band kar diya gaya hai');
+      onEvent();
+    });
   }
 
   function scheduleRefresh() {
@@ -256,6 +365,9 @@
     }
     if (tablesRes.restaurantName) restaurantName = tablesRes.restaurantName;
     pinModeEnabled = Boolean(tablesRes.pinModeEnabled);
+    restaurantOpen = tablesRes.isOpen !== false;
+    openingHoursNote = tablesRes.openingHoursNote || null;
+    renderBanners();
     if (tablesRes.paymentMethods) paymentMethods = tablesRes.paymentMethods;
     orders = ordersRes.orders;
     if (firstLoad) {
@@ -985,6 +1097,13 @@
         const hr = h % 12 === 0 ? 12 : h % 12;
         return `${hr}${suffix}`;
       };
+      const splitTotalPaise = summary.cashPaise + summary.onlinePaise +
+        (summary.upiPaise || 0) + (summary.cardPaise || 0);
+      const splitBills = summary.cashBills + summary.onlineBills +
+        (summary.upiBills || 0) + (summary.cardBills || 0);
+      const reconciles = splitTotalPaise === summary.revenuePaise &&
+        splitBills === summary.billsPaid &&
+        summary.subtotalPaise + summary.cgstPaise + summary.sgstPaise === summary.revenuePaise;
       body.innerHTML = `
         <div class="stat-grid">
           <div class="card stat-card"><div class="value num">${TT.money(summary.revenuePaise)}</div>
@@ -1008,6 +1127,20 @@
           <div class="card stat-card"><div class="value num">${TT.money(summary.subtotalPaise)}</div>
             <div class="label">Subtotal before GST</div></div>
         </div>
+        <section class="card" style="padding:18px;margin-bottom:18px">
+          <h3 class="section-title">Payment method split</h3>
+          <div class="table-scroll"><table class="data"><thead><tr><th>Method</th><th class="r">Bills</th><th class="r">Amount</th></tr></thead>
+            <tbody>
+              <tr><td>UPI</td><td class="r num">${summary.upiBills || 0}</td><td class="r num">${TT.money(summary.upiPaise || 0)}</td></tr>
+              <tr><td>Cash</td><td class="r num">${summary.cashBills}</td><td class="r num">${TT.money(summary.cashPaise)}</td></tr>
+              <tr><td>Card</td><td class="r num">${summary.cardBills || 0}</td><td class="r num">${TT.money(summary.cardPaise || 0)}</td></tr>
+              <tr><td>Online</td><td class="r num">${summary.onlineBills}</td><td class="r num">${TT.money(summary.onlinePaise)}</td></tr>
+              <tr><td><strong>Total</strong></td><td class="r num"><strong>${splitBills}</strong></td><td class="r num"><strong>${TT.money(splitTotalPaise)}</strong></td></tr>
+            </tbody></table></div>
+          <p class="muted small" style="margin:12px 0 0">${reconciles
+            ? 'Total check: UPI + Cash + Card + Online = Revenue ✓'
+            : 'Total check: split revenue se match nahi kar raha — bills dobara check karo.'}</p>
+        </section>
         <section class="card" style="padding:18px;margin-bottom:18px">
           <h3 class="section-title">Revenue by hour (IST)</h3>
           <div class="hourly-chart" role="img" aria-label="Hourly revenue chart">
@@ -1039,10 +1172,10 @@
         <section class="card" style="padding:18px;margin-top:18px">
           <h3 class="section-title">Cancel hue order (${(summary.cancelledOrders || []).length})</h3>
           ${(summary.cancelledOrders || []).length
-            ? `<table class="data"><thead><tr><th>Items</th><th>Reason</th><th>Cancel kiya</th><th class="r">Amount</th></tr></thead>
+            ? `<div class="table-scroll"><table class="data"><thead><tr><th>Items</th><th>Reason</th><th>Cancel kiya</th><th class="r">Amount</th></tr></thead>
                <tbody>${summary.cancelledOrders.map((o) => `<tr><td>${TT.esc(o.itemsLabel)}</td>
-                 <td><strong>${TT.esc(o.reason || '—')}</strong></td><td>${TT.esc(o.cancelledBy || '—')}</td>
-                 <td class="r num">${TT.money(o.totalPaise)}</td></tr>`).join('')}</tbody></table>`
+                 <td><strong>${TT.esc(o.reason || '—')}</strong></td><td data-i18n-skip>${TT.esc(o.cancelledBy || '—')}</td>
+                 <td class="r num">${TT.money(o.totalPaise)}</td></tr>`).join('')}</tbody></table></div>`
             : '<div class="empty">Is din koi order cancel nahi hua. 🎉</div>'}
         </section>`;
     } catch (err) {
@@ -1059,19 +1192,24 @@
     let profile = { name: restaurantName, gstRateBps: 500 };
     let subscription = null;
     let sms = null;
+    let members = [];
+    let selfId = null;
     try {
-      const [menuRes, payRes, subRes, smsRes, profileRes] = await Promise.all([
+      const [menuRes, payRes, subRes, smsRes, profileRes, membersRes] = await Promise.all([
         staffApi('/staff/menu'),
         staffApi('/staff/settings/payment'),
         staffApi('/staff/settings/subscription'),
         staffApi('/staff/settings/payment-sms'),
         staffApi('/staff/settings/restaurant'),
+        staffApi('/staff/members'),
       ]);
       profile = profileRes.restaurant;
       menu = menuRes.menu;
       payment = payRes.payment;
       subscription = subRes.subscription;
       sms = smsRes.sms;
+      members = membersRes.members || [];
+      selfId = membersRes.selfId;
     } catch (err) {
       $('view-slot').innerHTML = `<div class="empty">${TT.esc(err.message)}</div>`;
       return;
@@ -1082,6 +1220,24 @@
       ${dashHead('Admin', 'Table QR print karo, menu aur price yahin se badlo.')}
       <div class="two-col">
         <section>
+          <div class="card security-box" style="margin-bottom:18px">
+            <h3>Restaurant open / closed</h3>
+            <p class="muted small">Band karne par customer QR par band hone ka message dikhega aur naya order nahi hoga.
+            Chal rahi table ka bill, payment aur receipt normal chalega. Staff login bhi chalta rahega.</p>
+            <label class="switch-row">
+              <span class="open-state ${restaurantOpen ? '' : 'closed'}"><span class="dot"></span>${restaurantOpen ? 'Restaurant open hai' : 'Restaurant band hai'}</span>
+              <label class="switch"><input type="checkbox" id="open-toggle" ${restaurantOpen ? 'checked' : ''} /><span class="track"></span></label>
+            </label>
+            <form id="timing-form" style="margin-top:14px">
+              <div class="field" style="margin:0">
+                <label for="timing-note">Timing note (customer ko dikhega)</label>
+                <input id="timing-note" maxlength="80" placeholder="11 AM – 11 PM" autocomplete="off"
+                  value="${TT.esc(openingHoursNote || '')}" />
+                <div class="muted small">Khali chhoda to timing nahi dikhegi. Jaise: 11 AM – 11 PM, Sunday band.</div>
+              </div>
+              <button class="btn block" type="submit" style="margin-top:12px">Timing save karo</button>
+            </form>
+          </div>
           <div class="card security-box" style="margin-bottom:18px">
             <h3>Restaurant naam + GST</h3>
             <p class="muted small">Naam bill/receipt par chapega. GST rate bill me CGST+SGST aadha-aadha judta hai — jo rate lagu hai wahi rakho.</p>
@@ -1174,6 +1330,40 @@
             ${subscription.warning ? `<div class="join-flag">${TT.esc(subscription.warningText || 'Renewal due hai.')}</div>` : ''}
             <p class="muted small" style="margin:8px 0 0">Ye sirf jaankari hai — plan/amount owner set karta hai, yahan se badla nahi ja sakta.</p>
           </div>` : ''}
+          <div class="card security-box" style="margin-bottom:18px">
+            <h3>Staff management</h3>
+            <p class="muted small">Apne restaurant ke waiter, kitchen aur cashier login yahin se banao, hatao ya password reset karo.
+            Admin login sirf owner bana sakta hai.</p>
+            <div id="member-list">
+              ${members.map((m) => `
+                <div class="member-row">
+                  <div class="who">
+                    <div class="email" data-i18n-skip>${TT.esc(m.email)}${m.id === selfId ? ' <span class="muted small">(tum)</span>' : ''}</div>
+                    <div class="meta"><span class="role-chip ${m.role === 'admin' ? 'admin' : ''}">${TT.esc(m.role)}</span></div>
+                  </div>
+                  ${m.role !== 'admin' && m.id !== selfId ? `
+                    <button type="button" class="btn secondary small" data-member-reset="${m.id}" data-email="${TT.esc(m.email)}">Password reset</button>
+                    <button type="button" class="btn secondary small danger" data-member-remove="${m.id}" data-email="${TT.esc(m.email)}">Remove</button>` : ''}
+                </div>`).join('')}
+            </div>
+            <form id="add-member" style="margin-top:16px">
+              <h3 style="margin-bottom:10px">Naya staff login banao</h3>
+              <div class="field"><label for="member-email">Staff email</label>
+                <input id="member-email" type="email" required placeholder="waiter@restaurant.in" autocomplete="off" data-i18n-skip /></div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+                <div class="field"><label for="member-role">Role</label>
+                  <select id="member-role">
+                    <option value="waiter">waiter</option>
+                    <option value="kitchen">kitchen</option>
+                    <option value="cashier">cashier</option>
+                  </select></div>
+                <div class="field"><label for="member-password">Password (min 8)</label>
+                  <input id="member-password" type="text" minlength="8" required autocomplete="off" /></div>
+              </div>
+              <div class="form-error hidden" id="member-error"></div>
+              <button class="btn block" type="submit" style="margin-top:12px">Staff login banao</button>
+            </form>
+          </div>
           <h2 class="section-title">Tables &amp; QR codes</h2>
           <p class="muted small">Har table ka QR permanent hai — ek baar print karke chipka do, roz nahi badalna padega.</p>
           <button type="button" class="btn" id="print-all-qr" style="margin-bottom:14px">🖨 Print all table QRs (A4 sheet)</button>
@@ -1262,6 +1452,124 @@
         </section>
       </div>`;
 
+
+    const openToggle = $('open-toggle');
+    if (openToggle)
+      openToggle.addEventListener('change', async () => {
+        const next = openToggle.checked;
+        openToggle.disabled = true;
+        try {
+          const res = await staffApi('/staff/settings/open-status', {
+            method: 'PATCH',
+            body: JSON.stringify({ isOpen: next }),
+          });
+          restaurantOpen = res.isOpen;
+          openingHoursNote = res.openingHoursNote;
+          renderBanners();
+          TT.toast(restaurantOpen
+            ? 'Restaurant open ho gaya — customer order kar sakte hain'
+            : 'Restaurant band kar diya — naya order nahi hoga, bill/payment chalega');
+          renderAdmin();
+        } catch (err) {
+          TT.toast(err.message, true);
+          openToggle.checked = !next;
+          openToggle.disabled = false;
+        }
+      });
+
+    const timingForm = $('timing-form');
+    if (timingForm)
+      timingForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = timingForm.querySelector('button[type="submit"]');
+        btn.disabled = true;
+        try {
+          const res = await staffApi('/staff/settings/open-status', {
+            method: 'PATCH',
+            body: JSON.stringify({ openingHoursNote: $('timing-note').value.trim() || null }),
+          });
+          openingHoursNote = res.openingHoursNote;
+          renderBanners();
+          TT.toast('Timing note save ho gaya — customer ko band message ke saath dikhega');
+          btn.disabled = false;
+        } catch (err) {
+          TT.toast(err.message, true);
+          btn.disabled = false;
+        }
+      });
+
+    const addMemberForm = $('add-member');
+    if (addMemberForm)
+      addMemberForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = addMemberForm.querySelector('button[type="submit"]');
+        const errBox = $('member-error');
+        const email = $('member-email').value.trim();
+        const password = $('member-password').value;
+        const roleValue = $('member-role').value;
+        errBox.classList.add('hidden');
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          errBox.textContent = 'Sahi email daalo — jaise waiter@restaurant.in';
+          errBox.classList.remove('hidden');
+          return;
+        }
+        if (password.length < 8) {
+          errBox.textContent = 'Password kam se kam 8 characters ka rakho.';
+          errBox.classList.remove('hidden');
+          return;
+        }
+        btn.disabled = true;
+        try {
+          await staffApi('/staff/members', {
+            method: 'POST',
+            body: JSON.stringify({ email, password, role: roleValue }),
+          });
+          TT.toast('Staff login ban gaya — email aur password staff ko safe tareeke se do');
+          renderAdmin();
+        } catch (err) {
+          errBox.textContent = err.message;
+          errBox.classList.remove('hidden');
+          btn.disabled = false;
+        }
+      });
+
+    $('view-slot').querySelectorAll('[data-member-remove]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        confirmModal({
+          title: 'Staff login hatao',
+          message: `${btn.dataset.email} ka login hata dein? Wo is email se login nahi kar payega.`,
+          submitLabel: 'Remove karo',
+          danger: true,
+          onConfirm: async () => {
+            await staffApi(`/staff/members/${btn.dataset.memberRemove}`, { method: 'DELETE' });
+            TT.toast('Staff login hata diya');
+            renderAdmin();
+          },
+        });
+      }),
+    );
+
+    $('view-slot').querySelectorAll('[data-member-reset]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        openModal({
+          title: 'Password reset karo',
+          bodyHtml: `
+            <p class="muted small" style="margin:0 0 12px">${TT.esc(btn.dataset.email)} ke liye naya password set karo. Purana password turant band ho jayega.</p>
+            <div class="field"><label for="reset-new-password">Naya password (min 8)</label>
+              <input id="reset-new-password" name="newPassword" type="text" minlength="8" required autocomplete="off" /></div>`,
+          submitLabel: 'Password reset karo',
+          onSubmit: async (form) => {
+            const newPassword = String(form.get('newPassword') || '');
+            if (newPassword.length < 8) throw new Error('Password kam se kam 8 characters ka rakho.');
+            await staffApi(`/staff/members/${btn.dataset.memberReset}/reset-password`, {
+              method: 'POST',
+              body: JSON.stringify({ newPassword }),
+            });
+            TT.toast('Password reset ho gaya — staff ko naya password safe tareeke se do');
+          },
+        });
+      }),
+    );
 
     $('menu-search')?.addEventListener('input', (e) => {
       const q = e.target.value.trim().toLowerCase();

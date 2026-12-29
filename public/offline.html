@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#FAF5EC" />
+<title>TableTurn — Offline</title>
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="icon" href="/img/icon.svg" type="image/svg+xml" />
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center;
+    background: #FAF5EC; color: #171310; padding: 20px; text-align: center;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+  }
+  .card {
+    background: #fff; border-radius: 24px; padding: 30px 24px; max-width: 420px; width: 100%;
+    box-shadow: 0 10px 30px rgba(60, 42, 20, .08);
+  }
+  .mark {
+    width: 64px; height: 64px; margin: 0 auto 16px; border-radius: 18px;
+    background: #171310; color: #FAF5EC; display: grid; place-items: center;
+    font-size: 30px; font-weight: 800;
+  }
+  h1 { margin: 0 0 10px; font-size: 24px; letter-spacing: -.02em; }
+  p { margin: 0 0 10px; color: #6d5c43; line-height: 1.55; font-size: 15px; }
+  button {
+    margin-top: 14px; background: #171310; color: #fff; border: 0; cursor: pointer;
+    padding: 13px 26px; border-radius: 999px; font-size: 15px; font-weight: 700;
+  }
+</style>
+</head>
+<body>
+<main class="card">
+  <div class="mark" aria-hidden="true">T</div>
+  <h1>You are offline</h1>
+  <p>Internet connection nahi mil raha. Connection wapas aate hi ye page khud chal padega — order aur bill ka data safe hai.</p>
+  <p>इंटरनेट कनेक्शन नहीं मिल रहा। कनेक्शन वापस आते ही यह पेज खुद चल पड़ेगा — ऑर्डर और बिल का डेटा सुरक्षित है।</p>
+  <p>Internet band hai — connection check karke dobara try karo.</p>
+  <button type="button" onclick="location.reload()">Try again</button>
+</main>
+<script src="/js/i18n.js"></script>
+<script>
+  window.addEventListener('online', () => location.reload());
+</script>
+</body>
+</html>

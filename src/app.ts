@@ -4,6 +4,7 @@ import { join } from 'path';
 import type { Config } from './config';
 import { errorHandler } from './errors';
 import { attachRealtime, type Realtime } from './realtime/socket';
+import { iconPng } from './pwa/icon';
 import { guestRouter } from './routes/guest';
 import { ownerRouter } from './routes/owner';
 import { staffRouter } from './routes/staff';
@@ -26,6 +27,20 @@ export function createApp(store: Store, config: Config): AppHandle {
   app.get('/health', (_req, res) => {
     res.json({ status: 'ok', service: 'tableturn' });
   });
+
+  // PWA icons (Batch A): PNGs drawn in code — see src/pwa/icon.ts for why
+  // they are not binary files in the repo. Long cache; content is fixed.
+  const sendIcon = (size: number, maskable = false) =>
+    (_req: express.Request, res: express.Response) => {
+      res
+        .type('image/png')
+        .set('Cache-Control', 'public, max-age=604800, immutable')
+        .send(iconPng(size, maskable));
+    };
+  app.get('/icons/icon-192.png', sendIcon(192));
+  app.get('/icons/icon-512.png', sendIcon(512));
+  app.get('/icons/icon-maskable-512.png', sendIcon(512, true));
+  app.get('/apple-touch-icon.png', sendIcon(192));
 
   // Webhooks need the raw body for signature verification, so they are
   // mounted before the JSON parser.

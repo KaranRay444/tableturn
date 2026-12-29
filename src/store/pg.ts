@@ -54,6 +54,8 @@ const toRestaurant = (r: Row): Restaurant => ({
     ? String(r.subscription_last_paid_date).slice(0, 10)
     : null,
   subscriptionLastPaidMethod: r.subscription_last_paid_method ?? null,
+  isOpen: r.is_open ?? true,
+  openingHoursNote: r.opening_hours_note ?? null,
   smsWebhookToken: r.sms_webhook_token ?? null,
   lastSmsAt: r.last_sms_at ? new Date(r.last_sms_at) : null,
   lastSmsStatus: r.last_sms_status ?? null,
@@ -201,6 +203,8 @@ export class PgStore implements Store {
       subscriptionRenewalDate: 'subscription_renewal_date',
       subscriptionLastPaidDate: 'subscription_last_paid_date',
       subscriptionLastPaidMethod: 'subscription_last_paid_method',
+      isOpen: 'is_open',
+      openingHoursNote: 'opening_hours_note',
       smsWebhookToken: 'sms_webhook_token',
       lastSmsAt: 'last_sms_at',
       lastSmsStatus: 'last_sms_status',
@@ -363,6 +367,11 @@ export class PgStore implements Store {
       [id, passwordHash],
       toStaff,
     );
+  }
+
+  async deleteStaff(id: string): Promise<boolean> {
+    const { rowCount } = await this.pool.query('DELETE FROM staff_users WHERE id = $1', [id]);
+    return (rowCount ?? 0) > 0;
   }
 
   async getOpenSession(tableId: string): Promise<TableSession | null> {

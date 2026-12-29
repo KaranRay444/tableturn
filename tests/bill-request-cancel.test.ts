@@ -236,7 +236,13 @@ describe('audit fixes', () => {
       .set(auth(adminToken))
       .send({ name: 'Bill Req Family Dhaba', gstRateBps: 1200 });
     expect(ok.status).toBe(200);
-    expect(ok.body.restaurant).toEqual({ name: 'Bill Req Family Dhaba', gstRateBps: 1200 });
+    // Batch A: profile also carries open/closed state for the admin tab.
+    expect(ok.body.restaurant).toEqual({
+      name: 'Bill Req Family Dhaba',
+      gstRateBps: 1200,
+      isOpen: true,
+      openingHoursNote: null,
+    });
 
     const bad = await request(app)
       .patch('/staff/settings/restaurant')

@@ -41,6 +41,8 @@ export interface RestaurantPatch {
   subscriptionRenewalDate?: string | null;
   subscriptionLastPaidDate?: string | null;
   subscriptionLastPaidMethod?: string | null;
+  isOpen?: boolean;
+  openingHoursNote?: string | null;
   smsWebhookToken?: string | null;
   lastSmsAt?: Date | null;
   lastSmsStatus?: string | null;
@@ -111,6 +113,8 @@ export interface Store {
   getStaffByEmail(email: string): Promise<StaffUser | null>;
   listStaff(restaurantId: string): Promise<StaffUser[]>;
   updateStaffPassword(id: string, passwordHash: string): Promise<StaffUser | null>;
+  /** Remove a staff login entirely. False when the id is unknown. */
+  deleteStaff(id: string): Promise<boolean>;
 
   getOpenSession(tableId: string): Promise<TableSession | null>;
   getSession(id: string): Promise<TableSession | null>;

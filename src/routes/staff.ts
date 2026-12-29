@@ -2,7 +2,7 @@ import { randomBytes } from 'crypto';
 import { Router, type Request } from 'express';
 import QRCode from 'qrcode';
 import { z } from 'zod';
-import { requireAuth, requireRole, signStaffToken, verifyPassword } from '../auth/auth';
+import { hashPassword, requireAuth, requireRole, signStaffToken, verifyPassword } from '../auth/auth';
 import type { Config } from '../config';
 import { STAFF_SETTABLE, TRANSITION_ROLES, canTransition } from '../domain/orderState';
 import { publicOrder, publicSessionForStaff } from '../domain/sessionAccess';
@@ -87,6 +87,27 @@ const rejectClaimSchema = z.object({
   reason: z.enum(['not_received', 'wrong_amount']),
 });
 
+// Open/closed toggle + timing note (Batch A, 29 Dec 2026), admin only.
+const openStatusSchema = z
+  .object({
+    isOpen: z.boolean().optional(),
+    openingHoursNote: z.string().trim().max(80).nullable().optional(),
+  })
+  .refine((body) => Object.keys(body).length > 0, { message: 'Nothing to update' });
+
+// Admin staff management (Batch A): admin manages waiter/kitchen/cashier
+// logins of their OWN restaurant. Creating another admin (or owner) from
+// here is impossible by schema; owner route stays the only admin source.
+const createMemberSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(8).max(200),
+  role: z.enum(['waiter', 'kitchen', 'cashier']),
+});
+
+const resetMemberPasswordSchema = z.object({
+  newPassword: z.string().min(8).max(200),
+});
+
 export function staffRouter(store: Store, config: Config, realtime: Realtime): Router {
   const router = Router();
 
@@ -162,6 +183,8 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
         tables: enriched,
         restaurantName: restaurant?.name ?? 'Restaurant',
         pinModeEnabled: restaurant?.pinModeEnabled ?? false,
+        isOpen: restaurant?.isOpen ?? true,
+        openingHoursNote: restaurant?.openingHoursNote ?? null,
         // Which methods cashier may confirm (UPI ID itself stays admin-only).
         paymentMethods: restaurant
           ? {
@@ -235,7 +258,14 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
     asyncHandler(async (req, res) => {
       const restaurant = await store.getRestaurant(req.staff!.restaurantId);
       if (!restaurant) throw notFound('Restaurant');
-      res.json({ restaurant: { name: restaurant.name, gstRateBps: restaurant.gstRateBps } });
+      res.json({
+        restaurant: {
+          name: restaurant.name,
+          gstRateBps: restaurant.gstRateBps,
+          isOpen: restaurant.isOpen,
+          openingHoursNote: restaurant.openingHoursNote,
+        },
+      });
     }),
   );
   router.patch(
@@ -249,7 +279,124 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
       const updated = await store.updateRestaurant(req.staff!.restaurantId, body);
       if (!updated) throw notFound('Restaurant');
       realtime.emitToRestaurant(updated.id, 'payment:updated', { restaurantId: updated.id });
-      res.json({ restaurant: { name: updated.name, gstRateBps: updated.gstRateBps } });
+      res.json({
+        restaurant: {
+          name: updated.name,
+          gstRateBps: updated.gstRateBps,
+          isOpen: updated.isOpen,
+          openingHoursNote: updated.openingHoursNote,
+        },
+      });
+    }),
+  );
+
+  // --- Open/closed toggle (restaurant admin only, Batch A) ----------------
+  // Closed: guest QR shows a friendly closed message, no new order or
+  // session starts. Existing sessions still bill/pay/receipt, staff keep
+  // working existing tables, staff login is unaffected. Reopen anytime.
+  router.get(
+    '/settings/open-status',
+    requireRole('admin'),
+    asyncHandler(async (req, res) => {
+      const restaurant = await store.getRestaurant(req.staff!.restaurantId);
+      if (!restaurant) throw notFound('Restaurant');
+      res.json({ isOpen: restaurant.isOpen, openingHoursNote: restaurant.openingHoursNote });
+    }),
+  );
+
+  router.patch(
+    '/settings/open-status',
+    requireRole('admin'),
+    asyncHandler(async (req, res) => {
+      const body = openStatusSchema.parse(req.body);
+      const patch: { isOpen?: boolean; openingHoursNote?: string | null } = {};
+      if (body.isOpen !== undefined) patch.isOpen = body.isOpen;
+      if (body.openingHoursNote !== undefined) {
+        patch.openingHoursNote = body.openingHoursNote?.trim() || null;
+      }
+      const updated = await store.updateRestaurant(req.staff!.restaurantId, patch);
+      if (!updated) throw notFound('Restaurant');
+      // Open guest pages flip to the closed message (or back) live.
+      const payload = {
+        restaurantId: updated.id,
+        isOpen: updated.isOpen,
+        openingHoursNote: updated.openingHoursNote,
+      };
+      const tables = await store.listTables(updated.id);
+      for (const table of tables) realtime.emitToTable(table.id, 'restaurant:status', payload);
+      realtime.emitToRestaurant(updated.id, 'restaurant:status', payload);
+      res.json({ isOpen: updated.isOpen, openingHoursNote: updated.openingHoursNote });
+    }),
+  );
+
+  // --- Staff management (restaurant admin only, Batch A) ------------------
+  // Admin lists/adds/removes waiter/kitchen/cashier logins of their own
+  // restaurant and resets their passwords. Admins (incl. self) can never
+  // be created, removed or password-reset from here — owner only.
+  const publicMember = (m: { id: string; email: string; role: string; createdAt: Date }) => ({
+    id: m.id,
+    email: m.email,
+    role: m.role,
+    createdAt: m.createdAt,
+  });
+
+  async function resolveMember(req: Request) {
+    const members = await store.listStaff(req.staff!.restaurantId);
+    const target = members.find((m) => m.id === req.params.id);
+    if (!target) throw notFound('Staff user');
+    if (target.role === 'admin') {
+      throw forbidden('Admin login yahan se nahi badla ja sakta — owner se baat karo.');
+    }
+    if (target.id === req.staff!.sub) {
+      throw forbidden('Apna khud ka login yahan se nahi badla ja sakta.');
+    }
+    return target;
+  }
+
+  router.get(
+    '/members',
+    requireRole('admin'),
+    asyncHandler(async (req, res) => {
+      const members = await store.listStaff(req.staff!.restaurantId);
+      res.json({ members: members.map(publicMember), selfId: req.staff!.sub });
+    }),
+  );
+
+  router.post(
+    '/members',
+    requireRole('admin'),
+    asyncHandler(async (req, res) => {
+      const body = createMemberSchema.parse(req.body);
+      const existing = await store.getStaffByEmail(body.email);
+      if (existing) throw conflict('Ye email pehle se use ho raha hai — dusra email daalo.');
+      const member = await store.createStaff(
+        req.staff!.restaurantId,
+        body.email,
+        await hashPassword(body.password),
+        body.role,
+      );
+      res.status(201).json({ member: publicMember(member) });
+    }),
+  );
+
+  router.delete(
+    '/members/:id',
+    requireRole('admin'),
+    asyncHandler(async (req, res) => {
+      const target = await resolveMember(req);
+      await store.deleteStaff(target.id);
+      res.json({ removed: true, email: target.email, role: target.role });
+    }),
+  );
+
+  router.post(
+    '/members/:id/reset-password',
+    requireRole('admin'),
+    asyncHandler(async (req, res) => {
+      const body = resetMemberPasswordSchema.parse(req.body);
+      const target = await resolveMember(req);
+      await store.updateStaffPassword(target.id, await hashPassword(body.newPassword));
+      res.json({ email: target.email, role: target.role, reset: true });
     }),
   );
 
@@ -375,6 +522,19 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
       const tables = await store.listTables(req.staff!.restaurantId);
       const table = tables.find((t) => t.id === req.params.id);
       if (!table) throw notFound('Table');
+      // Closed restaurant: existing tables keep working, but no NEW
+      // session starts until admin reopens (Batch A).
+      const existingSession = await store.getOpenSession(table.id);
+      if (!existingSession) {
+        const restaurant = await store.getRestaurant(table.restaurantId);
+        if (restaurant && !restaurant.isOpen) {
+          throw new ApiError(
+            409,
+            'RESTAURANT_CLOSED',
+            'Restaurant abhi band hai — naya table open nahi hoga. Admin tab se restaurant open karo.',
+          );
+        }
+      }
       const { session, created } = await store.openTableSession(table);
       realtime.emitToRestaurant(table.restaurantId, 'session:opened', {
         tableId: table.id,

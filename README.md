@@ -329,3 +329,41 @@ data stays until removed manually).
 2026, weekly report 20–26 Dec: 100% uptime). Render free tier still
 sleeps between pings if the monitor pauses — check the monitor first
 when the site feels slow to wake.
+
+## Batch A — functional gaps (29 Dec 2026)
+
+1. **Open/closed toggle + timing note** — restaurant admin (Admin tab)
+   closes the restaurant for the day with an optional timing note
+   ("11 AM – 11 PM"). Closed: guest QR shows a friendly closed message
+   (EN/हिं/Hinglish) with the timing, no new orders/sessions; existing
+   sessions still bill, pay and see receipts; staff login and existing
+   tables keep working. Open guest pages flip live via the
+   `restaurant:status` socket event. Owner dashboard shows Open/Closed
+   per restaurant. (`restaurants.is_open` + `opening_hours_note`,
+   idempotent migration.)
+2. **Admin staff management** — the restaurant admin lists/adds/removes
+   their own waiter/kitchen/cashier logins and resets their passwords
+   from the Admin tab (confirm/modal dialogs). Creating, removing or
+   password-resetting an admin (incl. self) from here is impossible —
+   owner only.
+3. **Owner modal forms** — subscription set (amount/status/renewal),
+   subscription paid mark (method note/dates), onboard restaurant,
+   password reset, staff add, plan change and enable/disable are proper
+   cream/black modal forms with in-form validation. No browser
+   `prompt()`/`confirm()` left in `owner.js`.
+4. **PWA** — `manifest.webmanifest` (TableTurn, cream `#FAF5EC`,
+   standalone), 192/512 PNG icons drawn in code (`src/pwa/icon.ts`,
+   served at `/icons/icon-*.png` — binary PNGs cannot ride the GitHub
+   snapshot push, so the server generates them; SVG twin at
+   `/img/icon.svg`), service worker caching the static shell only
+   (network-first; API, socket.io, non-GET and authorised requests are
+   never cached), trilingual offline page. Installable from guest,
+   staff and owner pages.
+5. **Day summary completeness** — payment method split table
+   (UPI/cash/card/online totals + bill counts) with a reconcile line
+   (split = revenue), cancelled-orders section with reason, and a
+   subscription due banner for the restaurant admin when renewal is
+   within 3 days or overdue (dismissible per day, never a lock).
+
+Tests: 142 passing (25 new in `tests/batch-a.test.ts`), 2 pg tests
+skipped without `DATABASE_URL`.

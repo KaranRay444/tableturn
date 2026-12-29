@@ -188,3 +188,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS payment_sms_body_hash_per_restaurant
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancel_reason TEXT;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancelled_by TEXT;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMPTZ;
+
+-- Open/closed toggle + timing note (Batch A, 29 Dec 2026; idempotent).
+-- Closed blocks new guest orders/sessions only; existing sessions can
+-- still bill/pay, staff login keeps working (unlike is_active).
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS is_open BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS opening_hours_note TEXT;
