@@ -54,7 +54,7 @@ export function createApp(store: Store, config: Config): AppHandle {
   const page = (file: string) => (_req: express.Request, res: express.Response) =>
     res.sendFile(join(__dirname, '..', 'public', file));
   app.get('/t/:qrToken', page('guest.html'));
-  app.get(['/staff', '/staff/kitchen', '/staff/floor', '/staff/admin'], page('staff.html'));
+  app.get(['/staff', '/staff/kitchen', '/staff/floor', '/staff/summary', '/staff/admin'], page('staff.html'));
   app.get('/owner', page('owner.html'));
 
   app.use('/guest', guestRouter(store, config, realtime));
@@ -74,7 +74,11 @@ export function createApp(store: Store, config: Config): AppHandle {
       <title>Page nahi mila — TableTurn</title></head>
       <body style="font-family:system-ui;background:#FAF5EC;color:#141414;display:grid;place-items:center;min-height:100vh;margin:0;padding:20px;text-align:center">
       <div><div style="font-size:52px">🍽️</div><h1>Ye page nahi mila</h1>
-      <p>Link galat ho sakta hai. Table ka QR dobara scan karo, ya staff se bolo.</p></div></body></html>`);
+      <p>Link galat ho sakta hai. Table ka QR dobara scan karo, ya staff se bolo.</p>
+      <p style="margin-top:22px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+      <a href="/" style="background:#141210;color:#fff;text-decoration:none;font-weight:700;padding:14px 24px;border-radius:999px;min-height:48px;display:inline-flex;align-items:center">Home par jao</a>
+      <a href="/staff" style="background:#fff;color:#141210;text-decoration:none;font-weight:700;padding:14px 24px;border-radius:999px;min-height:48px;display:inline-flex;align-items:center;border:1.5px solid #e5d9c6">Staff login</a>
+      </p></div></body></html>`);
   });
   app.use(errorHandler);
 

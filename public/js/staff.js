@@ -95,7 +95,14 @@
           </form>
         </div>
       </div>`;
-    const close = () => { $('modal-slot').innerHTML = ''; };
+    document.body.classList.add('tt-scroll-lock');
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    const close = () => {
+      $('modal-slot').innerHTML = '';
+      document.body.classList.remove('tt-scroll-lock');
+      document.removeEventListener('keydown', onKey);
+    };
+    document.addEventListener('keydown', onKey);
     $('form-close').addEventListener('click', close);
     $('form-cancel').addEventListener('click', close);
     $('form-backdrop').addEventListener('click', (e) => {
@@ -199,6 +206,7 @@
     e.preventDefault();
     const btn = $('login-submit');
     btn.disabled = true;
+    btn.textContent = 'Log in ho raha hai…';
     $('login-error').classList.add('hidden');
     try {
       await login($('login-email').value.trim(), $('login-password').value);
@@ -207,6 +215,7 @@
       $('login-error').classList.remove('hidden');
     } finally {
       btn.disabled = false;
+      btn.textContent = 'Log in';
     }
   });
 
@@ -248,14 +257,39 @@
     $('who').innerHTML = `<span class="chip role">${TT.esc(role())}</span>
       <span class="meta" style="margin-left:8px">${TT.esc(session.staff.email)}</span>`;
     view = LANDING[role()] || 'floor';
-    if (location.pathname === '/staff/kitchen') view = 'kitchen';
-    if (location.pathname === '/staff/admin' && role() === 'admin') view = 'admin';
+    // Deep-link / refresh keeps the tab; a tab this role cannot open
+    // lands on their home tab with a friendly note, never a dead end.
+    const wanted = location.pathname.replace('/staff/', '').replace('/staff', '');
+    if (wanted) {
+      const target = VIEWS.find((v) => v.id === wanted);
+      if (target && target.roles.includes(role())) view = wanted;
+      else if (target) {
+        setTimeout(() => TT.toast(
+          `Ye screen (${target.label}) aapke role ke liye nahi hai — aapki home screen khul gayi hai.`, true), 400);
+      }
+    }
     firstLoad = true;
     knownOrderIds = new Set();
     connectSocket();
     await refresh();
     loadSubscriptionBanner();
   }
+
+  function setStaffView(next, push = true) {
+    const target = VIEWS.find((v) => v.id === next);
+    if (!target || !target.roles.includes(role())) return;
+    view = next;
+    if (push && location.pathname !== `/staff/${next}`) {
+      history.pushState({ ttStaffView: next }, '', `/staff/${next}`);
+    }
+    render();
+    window.scrollTo({ top: 0 });
+  }
+  window.addEventListener('popstate', () => {
+    if (!session) return;
+    const wanted = location.pathname.replace('/staff/', '').replace('/staff', '');
+    if (wanted) setStaffView(wanted, false);
+  });
 
   function renderTabs() {
     const placedCount = orders.filter((o) => o.status === 'placed').length;
@@ -267,15 +301,15 @@
         if (v.id === 'floor' && readyCount) badge = `<span class="count">${readyCount} ready</span>`;
         if (v.id === 'floor' && paymentClaims.length)
           badge += `<span class="count pay-count">${paymentClaims.length} payment verify</span>`;
-        return `<button type="button" class="tab ${view === v.id ? 'active' : ''}" data-view="${v.id}">${v.label}${badge}</button>`;
+        return `<button type="button" class="tab ${view === v.id ? 'active' : ''}" data-view="${v.id}" aria-current="${view === v.id ? 'page' : 'false'}">${v.label}${badge}</button>`;
       })
       .join('');
     $('tabs').querySelectorAll('[data-view]').forEach((tab) =>
-      tab.addEventListener('click', () => {
-        view = tab.dataset.view;
-        render();
-      }),
+      tab.addEventListener('click', () => setStaffView(tab.dataset.view)),
     );
+    // Keep the active tab visible in the scrollable tab row.
+    $('tabs').querySelector('.tab.active')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   function connectSocket() {
@@ -528,7 +562,12 @@
     document.querySelectorAll('input[name="cancel-reason"]').forEach((r) =>
       r.addEventListener('change', validate));
     $('cancel-other').addEventListener('input', validate);
-    const close = () => { $('modal-slot').innerHTML = ''; if (openTableId) renderTableModal(openTableId); };
+    document.body.classList.add('tt-scroll-lock');
+    const close = () => {
+      $('modal-slot').innerHTML = '';
+      document.body.classList.remove('tt-scroll-lock');
+      if (openTableId) renderTableModal(openTableId);
+    };
     $('cancel-close').addEventListener('click', close);
     $('cancel-back').addEventListener('click', close);
     $('cancel-backdrop').addEventListener('click', (e) => { if (e.target.id === 'cancel-backdrop') close(); });
@@ -742,7 +781,13 @@
   function closeModal() {
     openTableId = null;
     $('modal-slot').innerHTML = '';
+    document.body.classList.remove('tt-scroll-lock');
   }
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !$('modal-slot').innerHTML) return;
+    if ($('cancel-close')) $('cancel-close').click();
+    else if (openTableId) closeModal();
+  });
 
   // Reel-2 receipt printer (public/js/receipt.js) with real bill data.
   function showReceipt(bill, receipt) {
@@ -920,6 +965,7 @@
         </div>
       </div>`;
 
+    document.body.classList.add('tt-scroll-lock');
     $('m-close').addEventListener('click', closeModal);
     $('modal-backdrop').addEventListener('click', (e) => {
       if (e.target.id === 'modal-backdrop') closeModal();

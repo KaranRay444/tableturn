@@ -386,3 +386,12 @@
   }
   .ttr-spinner { animation: none !important; }
 }
+
+/* Batch C: 44px targets on every receipt control */
+.ttr-close { min-width: 44px; min-height: 44px; }
+.ttr-seg button { min-height: 44px; }
+.ttr-thermal-btn { min-height: 48px; }
+.ttr-btn:focus-visible, .ttr-close:focus-visible,
+.ttr-seg button:focus-visible, .ttr-thermal-btn:focus-visible {
+  outline: 3px solid rgba(20,18,16,.45); outline-offset: 2px;
+}

@@ -854,3 +854,68 @@ body{background:
 .open-state.closed .dot{background:#c0392b}
 .table-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
 .table-scroll table.data{min-width:340px}
+
+/* ---------- Batch C final UI + navigation polish (29 Dec 2026) ----------
+   Cream #FAF5EC / black, same language as the guest reel UI and owner
+   dashboard. Header wraps instead of crowding: brand + language first,
+   logout/conn next, staff tabs on their own scrollable row. */
+body { background: #FAF5EC; }
+.topbar { background: #141210; box-shadow: 0 6px 22px rgba(20,18,16,.28); }
+.brand-mark { background: #FAF5EC; color: #141210; box-shadow: none; }
+.brand .dot { color: #f06428; }
+.topbar-inner { flex-wrap: wrap; row-gap: 8px; }
+.topbar-inner .brand { order: 1; }
+.topbar-inner .tt-lang-switch { order: 2; margin-left: auto; }
+.topbar-inner .spacer { display: none; }
+.topbar-inner #conn { order: 3; }
+.topbar-inner #who { order: 4; }
+.topbar-inner #logout { order: 5; margin-left: auto; }
+.topbar-inner #tabs { order: 6; }
+.topbar-inner > a.btn { order: 3; }
+.topbar-inner > a.btn + a.btn { order: 4; }
+@media (max-width: 640px) {
+  .topbar-inner #logout { margin-left: 0; }
+  .topbar-inner #conn { margin-left: auto; }
+  .topbar-inner > a.btn { white-space: nowrap; }
+}
+/* primary actions black like guest/owner; green stays for success */
+.btn { background: #141210; box-shadow: 0 10px 22px rgba(20,18,16,.24); }
+.btn:hover { background: #2a2521; }
+.btn.secondary { background: #fff; box-shadow: none; }
+.btn.secondary:hover { background: #f4ecdb; }
+.btn.ghost { background: transparent; box-shadow: none; }
+.btn.ghost:hover { background: rgba(255,255,255,.12); }
+.btn.success { background: linear-gradient(135deg,#22a04b,#177a38); }
+.btn.danger-solid { background: #c0392b; box-shadow: none; }
+.btn:disabled { cursor: default; transform: none; }
+.tab.active { background: #FAF5EC; color: #141210; border-color: #FAF5EC; }
+.tab .count { background: #f06428; }
+/* 44px tap targets everywhere staff tap */
+.price-edit input { min-height: 44px; }
+.stepper button { width: 44px; height: 44px; }
+.icon-btn { width: 44px; height: 44px; }
+.app-banner .dismiss { min-width: 44px; min-height: 44px; margin: -8px -8px -8px 0; }
+.cancel-reason { min-height: 54px; }
+input[type="date"], .field input, .field select, .field textarea { min-height: 50px; }
+body.tt-scroll-lock { overflow: hidden; }
+/* visible keyboard / switch-control focus on every surface */
+button:focus-visible, a:focus-visible, input:focus-visible,
+select:focus-visible, textarea:focus-visible, .table-card:focus-visible,
+.tab:focus-visible {
+  outline: 3px solid rgba(240,100,40,.65); outline-offset: 2px;
+}
+.field input:focus, .field select:focus, .field textarea:focus,
+.menu-tools input[type="search"]:focus, .pin-box input:focus {
+  outline: none; border-color: #141210; box-shadow: 0 0 0 3px rgba(20,18,16,.14);
+}
+.toast { cursor: pointer; border-radius: 999px; font-weight: 650; }
+/* empty states get a clear next step, not a dead end */
+.empty .btn { margin-top: 14px; }
+
+/* Batch C header compaction: logout shares the tab row (sticky header
+   stays two rows on a phone, not three). */
+.topbar-inner #tabs { order: 5; flex: 1 1 calc(100% - 112px); min-width: 0; }
+.topbar-inner #logout { order: 6; margin-left: 0; flex: none; }
+@media (max-width: 640px) {
+  .topbar-inner #conn { margin-left: 0; }
+}

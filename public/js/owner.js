@@ -13,11 +13,16 @@
   let token = localStorage.getItem('tt_owner_token') || '';
 
   function toast(message, isError = false) {
+    const box = $('o-toasts');
+    box.setAttribute('aria-live', 'polite');
+    while (box.children.length >= 3) box.firstChild.remove();
     const el = document.createElement('div');
     el.className = 'o-toast' + (isError ? ' error' : '');
+    el.setAttribute('role', isError ? 'alert' : 'status');
     el.textContent = message;
-    $('o-toasts').appendChild(el);
-    setTimeout(() => el.remove(), 4200);
+    el.addEventListener('click', () => el.remove());
+    box.appendChild(el);
+    setTimeout(() => el.remove(), isError ? 6000 : 3600);
   }
 
   async function api(path, options = {}) {
@@ -64,7 +69,14 @@
           </form>
         </div>
       </div>`;
-    const close = () => { slot.innerHTML = ''; };
+    document.body.classList.add('tt-scroll-lock');
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    const close = () => {
+      slot.innerHTML = '';
+      document.body.classList.remove('tt-scroll-lock');
+      document.removeEventListener('keydown', onKey);
+    };
+    document.addEventListener('keydown', onKey);
     $('o-form-close').addEventListener('click', close);
     $('o-form-cancel').addEventListener('click', close);
     $('o-form-backdrop').addEventListener('click', (e) => {
@@ -346,6 +358,7 @@
   $('o-login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     $('o-login-submit').disabled = true;
+    $('o-login-submit').textContent = 'Log in ho raha hai…';
     $('o-login-error').classList.add('hidden');
     try {
       const out = await api('/owner/api/auth/login', {
@@ -360,6 +373,7 @@
       showLogin(err.message);
     } finally {
       $('o-login-submit').disabled = false;
+      $('o-login-submit').textContent = 'Log in';
     }
   });
 

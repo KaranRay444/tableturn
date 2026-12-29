@@ -202,6 +202,11 @@
     closeBtn.innerHTML = ICONS.close;
     closeBtn.addEventListener('click', close);
     overlay.appendChild(closeBtn);
+    // Tap outside the receipt (backdrop) closes, back to where you were.
+    overlay.addEventListener('click', function (e) {
+      if (e.target === overlay || e.target.classList.contains('ttr-scroll')
+        || e.target.classList.contains('ttr-inner')) close();
+    });
 
     var scroll = el('div', 'ttr-scroll');
     var inner = el('div', 'ttr-inner');

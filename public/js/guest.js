@@ -80,6 +80,11 @@
   function itemImg(item) {
     return item?.imageUrl || TT.dishImg(item);
   }
+  // Photo fail (offline / dead URL) must never show a broken-image icon:
+  // every dish photo falls back to the local illustration.
+  function imgFallback(item) {
+    return `onerror="this.onerror=null;this.src='${TT.dishImg(item)}'"`;
+  }
   function cartCount() {
     return [...cart.values()].reduce((n, line) => n + line.quantity, 0);
   }
@@ -115,9 +120,15 @@
     render();
   }
 
+  let initialViewApplied = false;
   function render() {
     $('loading').classList.add('hidden');
     $('content').classList.remove('hidden');
+    document.querySelectorAll('.g-nav-btn').forEach((btn) => { btn.disabled = false; });
+    if (!initialViewApplied) {
+      initialViewApplied = true;
+      setView(viewFromHash(), false);
+    }
     const name = state.restaurant?.name || 'Restaurant';
     $('restaurant-name').textContent = name;
     $('restaurant-avatar').textContent = (name.trim()[0] || 'R').toUpperCase();
@@ -137,17 +148,38 @@
     maybeShowReceipt();
   }
 
-  /* ---------------- views / nav ---------------- */
-  function setView(view) {
+  /* ---------------- views / nav ----------------
+     Hash routing (#menu/#bag/#orders): refresh keeps the view, browser
+     back walks views instead of leaving the table page, and the item
+     sheet is a history entry so back closes it first. */
+  const VIEWS = ['menu', 'bag', 'orders'];
+  function viewFromHash() {
+    const h = location.hash.replace('#', '');
+    return VIEWS.includes(h) ? h : 'menu';
+  }
+  function setView(view, push = true) {
+    if (!VIEWS.includes(view)) view = 'menu';
     currentView = view;
-    for (const v of ['menu', 'bag', 'orders']) {
+    for (const v of VIEWS) {
       $(`view-${v}`).classList.toggle('hidden', v !== view);
     }
-    document.querySelectorAll('.g-nav-btn').forEach((btn) =>
-      btn.classList.toggle('active', btn.dataset.nav === view));
+    document.querySelectorAll('.g-nav-btn').forEach((btn) => {
+      const active = btn.dataset.nav === view;
+      btn.classList.toggle('active', active);
+      if (active) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    });
+    if (push && location.hash !== `#${view}`) {
+      history.pushState({ ttView: view }, '', `#${view}`);
+    }
     window.scrollTo({ top: 0, behavior: reducedMotion ? 'auto' : 'smooth' });
     if (view === 'bag') renderBag();
+    renderNav();
   }
+  window.addEventListener('popstate', () => {
+    if (sheet) { closeSheet(true); return; }
+    setView(viewFromHash(), false);
+  });
 
   function renderNav() {
     const count = cartCount();
@@ -515,7 +547,9 @@
     if (!orders.length) {
       slot.innerHTML = receiptData() ? '' : `<div class="g-empty">
         <strong>Abhi koi order nahi</strong>
-        Menu se kuchh delicious chuno — order yahin live dikhega.</div>`;
+        Menu se kuchh delicious chuno — order yahin live dikhega.
+        <div><button type="button" class="g-btn" id="orders-to-menu">Menu dekho</button></div></div>`;
+      $('orders-to-menu')?.addEventListener('click', () => setView('menu'));
       return;
     }
     slot.innerHTML = orders
@@ -571,14 +605,21 @@
     return parts.join(' · ');
   }
 
+  let catSignature = '';
   function renderCategories() {
     const cats = [...new Set(state.menu.map((m) => m.category))];
+    // Poll refresh must not rebuild tiles (image flicker / lost focus)
+    // when nothing visible changed.
+    const sig = cats.join('|') + '#' + activeCategory + '#' +
+      cats.map((c) => itemImg(state.menu.find((m) => m.category === c))).join('|');
+    if (sig === catSignature && $('cat-bar').children.length) return;
+    catSignature = sig;
     if (activeCategory !== 'All' && !cats.includes(activeCategory)) activeCategory = 'All';
     const tile = (cat) => {
       const rep = state.menu.find((m) => m.category === cat);
       const visual = cat === 'All'
         ? GRID_SVG
-        : `<img src="${TT.esc(itemImg(rep))}" alt="" loading="lazy" />`;
+        : `<img src="${TT.esc(itemImg(rep))}" alt="" loading="lazy" ${imgFallback(rep)} />`;
       return `<button type="button" class="g-cat-tile${activeCategory === cat ? ' active' : ''}"
           data-cat="${TT.esc(cat)}" aria-pressed="${activeCategory === cat}">
           <span class="g-cat-visual">${visual}</span>${TT.esc(cat)}</button>`;
@@ -593,12 +634,32 @@
       }));
   }
 
+  let menuSignature = '';
   function renderMenu() {
     const items = visibleMenu();
     const slot = $('menu-slot');
+    // Skip the rebuild on poll/socket refresh when the visible grid is
+    // identical — keeps scroll, focus and loaded photos stable.
+    const sig = [activeCategory, searchQuery, vegOnly,
+      items.map((i) => `${i.id}:${i.pricePaise}:${itemImg(i)}:${cart.get(i.id)?.quantity || 0}:${favourites.has(i.id) ? 1 : 0}`).join('|'),
+    ].join('#');
+    if (sig === menuSignature && slot.children.length) return;
+    menuSignature = sig;
     if (!items.length) {
       slot.innerHTML = `<div class="g-empty"><strong>Kuchh nahi mila</strong>
-        ${vegOnly ? 'Veg filter on hai — ' : ''}Search ya category badal kar dekho.</div>`;
+        ${vegOnly ? 'Veg filter on hai — ' : ''}Search ya category badal kar dekho.
+        <div><button type="button" class="g-btn light" id="clear-search">Search clear karo</button></div></div>`;
+      $('clear-search')?.addEventListener('click', () => {
+        searchQuery = '';
+        $('menu-search').value = '';
+        activeCategory = 'All';
+        vegOnly = false;
+        $('veg-only').checked = false;
+        $('filter-dot').classList.add('hidden');
+        menuAnimated = false;
+        renderCategories();
+        renderMenu();
+      });
       menuAnimated = true;
       return;
     }
@@ -662,12 +723,20 @@
     const item = state.menu.find((m) => m.id === itemId);
     if (!item) return;
     sheet = { itemId, qty: 1, pairs: new Set(), note: '', shownTotal: item.pricePaise };
+    document.body.classList.add('tt-scroll-lock');
+    history.pushState({ ttSheet: itemId }, '', location.hash || '#menu');
     renderSheet();
+    $('sheet-close')?.focus();
   }
 
-  function closeSheet() {
+  function closeSheet(fromPop = false) {
+    if (!sheet) return;
     sheet = null;
     $('sheet-slot').innerHTML = '';
+    document.body.classList.remove('tt-scroll-lock');
+    // Back button already consumed the sheet entry; a tap-close must
+    // pop it so the next back press is not a no-op.
+    if (!fromPop && history.state?.ttSheet) history.back();
   }
 
   function animateSheetTotal() {
@@ -702,7 +771,7 @@
         <div class="g-sheet" role="dialog" aria-modal="true" aria-label="${TT.esc(item.name)}">
           <div class="g-sheet-grab"></div>
           <div class="g-sheet-visual">
-            <img src="${TT.esc(itemImg(item))}" alt="${TT.esc(item.name)}" />
+            <img src="${TT.esc(itemImg(item))}" alt="${TT.esc(item.name)}" ${imgFallback(item)} />
             <button type="button" class="g-sheet-close" id="sheet-close" aria-label="Close">✕</button>
           </div>
           <h2 class="g-sheet-name">${TT.esc(item.name)}</h2>
@@ -723,7 +792,7 @@
             ${pairs.map((p) => `
               <button type="button" class="g-pair-chip${sheet.pairs.has(p.id) ? ' on' : ''}"
                   data-pair="${TT.esc(p.id)}" aria-pressed="${sheet.pairs.has(p.id)}">
-                <img src="${TT.esc(itemImg(p))}" alt="" loading="lazy" />
+                <img src="${TT.esc(itemImg(p))}" alt="" loading="lazy" ${imgFallback(p)} />
                 <span class="g-pair-name">${TT.esc(p.name)}</span>
                 <span class="g-pair-price num">${TT.money(p.pricePaise)}</span>
                 <span class="g-pair-add">${sheet.pairs.has(p.id) ? '✓ Added' : '+ Add'}</span>
@@ -802,7 +871,7 @@
     $('pack-slot').innerHTML = `
       <div class="g-pack-overlay" aria-live="polite">
         <div class="g-pack-stage">
-          <img class="g-pack-dish" src="${TT.esc(itemImg(item))}" alt="" />
+          <img class="g-pack-dish" src="${TT.esc(itemImg(item))}" alt="" ${imgFallback(item)} />
           <svg class="g-pack-box" viewBox="0 0 128 84" aria-hidden="true">
             <g class="g-pack-lid"><rect x="14" y="22" width="100" height="13" rx="6" fill="#141210"/></g>
             <path d="M20 38h88l-7 40a8 8 0 0 1-8 7H35a8 8 0 0 1-8-7Z" fill="#f06428"/>
@@ -847,18 +916,20 @@
         ${validLines.map(([id, line]) => {
           const item = byId.get(id);
           return `<div class="g-bag-line">
-            <img class="g-bag-thumb" src="${TT.esc(itemImg(item))}" alt="" loading="lazy" />
+            <img class="g-bag-thumb" src="${TT.esc(itemImg(item))}" alt="" loading="lazy" ${imgFallback(item)} />
             <div class="g-bag-info">
               <div class="g-bag-name">${TT.esc(item.name)}</div>
               <div class="g-bag-unit num">${TT.money(item.pricePaise)} × ${line.quantity} = <strong>${TT.money(item.pricePaise * line.quantity)}</strong></div>
-              <input class="g-note-input" data-note="${TT.esc(id)}" maxlength="200"
-                placeholder="Note for the kitchen (optional)" value="${TT.esc(line.note)}" />
             </div>
             <span class="g-stepper light">
               <button type="button" data-dec="${TT.esc(id)}" aria-label="Remove one ${TT.esc(item.name)}">−</button>
               <span class="g-qty num">${line.quantity}</span>
               <button type="button" data-inc="${TT.esc(id)}" aria-label="Add one ${TT.esc(item.name)}">+</button>
             </span>
+            <div class="g-bag-note-row">
+              <input class="g-note-input" data-note="${TT.esc(id)}" maxlength="200"
+                placeholder="Note for the kitchen (optional)" value="${TT.esc(line.note)}" />
+            </div>
           </div>`;
         }).join('')}
         <div class="g-row" style="margin-top:8px"><span>Subtotal</span><span class="num">${TT.money(cartTotalPaise())}</span></div>
@@ -946,6 +1017,9 @@
   $('bag-btn').addEventListener('click', () => setView('bag'));
   $('bell-btn').addEventListener('click', async () => {
     // Bell = call waiter (rate-limited server-side, staff get a live toast).
+    const bell = $('bell-btn');
+    if (bell.disabled) return;
+    bell.disabled = true;
     try {
       await TT.api(`/guest/${encodeURIComponent(qrToken)}/call-waiter`, {
         method: 'POST',
@@ -955,6 +1029,9 @@
       TT.toast('Waiter ko bula liya — wo table par aa raha hai');
     } catch (err) {
       TT.toast(err.message, true);
+    } finally {
+      // Short cooldown so an impatient double-tap is one call, not two.
+      setTimeout(() => { bell.disabled = false; }, 3000);
     }
   });
   document.querySelectorAll('.g-nav-btn').forEach((btn) =>
@@ -986,7 +1063,13 @@
     if (state) renderMenu();
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && sheet) closeSheet();
+    if (e.key !== 'Escape') return;
+    if (sheet) closeSheet();
+    const pop = $('filter-pop');
+    if (!pop.classList.contains('hidden')) {
+      pop.classList.add('hidden');
+      $('filter-btn').setAttribute('aria-expanded', 'false');
+    }
   });
 
   /* ---------------- socket + polling ---------------- */
@@ -1040,12 +1123,19 @@
     });
   }
 
+  function showFatal(title, message, retry) {
+    $('loading').classList.add('hidden');
+    document.querySelector('.g-bottom-nav')?.classList.add('hidden');
+    $('fatal').classList.remove('hidden');
+    $('fatal').innerHTML = `<div class="g-empty"><strong>${TT.esc(title)}</strong>${TT.esc(message)}
+      ${retry ? '<div><button type="button" class="g-btn" id="fatal-retry">Dobara try karo</button></div>' : ''}</div>`;
+    $('fatal-retry')?.addEventListener('click', () => location.reload());
+  }
+
   (async () => {
     if (!qrToken) {
-      $('loading').classList.add('hidden');
-      $('fatal').classList.remove('hidden');
-      $('fatal').innerHTML =
-        '<div class="g-empty"><strong>Table code missing hai</strong>Please scan the QR code on your table again.</div>';
+      showFatal('Table code missing hai',
+        'Please scan the QR code on your table again, ya staff se bolo.', false);
       return;
     }
     try {
@@ -1053,13 +1143,11 @@
       connectSocket();
       setInterval(() => refresh().catch(() => {}), 20000);
     } catch (err) {
-      $('loading').classList.add('hidden');
-      $('fatal').classList.remove('hidden');
-      $('fatal').innerHTML = `<div class="g-empty"><strong>Menu load nahi hua</strong>${TT.esc(
+      showFatal('Menu load nahi hua',
         err.status === 404
           ? 'We could not find this table. Please scan the QR code on your table again.'
           : 'Something went wrong loading the menu. Please try again.',
-      )}</div>`;
+        err.status !== 404);
     }
   })();
 })();

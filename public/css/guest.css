@@ -197,7 +197,7 @@ body.guest-page .bottom-nav {
 .g-price { font-size: 16px; font-weight: 800; }
 .g-card-marks { display: inline-flex; align-items: center; gap: 8px; }
 .g-heart {
-  width: 38px; height: 38px; min-height: 38px; border: 0; border-radius: 50%;
+  width: 44px; height: 44px; min-height: 44px; margin: -6px -8px -6px 0; border: 0; border-radius: 50%;
   background: transparent; color: #c9c0ae; display: grid; place-items: center; padding: 0;
 }
 .g-heart svg { width: 21px; height: 21px; }
@@ -264,7 +264,7 @@ body.guest-page .bottom-nav {
   border-radius: 999px; padding: 4px; flex: 0 0 auto; align-self: flex-start;
 }
 .g-stepper button {
-  width: 34px; height: 34px; min-height: 34px; border: 0; border-radius: 50%;
+  width: 44px; height: 44px; min-height: 44px; border: 0; border-radius: 50%;
   background: transparent; color: #fff; font-size: 19px; font-weight: 700;
   display: grid; place-items: center; line-height: 1;
 }
@@ -298,6 +298,7 @@ body.guest-page .bottom-nav {
 .g-chip.ready, .g-chip.paid { background: #e3f4e8; color: #14532a; }
 .g-chip.billed { background: #efe6f7; color: #5b3a8c; }
 .g-chip.cancelled { background: #fde8e4; color: #8f2418; }
+.g-chip.served { background: #ece5d5; color: #5d564b; }
 .g-verify-note {
   background: #fff3da; color: #6d4a00; border-radius: 14px;
   padding: 12px 14px; font-size: 13.5px; line-height: 1.5; margin-top: 12px;
@@ -373,7 +374,7 @@ body.guest-page .bottom-nav {
 @keyframes g-visual-pop { from { transform: scale(.88); opacity: 0; } to { transform: scale(1); opacity: 1; } }
 .g-sheet-visual img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .g-sheet-close {
-  position: absolute; top: 12px; right: 12px; width: 40px; height: 40px; min-height: 40px;
+  position: absolute; top: 12px; right: 12px; width: 44px; height: 44px; min-height: 44px;
   border: 0; border-radius: 50%; background: rgba(255,255,255,.94); color: #141210;
   font-size: 19px; font-weight: 700; display: grid; place-items: center;
   box-shadow: 0 8px 20px rgba(0,0,0,.18);
@@ -528,3 +529,31 @@ body.guest-page .toast.error { background: #b3352b; }
 }
 @keyframes g-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .g-claim-spinner { animation: none; } }
+
+/* ---------- Batch C final polish (29 Dec 2026) ---------- */
+body.guest-page .g-search:focus-within {
+  box-shadow: 0 0 0 3px rgba(20,18,16,.22), 0 10px 26px rgba(120,95,55,.08);
+}
+body.guest-page button:focus-visible,
+body.guest-page .g-card:focus-visible,
+body.guest-page input:focus-visible {
+  outline: 3px solid rgba(20,18,16,.45); outline-offset: 2px;
+}
+body.guest-page .g-note-input:focus,
+body.guest-page .g-utr-input:focus,
+body.guest-page .g-pin-box input:focus {
+  border-color: #141210; box-shadow: 0 0 0 3px rgba(20,18,16,.14);
+}
+body.guest-page .g-btn:disabled { cursor: default; transform: none; }
+body.guest-page .g-icon-btn:disabled { opacity: .45; }
+body.guest-page .g-nav-btn:disabled { opacity: .55; }
+body.guest-page.tt-scroll-lock { overflow: hidden; }
+/* bag note gets its own full-width row — never squeezed beside the stepper */
+.g-bag-line { flex-wrap: wrap; }
+.g-bag-note-row { flex: 1 1 100%; }
+.g-bag-note-row .g-note-input { margin-top: 2px; min-height: 48px; }
+.g-empty .g-btn { margin-top: 16px; min-height: 50px; }
+.g-pay-method { min-height: 58px; }
+.g-cat-tile { min-height: 104px; }
+.g-pair-chip .g-pair-add { min-height: 26px; display: inline-flex; align-items: center; }
+body.guest-page .toast { cursor: pointer; }

@@ -65,11 +65,22 @@ const TT = (() => {
       box.id = 'toasts';
       document.body.appendChild(box);
     }
+    box.setAttribute('aria-live', 'polite');
+    // Same event can arrive via socket + the action that caused it —
+    // never show two near-identical toasts stacked.
+    const dupe = [...box.children].some((n) =>
+      n.textContent.slice(0, 22) === String(message).slice(0, 22));
+    if (dupe) return;
+    // Cap the stack so a burst of live events never buries the screen;
+    // tap a toast to dismiss it early. Errors stay a little longer.
+    while (box.children.length >= 3) box.firstChild.remove();
     const el = document.createElement('div');
     el.className = 'toast' + (isError ? ' error' : '');
+    el.setAttribute('role', isError ? 'alert' : 'status');
     el.textContent = message;
+    el.addEventListener('click', () => el.remove());
     box.appendChild(el);
-    setTimeout(() => el.remove(), 4200);
+    setTimeout(() => el.remove(), isError ? 6000 : 3600);
   }
 
   /** "4 min" / "1 h 05 min" since an ISO timestamp. */
@@ -161,14 +172,5 @@ const TT = (() => {
     return `/img/${CAT_IMG[item?.category] || 'paneer-butter-masala'}.svg`;
   }
 
-  /* Stable pseudo-rating per dish (4.2–4.9) so cards feel alive
-     without inventing review data on the server. */
-  function dishRating(item) {
-    const s = String(item?.name || 'dish');
-    let h = 0;
-    for (let i = 0; i < s.length; i += 1) h = (h * 31 + s.charCodeAt(i)) >>> 0;
-    return (4.2 + (h % 8) / 10).toFixed(1);
-  }
-
-  return { money, esc, api, toast, beep, elapsed, orderTotalPaise, statusChip, openRazorpayCheckout, STATUS_LABEL, dishImg, dishRating };
+  return { money, esc, api, toast, beep, elapsed, orderTotalPaise, statusChip, openRazorpayCheckout, STATUS_LABEL, dishImg };
 })();
