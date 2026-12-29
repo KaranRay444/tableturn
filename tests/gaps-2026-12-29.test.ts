@@ -106,9 +106,11 @@ describe('multiple orders: same table, kitchen, concurrent', () => {
     expect(dup.body.duplicate).toBe(true);
     expect(dup.body.order.id).toBe(o1.body.order.id);
 
-    // Dusra phone bina approval order nahi kar sakta (session lock).
+    // Dusra phone block nahi hota — order staff confirmation pending hota
+    // hai, kitchen me tab tak nahi jaata (dubara-order algorithm).
     const other = await placeOrder(qr, 'device-multi-2', [{ menuItemId: a.id, quantity: 1 }]);
-    expect(other.status).toBe(403);
+    expect(other.status).toBe(202);
+    expect(other.body.status).toBe('pending_confirmation');
 
     // Har order alag status: o1 served, o2 preparing, o3 placed.
     const advance = async (id: string, status: string, token = kitchenToken) =>
@@ -144,7 +146,7 @@ describe('multiple orders: same table, kitchen, concurrent', () => {
     const billRes = await request(app)
       .post(`/staff/sessions/${session!.id}/bill`).set(auth(cashierToken)).send({});
     expect(billRes.status).toBe(201);
-    const expectedSubtotal = a.pricePaise + b.pricePaise * 2 + c.pricePaise;
+    const expectedSubtotal = a.pricePaise + b.pricePaise * 2 + (c.variants?.[0]?.pricePaise ?? c.pricePaise);
     expect(billRes.body.bill.subtotalPaise).toBe(expectedSubtotal);
 
     // Unpaid bill ke baad naya order blocked.
@@ -455,9 +457,11 @@ describe('demo reset (owner only, isolation)', () => {
     // Asli restaurant me data daalo.
     const realTable = (await store.listTables(realId))[0];
     const realItem = (await store.listMenu(realId))[0];
-    const { session } = await store.placeGuestOrder(realTable, [
+    const placedOrder = await store.placeGuestOrder(realTable, [
       { menuItemId: realItem.id, name: realItem.name, pricePaise: 10000, quantity: 1, note: null },
     ]);
+  if (placedOrder.kind !== 'order') throw new Error('expected direct order');
+  const { session, order } = placedOrder;
     const realBill = await store.createBill(session, 500);
     await store.markBillPaid(realBill.id, 'cash', null);
     const realTablesBefore = (await store.listTables(realId)).length;
@@ -475,7 +479,7 @@ describe('demo reset (owner only, isolation)', () => {
       .set(auth(ownerToken)).send({ confirm: 'RESET' });
     expect(res.status).toBe(200);
     expect(res.body.cleared.orders).toBeGreaterThan(0);
-    expect(res.body.menuItems).toBe(14);
+    expect(res.body.menuItems).toBe(15);
     expect(res.body.tables).toBe(6);
     expect(res.body.staff).toBe(4);
 
@@ -502,14 +506,14 @@ describe('UI strings present (printer test, SMS steps, reset, split, printing)',
     const settings = readFileSync(join(pub, 'js/settings.js'), 'utf8');
     for (const s of ['Printer test 58mm', 'Printer test 80mm', 'TEST PRINT',
       '₹1 test', 'Last match status', 'Printing settings', 'Reprint ka reason do',
-      'Sabse purana order', 'Bill split — 2 hisse', 'Ek saath kai table',
+      'Sabse purana order', 'Bill split — hisse', 'Ek saath kai table',
       'Guide PDF download karo']) {
       expect(staff, s).toContain(s);
     }
     for (const s of ['Demo data reset karo', 'RESET type karo', 'Guide PDF download karo']) {
       expect(owner, s).toContain(s);
     }
-    for (const s of ['Aur order karo', 'Bill split — 2 hisse', 'Tumhare orders']) {
+    for (const s of ['Aur order karo', 'Bill split — hisse', 'Tumhare orders']) {
       expect(guest, s).toContain(s);
     }
     expect(settings).toContain('data-guide-download');

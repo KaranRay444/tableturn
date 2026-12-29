@@ -101,12 +101,12 @@ describe('floor state on GET /staff/tables', () => {
 });
 
 describe('menu availability toggle', () => {
-  it('is admin-only and hides the item from guests', async () => {
-    const waiterTries = await request(app)
+  it('waiter/kitchen/malik sold-out toggle kar sakte hain, guest ko sold-out dikhta hai (P0)', async () => {
+    const cashierTries = await request(app)
       .patch(`/staff/menu/${menuItemId}/availability`)
-      .set('Authorization', `Bearer ${tokens.waiter}`)
+      .set('Authorization', `Bearer ${tokens.cashier}`)
       .send({ isAvailable: false });
-    expect(waiterTries.status).toBe(403);
+    expect(cashierTries.status).toBe(403);
 
     const off = await request(app)
       .patch(`/staff/menu/${menuItemId}/availability`)
@@ -116,7 +116,9 @@ describe('menu availability toggle', () => {
     expect(off.body.item.isAvailable).toBe(false);
 
     const guest = await request(app).get(`/guest/${qrToken}`);
-    expect(guest.body.menu.some((m: any) => m.id === menuItemId)).toBe(false);
+    const soldOut = guest.body.menu.find((m: any) => m.id === menuItemId);
+    expect(soldOut).toBeTruthy();
+    expect(soldOut.isAvailable).toBe(false);
 
     const orderHidden = await request(app)
       .post(`/guest/${qrToken}/orders`)

@@ -144,12 +144,15 @@ describe('guest bill request after served', () => {
     expect(guest.body.bill.id).toBe(asked.body.bill.id);
     expect(guest.body.payment.methods).toContain('cash');
 
-    // New order blocked while bill unpaid, waiter confirms cash, table frees.
+    // Bill ke baad naya order block nahi — staff confirm + bill clear tak
+    // hold (dubara-order algorithm). Order abhi banta nahi.
     const blocked = await request(app)
       .post(`/guest/${qrTokens[0]}/orders`)
       .set('x-device-token', device)
       .send({ items: [{ menuItemId, quantity: 1 }], deviceToken: device, clientOrderId: 'bill-req-blocked-1' });
-    expect(blocked.status).toBe(409);
+    expect(blocked.status).toBe(202);
+    expect(blocked.body.request.reason).toBe('bill_pending');
+    expect(blocked.body.order).toBeUndefined();
 
     const paid = await request(app)
       .post(`/staff/bills/${asked.body.bill.id}/pay`)

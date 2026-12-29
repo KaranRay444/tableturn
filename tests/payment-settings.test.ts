@@ -110,6 +110,7 @@ describe('UPI domain', () => {
       name: 'X',
       gstRateBps: 500,
       pinModeEnabled: false,
+      sessionConfirmMode: 'confirm',
       isActive: true,
       planStatus: 'trial',
       upiId: null,
@@ -135,6 +136,9 @@ describe('UPI domain', () => {
       maxActiveOrdersPerTable: 10, minOrderAmountPaise: null,
       lastSmsAt: null,
       lastSmsStatus: null,
+      fssai: null, packagingChargePaise: 0, roundOffEnabled: false,
+      discountStaffLimitPercent: 10, serviceChargeEnabled: false,
+      nextBillSeq: 1, tokenSeqDate: null, tokenSeq: 0,
       createdAt: new Date(),
     };
     const view = await guestPaymentView(base, 10000, 'T1');

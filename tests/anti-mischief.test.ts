@@ -6,10 +6,10 @@ import { seedDemo } from '../src/seed';
 import { MemoryStore } from '../src/store/memory';
 
 /**
- * Anti-mischief: someone at another table scans this table's QR and tries
- * to place a fake order. Layered fix under test: session device lock,
- * staff "Allow new device", optional Table PIN, per-device rate limit,
- * idempotent duplicate guard, staff kick/close, first-order verify flag.
+ * Anti-mischief + dubara-order algorithm (29 Dec 2026): pehla device
+ * primary, wahi device repeat bina rukawat; dusra device block nahi —
+ * order staff confirmation pending hota hai (Allow/Reject). Strict/open
+ * modes, optional Table PIN, rate limit, staff kick, first-order verify.
  */
 
 const config: Config = { ...loadConfig({}), jwtSecret: 'test-secret' };
@@ -43,7 +43,7 @@ describe('session device lock', () => {
     ctx = await makeApp();
   });
 
-  it('first device binds; a different device cannot order or see the bill', async () => {
+  it('first device primary; dusra device pending confirmation me jaata hai, bill nahi dikhta', async () => {
     const table = await ctx.freshTable();
     const first = await ctx.order(table.qrToken, 'device-genuine-1');
     expect(first.status).toBe(201);
@@ -54,8 +54,10 @@ describe('session device lock', () => {
     expect(first.body.session.pin).toBeUndefined();
 
     const mischief = await ctx.order(table.qrToken, 'device-mischief-1');
-    expect(mischief.status).toBe(403);
-    expect(mischief.body.error.code).toBe('TABLE_OCCUPIED');
+    expect(mischief.status).toBe(202);
+    expect(mischief.body.status).toBe('pending_confirmation');
+    expect(mischief.body.request.status).toBe('pending');
+    expect(mischief.body.order).toBeUndefined();
 
     // No device token at all cannot hijack a bound session either.
     const anonymous = await request(ctx.app)
@@ -69,8 +71,10 @@ describe('session device lock', () => {
       .get(`/guest/${table.qrToken}`)
       .set('x-device-token', 'device-mischief-1');
     expect(view.body.tableOccupied).toBe(true);
+    expect(view.body.tableState).toBe('occupied');
+    expect(view.body.deviceState).toBe('pending');
     expect(view.body.deviceApproved).toBe(false);
-    expect(view.body.canOrder).toBe(false);
+    expect(view.body.canOrder).toBe(true);
     expect(view.body.orders).toEqual([]);
     expect(view.body.bill).toBeNull();
 
@@ -81,27 +85,31 @@ describe('session device lock', () => {
     expect(second.body.session.id).toBe(first.body.session.id);
   });
 
-  it('staff "Allow new device" approves the waiting phone', async () => {
+  it('staff Allow karte hi pending order session me jud jaata hai', async () => {
     const table = await ctx.freshTable();
     await ctx.order(table.qrToken, 'device-owner-22');
-    const blocked = await ctx.order(table.qrToken, 'device-family-22');
-    expect(blocked.status).toBe(403);
+    const pending = await ctx.order(table.qrToken, 'device-family-22');
+    expect(pending.status).toBe(202);
 
     const tables = await request(ctx.app)
       .get('/staff/tables')
       .set('Authorization', `Bearer ${ctx.tokens.waiter}`);
     const row = tables.body.tables.find((t: any) => t.id === table.id);
     expect(row.session.pendingDeviceCount).toBe(1);
-    expect(row.session.deviceCount).toBe(1);
+    const mine = tables.body.pendingOrderRequests.filter((r: any) => r.tableId === table.id);
+    expect(mine).toHaveLength(1);
+    expect(mine[0].tableLabel).toBe(table.label);
 
     const allowed = await request(ctx.app)
-      .post(`/staff/sessions/${row.session.id}/allow-device`)
+      .post(`/staff/order-requests/${pending.body.request.id}/allow`)
       .set('Authorization', `Bearer ${ctx.tokens.waiter}`)
       .send({});
     expect(allowed.status).toBe(200);
-    expect(allowed.body.session.pendingDeviceCount).toBe(0);
+    expect(allowed.body.request.status).toBe('approved');
+    expect(allowed.body.order.id).toBeTruthy();
     expect(allowed.body.session.deviceCount).toBe(2);
 
+    // Ab family device bhi primary ki tarah repeat order kar sakta hai.
     const joined = await ctx.order(table.qrToken, 'device-family-22');
     expect(joined.status).toBe(201);
   });

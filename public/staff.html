@@ -51,6 +51,18 @@
         </div>
         <button class="btn block" type="submit" id="login-submit">Log in</button>
       </form>
+      <form id="pin-login-form" style="margin-top:18px;border-top:1px dashed #e3d9c8;padding-top:16px">
+        <div class="small muted" style="margin-bottom:10px"><strong>PIN se fast login</strong> — malik ne PIN diya hai to email + 4-digit PIN se turant ghuso (shared device ke liye).</div>
+        <div class="field">
+          <label for="pin-email">Email</label>
+          <input id="pin-email" type="email" autocomplete="username" />
+        </div>
+        <div class="field">
+          <label for="pin-code">4-digit PIN</label>
+          <input id="pin-code" inputmode="numeric" autocomplete="one-time-code" maxlength="4" pattern="[0-9]{4}" placeholder="• • • •" />
+        </div>
+        <button class="btn secondary block" type="submit" id="pin-login-submit">PIN se login karo</button>
+      </form>
       <div class="demo-logins hidden" id="demo-logins">
         <div class="small muted">Demo logins (password <strong>demo1234</strong>)</div>
         <div class="row" id="demo-buttons"></div>

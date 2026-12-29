@@ -1,5 +1,5 @@
 import { createHash, randomInt, timingSafeEqual } from 'crypto';
-import type { Order, TableSession } from './types';
+import type { Order, PendingOrderRequest, SessionConfirmMode, TableSession } from './types';
 
 /**
  * Anti-mischief table-session access rules, shared by both stores and the
@@ -7,8 +7,11 @@ import type { Order, TableSession } from './types';
  *
  * The problem: anyone can photograph/scan another table's QR and place a
  * fake order on that table. The layered fix:
- *  1. Session lock — the first guest device to order binds to the session;
- *     a different device is refused until staff approve it.
+ *  1. Session lock — the first guest device to order binds to the session
+ *     (primary). A different device is NOT hard-blocked by default: in
+ *     'confirm' mode its order becomes a pending request and staff tap
+ *     Allow/Reject on the floor card (Karan, 29 Dec 2026). 'strict'
+ *     restores the old block, 'open' lets any device order.
  *  2. First-order verify — the session's first order is flagged so the
  *     kitchen/waiter glances at the table before Accept fires it.
  *  3. Optional Table PIN — staff open the table, guest enters the PIN once.
@@ -35,7 +38,8 @@ export type AccessDecision =
   | 'allow' // device already bound (or join window open) — order freely
   | 'claim' // session exists but no device bound yet — bind this device
   | 'join-with-pin' // correct PIN — bind this device
-  | 'occupied' // different device, staff approval needed
+  | 'occupied' // strict mode: different device blocked
+  | 'confirm' // confirm mode: order staff confirmation ke liye pending hoga
   | 'pin-required' // PIN mode on, no PIN supplied
   | 'pin-invalid' // PIN mode on, wrong PIN
   | 'not-open' // PIN mode on and staff have not opened the table yet
@@ -44,6 +48,7 @@ export type AccessDecision =
 export interface AccessInput {
   session: TableSession | null;
   pinModeEnabled: boolean;
+  sessionConfirmMode?: SessionConfirmMode;
   /** Hash of the requesting device token, null when none was sent. */
   deviceTokenHash: string | null;
   pin?: string;
@@ -52,10 +57,16 @@ export interface AccessInput {
 
 export function decideGuestAccess(input: AccessInput): AccessDecision {
   const { session, pinModeEnabled, deviceTokenHash, pin } = input;
+  const mode = input.sessionConfirmMode ?? 'confirm';
   const now = input.now ?? new Date();
 
   if (!session) return pinModeEnabled ? 'not-open' : 'create';
-  if (session.status === 'billed') return 'billed';
+  if (session.status === 'billed') {
+    // Bill ban chuka hai: naya order purane bill clear tak hold rahega.
+    // Confirm/open me request banti hai, strict me seedha mana.
+    if (!deviceTokenHash) return 'billed';
+    return mode === 'strict' ? 'billed' : 'confirm';
+  }
   if (session.status === 'closed') return pinModeEnabled ? 'not-open' : 'create';
 
   const bound = session.deviceTokenHashes;
@@ -72,10 +83,13 @@ export function decideGuestAccess(input: AccessInput): AccessDecision {
   }
 
   // PIN mode off: first device claims an unbound session (staff-opened or
-  // legacy). Once bound, any other device needs staff approval. A request
-  // with no device token at all can never hijack a bound session.
+  // legacy). Once bound, a different device follows the malik mode.
+  // A request with no device token at all can never hijack a bound session.
   if (!bound.length) return 'claim';
-  return 'occupied';
+  if (!deviceTokenHash) return 'occupied';
+  if (mode === 'open') return 'allow';
+  if (mode === 'strict') return 'occupied';
+  return 'confirm';
 }
 
 /** True when this device may see the session's orders/bill. */
@@ -98,6 +112,8 @@ export function publicSessionForGuest(session: TableSession | null) {
     id: session.id,
     tableId: session.tableId,
     status: session.status,
+    orderType: session.orderType ?? 'dinein',
+    tokenNumber: session.tokenNumber ?? null,
     openedAt: session.openedAt,
     closedAt: session.closedAt,
   };
@@ -110,11 +126,26 @@ export function publicSessionForStaff(session: TableSession | null) {
     restaurantId: session.restaurantId,
     tableId: session.tableId,
     status: session.status,
+    orderType: session.orderType ?? 'dinein',
+    tokenNumber: session.tokenNumber ?? null,
+    guestName: session.guestName ?? null,
+    guestPhone: session.guestPhone ?? null,
     openedAt: session.openedAt,
     closedAt: session.closedAt,
     pin: session.pin,
     deviceCount: session.deviceTokenHashes.length,
     pendingDeviceCount: session.pendingDeviceTokenHashes.length,
     joinWindowUntil: session.joinWindowUntil,
+  };
+}
+
+/** Pending request ka public roop — device hash kabhi bahar nahi. */
+export function publicPendingRequest(request: PendingOrderRequest | null) {
+  if (!request) return null;
+  const { deviceTokenHash: _hidden, ...rest } = request;
+  return {
+    ...rest,
+    /** Approved lekin bill clear ka wait (order abhi nahi bana). */
+    hold: request.status === 'approved' && !request.orderId,
   };
 }

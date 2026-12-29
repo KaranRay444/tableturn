@@ -1,11 +1,16 @@
 import { randomBytes, randomUUID } from 'crypto';
-import { computeBill } from '../domain/billing';
+import { computeAdjustedBill, computeBill } from '../domain/billing';
+import { istDateString } from '../domain/daySummary';
 import { computeDaySummary } from '../domain/daySummary';
 import { KITCHEN_QUEUE_STATUSES } from '../domain/orderState';
 import { decideGuestAccess, generatePin, hashDeviceToken } from '../domain/sessionAccess';
 import type {
+  AuditLogEntry,
   Bill,
+  BillPayment,
   BillSplit,
+  DayClose,
+  GuestCall,
   PrintLog,
   DaySummary,
   DiningTable,
@@ -15,12 +20,13 @@ import type {
   PaymentMethod,
   PaymentRejectReason,
   PaymentSmsEvidence,
+  PendingOrderRequest,
   Restaurant,
   StaffRole,
   StaffUser,
   TableSession,
 } from '../domain/types';
-import type { GuestOrderContext, MenuItemInput, NewOrderItem, RestaurantPatch, Store } from './store';
+import type { BillPatch, GuestOrderContext, MenuItemInput, NewOrderItem, PlaceGuestOrderResult, RestaurantPatch, Store } from './store';
 
 function codedError(code: string, message: string): Error {
   return Object.assign(new Error(message), { code });
@@ -44,6 +50,11 @@ export class MemoryStore implements Store {
   private smsEvidence = new Map<string, PaymentSmsEvidence>();
   private billSplits = new Map<string, BillSplit>();
   private printLogs: PrintLog[] = [];
+  private billPayments: BillPayment[] = [];
+  private guestCalls = new Map<string, GuestCall>();
+  private auditLogs: AuditLogEntry[] = [];
+  private dayCloses: DayClose[] = [];
+  private pendingRequests = new Map<string, PendingOrderRequest>();
   private tableLocks = new Map<string, Promise<unknown>>();
 
   async init(): Promise<void> {}
@@ -65,6 +76,7 @@ export class MemoryStore implements Store {
       name,
       gstRateBps,
       pinModeEnabled: false,
+      sessionConfirmMode: 'confirm',
       isActive: true,
       planStatus,
       upiId: null,
@@ -100,6 +112,14 @@ export class MemoryStore implements Store {
       minOrderAmountPaise: null,
       lastSmsAt: null,
       lastSmsStatus: null,
+      fssai: null,
+      packagingChargePaise: 0,
+      roundOffEnabled: false,
+      discountStaffLimitPercent: 10,
+      serviceChargeEnabled: false,
+      nextBillSeq: 1,
+      tokenSeqDate: null,
+      tokenSeq: 0,
       createdAt: new Date(),
     };
     this.restaurants.set(restaurant.id, restaurant);
@@ -185,6 +205,9 @@ export class MemoryStore implements Store {
       spiceLevel: input.spiceLevel ?? null,
       prepMinutes: input.prepMinutes ?? null,
       imageUrl: input.imageUrl ?? null,
+      dietType: input.dietType ?? (input.isVeg === false ? 'nonveg' : 'veg'),
+      variants: input.variants ?? [],
+      addons: input.addons ?? [],
       isAvailable: true,
       createdAt: new Date(),
     };
@@ -204,6 +227,10 @@ export class MemoryStore implements Store {
     const item = this.menuItems.get(id);
     if (!item) return null;
     Object.assign(item, patch);
+    if (patch.dietType) item.isVeg = patch.dietType === 'veg';
+    else if (patch.isVeg !== undefined && item.dietType !== 'egg') {
+      item.dietType = patch.isVeg ? 'veg' : 'nonveg';
+    }
     return item;
   }
 
@@ -226,6 +253,8 @@ export class MemoryStore implements Store {
       email: email.toLowerCase(),
       passwordHash,
       role,
+      displayName: null,
+      pinHash: null,
       createdAt: new Date(),
     };
     this.staff.set(user.id, user);
@@ -250,6 +279,18 @@ export class MemoryStore implements Store {
 
   async deleteStaff(id: string): Promise<boolean> {
     return this.staff.delete(id);
+  }
+
+  async getStaffById(id: string): Promise<StaffUser | null> {
+    return this.staff.get(id) ?? null;
+  }
+
+  async updateStaffPin(id: string, pinHash: string | null, displayName?: string | null) {
+    const user = this.staff.get(id);
+    if (!user) return null;
+    user.pinHash = pinHash;
+    if (displayName !== undefined) user.displayName = displayName;
+    return user;
   }
 
   async getOpenSession(tableId: string): Promise<TableSession | null> {
@@ -280,6 +321,10 @@ export class MemoryStore implements Store {
       id: randomUUID(),
       restaurantId: table.restaurantId,
       tableId: table.id,
+      orderType: 'dinein',
+      tokenNumber: null,
+      guestName: null,
+      guestPhone: null,
       status: 'open',
       openedAt: new Date(),
       closedAt: null,
@@ -339,9 +384,14 @@ export class MemoryStore implements Store {
         cancelledOrderIds.push(order.id);
       }
     }
-    // Drop an unpaid bill so a kicked fake session never hits revenue.
+    // P0: bill delete kabhi nahi — kicked session ka unpaid bill VOID
+    // mark hota hai (number sequence me rehta hai, revenue me nahi aata).
     const bill = await this.getBillBySession(sessionId);
-    if (bill && bill.status === 'unpaid') this.bills.delete(bill.id);
+    if (bill && bill.status === 'unpaid') {
+      bill.status = 'void';
+      bill.voidReason = 'Session band kiya gaya (staff)';
+      bill.voidAt = new Date();
+    }
     session.status = 'closed';
     session.closedAt = new Date();
     session.pendingDeviceTokenHashes = [];
@@ -349,18 +399,89 @@ export class MemoryStore implements Store {
     return { session, cancelledOrderIds };
   }
 
+/* ---- Dubara-order staff confirmation helpers ---- */
+  private expireStaleRequests(): void {
+    const now = Date.now();
+    for (const r of this.pendingRequests.values()) {
+      if (r.status === 'pending' && r.expiresAt.getTime() < now) {
+        r.status = 'expired';
+        r.updatedAt = new Date();
+        const session = r.sessionId ? this.sessions.get(r.sessionId) : null;
+        if (session) {
+          session.pendingDeviceTokenHashes = session.pendingDeviceTokenHashes.filter(
+            (h) => h !== r.deviceTokenHash,
+          );
+        }
+      }
+    }
+  }
+
+  private activeRequestForTable(tableId: string): PendingOrderRequest | null {
+    this.expireStaleRequests();
+    return [...this.pendingRequests.values()].find(
+      (r) => r.tableId === tableId
+        && (r.status === 'pending' || (r.status === 'approved' && !r.orderId)),
+    ) ?? null;
+  }
+
+  private createOrderRecord(
+    table: DiningTable,
+    session: TableSession,
+    items: NewOrderItem[],
+    deviceTokenHash: string | null,
+    clientOrderId: string | null,
+  ): Order {
+    const prior = [...this.orders.values()].filter((o) => o.sessionId === session.id);
+    const orderId = randomUUID();
+    const now = new Date();
+    const order: Order = {
+      id: orderId,
+      restaurantId: table.restaurantId,
+      sessionId: session.id,
+      tableId: table.id,
+      orderType: 'dinein',
+      tokenNumber: null,
+      status: 'placed',
+      items: items.map((i) => ({
+        id: randomUUID(), orderId, ...i,
+        variantName: i.variantName ?? null, addons: i.addons ?? [],
+      })),
+      isFirstInSession: prior.length === 0,
+      clientOrderId,
+      cancelReason: null,
+      cancelledBy: null,
+      cancelledAt: null,
+      deviceTokenHash,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.orders.set(order.id, order);
+    return order;
+  }
+
+  private assertItemsStillAvailable(items: NewOrderItem[]): void {
+    for (const item of items) {
+      const menuItem = this.menuItems.get(item.menuItemId);
+      if (!menuItem || !menuItem.isAvailable) {
+        throw codedError('ITEM_SOLD_OUT', `${item.name} ab sold out hai — guest ko bata kar request reject karo ya item wapas available karo`);
+      }
+    }
+  }
+
   async placeGuestOrder(
     table: DiningTable,
     items: NewOrderItem[],
     context: GuestOrderContext = {},
-  ): Promise<{ session: TableSession; order: Order; duplicate: boolean }> {
+  ): Promise<PlaceGuestOrderResult> {
     return this.withTableLock(table.id, async () => {
       const restaurant = await this.getRestaurant(table.restaurantId);
+      const mode = restaurant?.sessionConfirmMode ?? 'confirm';
       const deviceTokenHash = context.deviceToken ? hashDeviceToken(context.deviceToken) : null;
       let session = await this.getOpenSession(table.id);
       const decision = decideGuestAccess({
         session,
         pinModeEnabled: restaurant?.pinModeEnabled ?? false,
+        sessionConfirmMode: mode,
         deviceTokenHash,
         pin: context.pin,
       });
@@ -375,15 +496,74 @@ export class MemoryStore implements Store {
         case 'pin-invalid':
           throw codedError('PIN_INVALID', 'Wrong table PIN');
         case 'occupied':
-          // Record the join request so staff see "Allow new device".
-          if (
-            deviceTokenHash &&
-            session &&
-            !session.pendingDeviceTokenHashes.includes(deviceTokenHash)
-          ) {
+          if (deviceTokenHash && session && !session.pendingDeviceTokenHashes.includes(deviceTokenHash)) {
             session.pendingDeviceTokenHashes.push(deviceTokenHash);
           }
           throw codedError('TABLE_OCCUPIED', 'Table is occupied by another device');
+        case 'confirm': {
+          // Table block nahi hoti — order staff confirmation ke liye pending.
+          if (!session || !deviceTokenHash) {
+            throw codedError('TABLE_OCCUPIED', 'Table is occupied by another device');
+          }
+          const existing = this.activeRequestForTable(table.id);
+          if (existing) {
+            if (existing.deviceTokenHash === deviceTokenHash) {
+              return { kind: 'pending' as const, session, request: existing, duplicate: true };
+            }
+            throw codedError('PENDING_EXISTS',
+              'Is table ke liye ek order pehle se staff confirmation ka wait kar raha hai — thodi der me phir try karo ya staff ko bulao');
+          }
+          // Reject rate-limit: staff ne mana kiya ho to 2 min cooldown,
+          // 30 min me 3 reject = 15 min rukna padega.
+          const rejects = [...this.pendingRequests.values()].filter(
+            (r) => r.tableId === table.id && r.deviceTokenHash === deviceTokenHash
+              && r.status === 'rejected' && r.decidedAt
+              && Date.now() - r.decidedAt.getTime() < 30 * 60_000,
+          );
+          const lastReject = rejects.sort(
+            (a, b) => (b.decidedAt?.getTime() ?? 0) - (a.decidedAt?.getTime() ?? 0),
+          )[0];
+          if (lastReject?.decidedAt) {
+            const sinceMs = Date.now() - lastReject.decidedAt.getTime();
+            const cooldownMs = rejects.length >= 3 ? 15 * 60_000 : 2 * 60_000;
+            if (sinceMs < cooldownMs) {
+              throw codedError('REJECT_COOLDOWN',
+                'Staff ne abhi is table ke liye order confirm nahi kiya — kuchh der ruk kar ya staff se baat karke phir try karo');
+            }
+          }
+          const now = new Date();
+          const request: PendingOrderRequest = {
+            id: randomUUID(),
+            restaurantId: table.restaurantId,
+            tableId: table.id,
+            tableLabel: table.label,
+            sessionId: session.id,
+            deviceTokenHash,
+            items: items.map((i) => ({
+              menuItemId: i.menuItemId, name: i.name, pricePaise: i.pricePaise,
+              quantity: i.quantity, note: i.note,
+              variantName: i.variantName ?? null, addons: i.addons ?? [],
+            })),
+            totalPaise: items.reduce((sum, i) => sum + i.pricePaise * i.quantity, 0),
+            // Open mode + bill pending: staff confirm nahi, seedha hold.
+            status: mode === 'open' ? 'approved' : 'pending',
+            reason: session.status === 'billed' ? 'bill_pending' : 'occupied',
+            clientOrderId: context.clientOrderId ?? null,
+            orderId: null,
+            decidedByStaffId: null,
+            decidedAt: mode === 'open' ? now : null,
+            reminderCount: 0,
+            lastRemindedAt: null,
+            expiresAt: new Date(now.getTime() + 10 * 60_000),
+            createdAt: now,
+            updatedAt: now,
+          };
+          this.pendingRequests.set(request.id, request);
+          if (!session.pendingDeviceTokenHashes.includes(deviceTokenHash)) {
+            session.pendingDeviceTokenHashes.push(deviceTokenHash);
+          }
+          return { kind: 'pending' as const, session, request, duplicate: false };
+        }
         case 'create':
           session = this.newSession(table);
           break;
@@ -392,15 +572,13 @@ export class MemoryStore implements Store {
       }
       if (!session) throw codedError('TABLE_NOT_OPEN', 'No open session');
 
-      // Idempotent retry / double-tap: same clientOrderId, same order.
       if (context.clientOrderId) {
         const existing = [...this.orders.values()].find(
           (o) => o.sessionId === session!.id && o.clientOrderId === context.clientOrderId,
         );
-        if (existing) return { session, order: existing, duplicate: true };
+        if (existing) return { kind: 'order' as const, session, order: existing, duplicate: true };
       }
 
-      // Bind this device to the session (first device / PIN join / window).
       if (deviceTokenHash && !session.deviceTokenHashes.includes(deviceTokenHash)) {
         session.deviceTokenHashes.push(deviceTokenHash);
       }
@@ -409,28 +587,157 @@ export class MemoryStore implements Store {
           (h) => h !== deviceTokenHash,
         );
       }
+      const order = this.createOrderRecord(
+        table, session, items, deviceTokenHash, context.clientOrderId ?? null,
+      );
+      return { kind: 'order' as const, session, order, duplicate: false };
+    });
+  }
 
-      const priorOrders = await this.listOrdersBySession(session.id);
-      const orderId = randomUUID();
+  async listPendingOrderRequests(restaurantId: string): Promise<PendingOrderRequest[]> {
+    this.expireStaleRequests();
+    return [...this.pendingRequests.values()]
+      .filter((r) => r.restaurantId === restaurantId
+        && (r.status === 'pending' || (r.status === 'approved' && !r.orderId)))
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  }
+
+  async getPendingOrderRequest(id: string): Promise<PendingOrderRequest | null> {
+    this.expireStaleRequests();
+    return this.pendingRequests.get(id) ?? null;
+  }
+
+  async decidePendingOrderRequest(
+    id: string,
+    action: 'allow' | 'reject',
+    staffId: string,
+  ): Promise<{ request: PendingOrderRequest; order: Order | null; session: TableSession | null }> {
+    const known = this.pendingRequests.get(id);
+    if (!known) throw codedError('REQUEST_NOT_FOUND', 'Order request nahi mili');
+    return this.withTableLock(known.tableId, async () => {
+      this.expireStaleRequests();
+      const request = this.pendingRequests.get(id)!;
+      if (request.status !== 'pending') {
+        throw codedError('REQUEST_DECIDED', 'Is request par pehle hi faisla ho chuka hai');
+      }
+      const table = this.tables.get(request.tableId);
+      if (!table) throw codedError('REQUEST_NOT_FOUND', 'Table nahi mili');
+      const session = request.sessionId ? this.sessions.get(request.sessionId) ?? null : null;
       const now = new Date();
-      const order: Order = {
-        id: orderId,
-        restaurantId: table.restaurantId,
-        sessionId: session.id,
-        tableId: table.id,
-        status: 'placed',
-        items: items.map((i) => ({ id: randomUUID(), orderId, ...i })),
-        isFirstInSession: priorOrders.length === 0,
-        clientOrderId: context.clientOrderId ?? null,
-        cancelReason: null,
-        cancelledBy: null,
-        cancelledAt: null,
-        deviceTokenHash,
-        createdAt: now,
-        updatedAt: now,
-      };
-      this.orders.set(order.id, order);
-      return { session, order, duplicate: false };
+      request.decidedByStaffId = staffId;
+      request.decidedAt = now;
+      request.updatedAt = now;
+      if (session) {
+        session.pendingDeviceTokenHashes = session.pendingDeviceTokenHashes.filter(
+          (h) => h !== request.deviceTokenHash,
+        );
+      }
+      if (action === 'reject') {
+        request.status = 'rejected';
+        return { request, order: null, session };
+      }
+      // Allow: item sold-out ho gaya ho to staff ko saaf batao, request pending rahe.
+      try {
+        this.assertItemsStillAvailable(request.items);
+      } catch (err) {
+        request.decidedByStaffId = null;
+        request.decidedAt = null;
+        throw err;
+      }
+      if (session && session.status === 'billed') {
+        // Bill pending: approved-hold — order bill clear hote hi banega.
+        request.status = 'approved';
+        request.expiresAt = new Date(now.getTime() + 30 * 60_000);
+        return { request, order: null, session };
+      }
+      const open = await this.getOpenSession(table.id);
+      let target = session && session.status === 'open' ? session : null;
+      if (!target) {
+        if (open) {
+          // Table par ab dusra session chal raha hai — request wapas pending.
+          request.decidedByStaffId = null;
+          request.decidedAt = null;
+          request.sessionId = open.id;
+          request.reason = 'occupied';
+          throw codedError('REQUEST_STALE',
+            'Table par ab naya session chal raha hai — guest se confirm karke phir Allow karo');
+        }
+        target = this.newSession(table);
+        request.sessionId = target.id;
+      }
+      if (!target.deviceTokenHashes.includes(request.deviceTokenHash)) {
+        target.deviceTokenHashes.push(request.deviceTokenHash);
+      }
+      const order = this.createOrderRecord(
+        table, target, request.items, request.deviceTokenHash, request.clientOrderId,
+      );
+      request.status = 'approved';
+      request.orderId = order.id;
+      return { request, order, session: target };
+    });
+  }
+
+  async remindPendingOrderRequest(
+    id: string,
+    deviceTokenHash: string,
+  ): Promise<{ request: PendingOrderRequest; reminded: boolean } | null> {
+    const request = this.pendingRequests.get(id);
+    if (!request || request.deviceTokenHash !== deviceTokenHash) return null;
+    this.expireStaleRequests();
+    if (request.status !== 'pending') return { request, reminded: false };
+    const last = request.lastRemindedAt ?? request.createdAt;
+    if (Date.now() - last.getTime() < 2 * 60_000) return { request, reminded: false };
+    request.reminderCount += 1;
+    request.lastRemindedAt = new Date();
+    request.expiresAt = new Date(Date.now() + 10 * 60_000);
+    request.updatedAt = new Date();
+    return { request, reminded: true };
+  }
+
+  async finalizePendingOrderRequest(
+    id: string,
+    deviceTokenHash: string,
+  ): Promise<{ request: PendingOrderRequest; order: Order | null; session: TableSession | null } | null> {
+    const known = this.pendingRequests.get(id);
+    if (!known || known.deviceTokenHash !== deviceTokenHash) return null;
+    return this.withTableLock(known.tableId, async () => {
+      this.expireStaleRequests();
+      const request = this.pendingRequests.get(id)!;
+      if (request.status === 'approved' && request.orderId) {
+        const order = this.orders.get(request.orderId) ?? null;
+        const session = order ? this.sessions.get(order.sessionId) ?? null : null;
+        return { request, order, session };
+      }
+      if (request.status !== 'approved') return { request, order: null, session: null };
+      // Approved-hold: purana bill clear (session closed) hua?
+      const oldSession = request.sessionId ? this.sessions.get(request.sessionId) : null;
+      if (oldSession && oldSession.status !== 'closed') {
+        return { request, order: null, session: oldSession };
+      }
+      const table = this.tables.get(request.tableId);
+      if (!table) return { request, order: null, session: null };
+      const open = await this.getOpenSession(table.id);
+      if (open) {
+        // Bill clear ke baad koi aur baith gaya — staff se phir confirm.
+        request.status = 'pending';
+        request.sessionId = open.id;
+        request.reason = 'occupied';
+        request.decidedByStaffId = null;
+        request.decidedAt = null;
+        request.expiresAt = new Date(Date.now() + 10 * 60_000);
+        request.updatedAt = new Date();
+        return { request, order: null, session: open };
+      }
+      this.assertItemsStillAvailable(request.items);
+      const session = this.newSession(table);
+      session.deviceTokenHashes.push(request.deviceTokenHash);
+      const order = this.createOrderRecord(
+        table, session, request.items, request.deviceTokenHash, request.clientOrderId,
+      );
+      request.sessionId = session.id;
+      request.orderId = order.id;
+      request.updatedAt = new Date();
+      return { request, order, session };
     });
   }
 
@@ -477,12 +784,38 @@ export class MemoryStore implements Store {
     const lines = orders
       .filter((o) => o.status !== 'cancelled')
       .flatMap((o) => o.items.map((i) => ({ pricePaise: i.pricePaise, quantity: i.quantity })));
-    const totals = computeBill(lines, gstRateBps);
+    const base = computeBill(lines, gstRateBps);
+    const restaurant = this.restaurants.get(session.restaurantId);
+    const packagingPaise =
+      session.orderType !== 'dinein' ? (restaurant?.packagingChargePaise ?? 0) : 0;
+    const totals = computeAdjustedBill(base.subtotalPaise, gstRateBps, {
+      packagingPaise,
+      roundOffEnabled: restaurant?.roundOffEnabled ?? false,
+    });
+    // Gap-free bill number: counter sirf aage badhta hai, void par bhi
+    // number wapas nahi milta.
+    const seq = restaurant ? restaurant.nextBillSeq++ : 1;
     const bill: Bill = {
       id: randomUUID(),
       restaurantId: session.restaurantId,
       sessionId: session.id,
-      ...totals,
+      subtotalPaise: totals.subtotalPaise,
+      cgstPaise: totals.cgstPaise,
+      sgstPaise: totals.sgstPaise,
+      totalPaise: totals.totalPaise,
+      billNumber: `B-${String(seq).padStart(6, '0')}`,
+      discountPaise: 0,
+      discountReason: null,
+      discountByStaffId: null,
+      discountApprovedByStaffId: null,
+      serviceChargePaise: 0,
+      packagingPaise: totals.packagingPaise,
+      roundOffPaise: totals.roundOffPaise,
+      isNc: false,
+      voidReason: null,
+      voidByStaffId: null,
+      voidAt: null,
+      refundMethod: null,
       status: 'unpaid',
       razorpayOrderId: null,
       razorpayPaymentId: null,
@@ -579,8 +912,9 @@ export class MemoryStore implements Store {
       .sort((a, b) => (a.claimedAt?.getTime() ?? 0) - (b.claimedAt?.getTime() ?? 0))
       .map((bill) => {
         const session = this.sessions.get(bill.sessionId);
-        const table = session ? this.tables.get(session.tableId) : undefined;
-        return { bill, tableLabel: table?.label ?? '', sessionId: bill.sessionId };
+        const table = session?.tableId ? this.tables.get(session.tableId) : undefined;
+        const tokenLabel = session?.tokenNumber ? `Token ${session.tokenNumber}` : '';
+        return { bill, tableLabel: table?.label ?? tokenLabel, sessionId: bill.sessionId };
       });
   }
 
@@ -670,8 +1004,9 @@ export class MemoryStore implements Store {
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
       .map((bill) => {
         const session = this.sessions.get(bill.sessionId);
-        const table = session ? this.tables.get(session.tableId) : undefined;
-        return { bill, tableLabel: table?.label ?? '', sessionId: bill.sessionId };
+        const table = session?.tableId ? this.tables.get(session.tableId) : undefined;
+        const tokenLabel = session?.tokenNumber ? `Token ${session.tokenNumber}` : '';
+        return { bill, tableLabel: table?.label ?? tokenLabel, sessionId: bill.sessionId };
       });
   }
 
@@ -696,13 +1031,20 @@ export class MemoryStore implements Store {
     for (const [id, s] of this.sessions) if (s.restaurantId === restaurantId) { this.sessions.delete(id); sessions += 1; }
     for (const [id, e] of this.smsEvidence) if (e.restaurantId === restaurantId) { this.smsEvidence.delete(id); smsEvidence += 1; }
     this.printLogs = this.printLogs.filter((l) => l.restaurantId !== restaurantId);
+    this.billPayments = this.billPayments.filter((x) => x.restaurantId !== restaurantId);
+    for (const [id, c] of this.guestCalls) if (c.restaurantId === restaurantId) this.guestCalls.delete(id);
+    this.auditLogs = this.auditLogs.filter((x) => x.restaurantId !== restaurantId);
+    this.dayCloses = this.dayCloses.filter((x) => x.restaurantId !== restaurantId);
+    for (const [id, r] of this.pendingRequests) if (r.restaurantId === restaurantId) this.pendingRequests.delete(id);
+    const rest = this.restaurants.get(restaurantId);
+    if (rest) { rest.nextBillSeq = 1; rest.tokenSeq = 0; rest.tokenSeqDate = null; }
     return { bills, orders, sessions, smsEvidence };
   }
 
   async deleteMenuItem(id: string): Promise<boolean> { return this.menuItems.delete(id); }
   async deleteTable(id: string): Promise<boolean> { return this.tables.delete(id); }
 
-  async createBillSplits(billId: string, amountsPaise: [number, number]): Promise<BillSplit[]> {
+  async createBillSplits(billId: string, amountsPaise: number[]): Promise<BillSplit[]> {
     const bill = this.bills.get(billId);
     if (!bill) throw new Error(`Bill ${billId} not found`);
     const existing = await this.listBillSplits(billId);
@@ -771,5 +1113,197 @@ export class MemoryStore implements Store {
       }
     }
     return null;
+  }
+  /* ---- P0 (29 Dec 2026) ---- */
+
+  async updateBillAdjustments(billId: string, patch: BillPatch): Promise<Bill | null> {
+    const bill = this.bills.get(billId);
+    if (!bill) return null;
+    Object.assign(bill, patch);
+    const restaurant = this.restaurants.get(bill.restaurantId);
+    const totals = computeAdjustedBill(bill.subtotalPaise, restaurant?.gstRateBps ?? 500, {
+      discountPaise: bill.discountPaise,
+      serviceChargePaise: bill.serviceChargePaise,
+      packagingPaise: bill.packagingPaise,
+      roundOffEnabled: restaurant?.roundOffEnabled ?? false,
+      isNc: bill.isNc,
+    });
+    bill.cgstPaise = totals.cgstPaise;
+    bill.sgstPaise = totals.sgstPaise;
+    bill.totalPaise = totals.totalPaise;
+    bill.discountPaise = totals.discountPaise;
+    bill.roundOffPaise = totals.roundOffPaise;
+    return bill;
+  }
+
+  async listBillPayments(billId: string): Promise<BillPayment[]> {
+    return this.billPayments.filter((x) => x.billId === billId);
+  }
+
+  async addBillPayment(input: {
+    billId: string; amountPaise: number;
+    method: PaymentMethod; staffId: string | null;
+  }) {
+    const bill = this.bills.get(input.billId);
+    if (!bill) return null;
+    const payment: BillPayment = {
+      id: randomUUID(), billId: bill.id, restaurantId: bill.restaurantId,
+      amountPaise: input.amountPaise, method: input.method,
+      collectedByStaffId: input.staffId, createdAt: new Date(),
+    };
+    this.billPayments.push(payment);
+    const paidPaise = this.billPayments
+      .filter((x) => x.billId === bill.id)
+      .reduce((sum, x) => sum + x.amountPaise, 0);
+    const remainingPaise = Math.max(0, bill.totalPaise - paidPaise);
+    let billPaid = bill.status === 'paid';
+    if (!billPaid && remainingPaise === 0) {
+      await this.markBillPaid(bill.id, input.method, null, { verifiedByStaffId: input.staffId });
+      billPaid = true;
+    }
+    return { payment, bill: this.bills.get(bill.id)!, paidPaise, remainingPaise, billPaid };
+  }
+
+  async transferSession(sessionId: string, toTableId: string): Promise<TableSession | null> {
+    const session = this.sessions.get(sessionId);
+    if (!session || session.status === 'closed') return null;
+    session.tableId = toTableId;
+    for (const order of this.orders.values()) {
+      if (order.sessionId === sessionId) order.tableId = toTableId;
+    }
+    return session;
+  }
+
+  async createTakeawayOrder(input: {
+    restaurantId: string; orderType: 'dinein' | 'takeaway' | 'counter';
+    items: NewOrderItem[]; guestName: string | null; guestPhone: string | null;
+  }) {
+    const restaurant = this.restaurants.get(input.restaurantId);
+    const today = istDateString(new Date());
+    let tokenNumber = 1;
+    if (restaurant) {
+      if (restaurant.tokenSeqDate !== today) {
+        restaurant.tokenSeqDate = today;
+        restaurant.tokenSeq = 0;
+      }
+      restaurant.tokenSeq += 1;
+      tokenNumber = restaurant.tokenSeq;
+    }
+    const session: TableSession = {
+      id: randomUUID(), restaurantId: input.restaurantId, tableId: null,
+      orderType: input.orderType, tokenNumber,
+      guestName: input.guestName, guestPhone: input.guestPhone,
+      status: 'open', openedAt: new Date(), closedAt: null,
+      deviceTokenHashes: [], pendingDeviceTokenHashes: [],
+      joinWindowUntil: null, pin: null,
+    };
+    this.sessions.set(session.id, session);
+    const orderId = randomUUID();
+    const now = new Date();
+    const order: Order = {
+      id: orderId, restaurantId: input.restaurantId, sessionId: session.id,
+      tableId: null, orderType: input.orderType, tokenNumber,
+      status: 'placed',
+      items: input.items.map((i) => ({
+        id: randomUUID(), orderId, ...i,
+        variantName: i.variantName ?? null, addons: i.addons ?? [],
+      })),
+      isFirstInSession: true, clientOrderId: null,
+      cancelReason: null, cancelledBy: null, cancelledAt: null,
+      deviceTokenHash: null, createdAt: now, updatedAt: now,
+    };
+    this.orders.set(order.id, order);
+    return { session, order };
+  }
+
+  async listOpenTakeawaySessions(restaurantId: string): Promise<TableSession[]> {
+    return [...this.sessions.values()].filter(
+      (x) => x.restaurantId === restaurantId && x.status !== 'closed' && x.orderType !== 'dinein',
+    );
+  }
+
+  async createGuestCall(input: {
+    restaurantId: string; tableId: string; tableLabel: string;
+    sessionId: string | null; type: GuestCall['type'];
+  }): Promise<GuestCall> {
+    // Ek type ki ek hi open call per table — double tap se list nahi bharti.
+    const existing = [...this.guestCalls.values()].find(
+      (c) => c.tableId === input.tableId && c.type === input.type && c.status === 'open',
+    );
+    if (existing) return existing;
+    const call: GuestCall = {
+      id: randomUUID(), ...input, status: 'open',
+      createdAt: new Date(), doneAt: null, doneByStaffId: null,
+    };
+    this.guestCalls.set(call.id, call);
+    return call;
+  }
+
+  async listOpenGuestCalls(restaurantId: string): Promise<GuestCall[]> {
+    return [...this.guestCalls.values()]
+      .filter((c) => c.restaurantId === restaurantId && c.status === 'open')
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  }
+
+  async completeGuestCall(id: string, staffId: string | null): Promise<GuestCall | null> {
+    const call = this.guestCalls.get(id);
+    if (!call) return null;
+    call.status = 'done';
+    call.doneAt = new Date();
+    call.doneByStaffId = staffId;
+    return call;
+  }
+
+  async addAuditLog(input: Omit<AuditLogEntry, 'id' | 'createdAt'>): Promise<AuditLogEntry> {
+    const entry: AuditLogEntry = { id: randomUUID(), ...input, createdAt: new Date() };
+    this.auditLogs.push(entry);
+    return entry;
+  }
+
+  async listAuditLog(restaurantId: string, limit: number): Promise<AuditLogEntry[]> {
+    return this.auditLogs
+      .filter((x) => x.restaurantId === restaurantId)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .slice(0, limit);
+  }
+
+  async createDayClose(input: Omit<DayClose, 'id' | 'createdAt'>): Promise<DayClose> {
+    const close: DayClose = { id: randomUUID(), ...input, createdAt: new Date() };
+    this.dayCloses.push(close);
+    return close;
+  }
+
+  async getDayClose(restaurantId: string, date: string): Promise<DayClose | null> {
+    return this.dayCloses.find((x) => x.restaurantId === restaurantId && x.date === date) ?? null;
+  }
+
+  async listDayCloses(restaurantId: string, limit: number): Promise<DayClose[]> {
+    return this.dayCloses
+      .filter((x) => x.restaurantId === restaurantId)
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .slice(0, limit);
+  }
+
+  async listBillsInRange(restaurantId: string, fromDate: string, toDate: string): Promise<Bill[]> {
+    return [...this.bills.values()].filter((b) => {
+      if (b.restaurantId !== restaurantId) return false;
+      const d = istDateString(b.paidAt ?? b.createdAt);
+      const c = istDateString(b.createdAt);
+      return (d >= fromDate && d <= toDate) || (c >= fromDate && c <= toDate);
+    });
+  }
+
+  async listOrdersInRange(restaurantId: string, fromDate: string, toDate: string): Promise<Order[]> {
+    return [...this.orders.values()].filter((o) => {
+      const d = istDateString(o.createdAt);
+      return o.restaurantId === restaurantId && d >= fromDate && d <= toDate;
+    });
+  }
+
+  async listPrintLogsInRange(restaurantId: string, fromDate: string, toDate: string): Promise<PrintLog[]> {
+    return this.printLogs.filter((l) => {
+      const d = istDateString(l.createdAt);
+      return l.restaurantId === restaurantId && d >= fromDate && d <= toDate;
+    });
   }
 }

@@ -1,6 +1,17 @@
 import type {
+  AuditLogEntry,
   Bill,
+  BillPayment,
   BillSplit,
+  DayClose,
+  DietType,
+  GuestCall,
+  GuestCallType,
+  MenuAddon,
+  MenuVariant,
+  OrderType,
+  PendingOrderRequest,
+  SessionConfirmMode,
   PrintLog,
   DaySummary,
   PaymentSmsEvidence,
@@ -23,6 +34,9 @@ export interface MenuItemInput {
   pricePaise: number;
   category: string;
   isVeg?: boolean;
+  dietType?: DietType;
+  variants?: MenuVariant[];
+  addons?: MenuAddon[];
   spiceLevel?: number | null;
   prepMinutes?: number | null;
   imageUrl?: string | null;
@@ -66,6 +80,12 @@ export interface RestaurantPatch {
   maxQtyPerOrder?: number;
   maxActiveOrdersPerTable?: number;
   minOrderAmountPaise?: number | null;
+  fssai?: string | null;
+  packagingChargePaise?: number;
+  roundOffEnabled?: boolean;
+  discountStaffLimitPercent?: number;
+  serviceChargeEnabled?: boolean;
+  sessionConfirmMode?: SessionConfirmMode;
 }
 
 export interface NewOrderItem {
@@ -74,9 +94,30 @@ export interface NewOrderItem {
   pricePaise: number;
   quantity: number;
   note: string | null;
+  variantName?: string | null;
+  addons?: Array<{ name: string; pricePaise: number }>;
+}
+
+/** Bill par lagne wale adjustments (discount/service/packaging/NC/void). */
+export interface BillPatch {
+  discountPaise?: number;
+  discountReason?: string | null;
+  discountByStaffId?: string | null;
+  discountApprovedByStaffId?: string | null;
+  serviceChargePaise?: number;
+  isNc?: boolean;
+  status?: 'unpaid' | 'paid' | 'void';
+  voidReason?: string | null;
+  voidByStaffId?: string | null;
+  voidAt?: Date | null;
+  refundMethod?: import('../domain/types').PaymentMethod | null;
 }
 
 /** Anti-mischief context for a guest order (see domain/sessionAccess). */
+export type PlaceGuestOrderResult =
+  | { kind: 'order'; session: TableSession; order: Order; duplicate: boolean }
+  | { kind: 'pending'; session: TableSession; request: PendingOrderRequest; duplicate: boolean };
+
 export interface GuestOrderContext {
   deviceToken?: string;
   pin?: string;
@@ -141,6 +182,9 @@ export interface Store {
   getStaffByEmail(email: string): Promise<StaffUser | null>;
   listStaff(restaurantId: string): Promise<StaffUser[]>;
   updateStaffPassword(id: string, passwordHash: string): Promise<StaffUser | null>;
+  getStaffById(id: string): Promise<StaffUser | null>;
+  /** Malik staff ka naam + 4-digit PIN set/reset karta hai (pinHash null = PIN hatao). */
+  updateStaffPin(id: string, pinHash: string | null, displayName?: string | null): Promise<StaffUser | null>;
   /** Remove a staff login entirely. False when the id is unknown. */
   deleteStaff(id: string): Promise<boolean>;
 
@@ -177,18 +221,49 @@ export interface Store {
 
   /**
    * Atomically reuse the table's open session (or open a new one) and insert
-   * the order, enforcing the anti-mischief session lock: the first device
-   * binds to the session, a different device is refused (error code
-   * TABLE_OCCUPIED, recorded as a pending join request) until staff approve
-   * it or it presents the session PIN. Other refusal codes: SESSION_BILLED,
-   * PIN_REQUIRED, PIN_INVALID, TABLE_NOT_OPEN. A repeated clientOrderId
-   * returns the original order with duplicate: true instead of re-ordering.
+   * the order. Pehla device primary banta hai, wahi device bina rukawat
+   * repeat order karta hai. Dusra device: malik mode ke hisaab se —
+   * confirm (default) me order pending request ban kar staff ke paas jaata
+   * hai (kind: 'pending', table block nahi hoti), strict me TABLE_OCCUPIED,
+   * open me seedha jud jaata hai. Bill pending par naya order staff-confirm
+   * + bill-clear tak hold. Refusal codes: SESSION_BILLED (strict),
+   * TABLE_OCCUPIED (strict/anonymous), PENDING_EXISTS, REJECT_COOLDOWN,
+   * PIN_REQUIRED, PIN_INVALID, TABLE_NOT_OPEN.
    */
   placeGuestOrder(
     table: DiningTable,
     items: NewOrderItem[],
     context?: GuestOrderContext,
-  ): Promise<{ session: TableSession; order: Order; duplicate: boolean }>;
+  ): Promise<PlaceGuestOrderResult>;
+
+  /* ---- Dubara-order staff confirmation (29 Dec 2026) ---- */
+  /** Active requests: pending + approved-hold (bill clear ka wait). */
+  listPendingOrderRequests(restaurantId: string): Promise<PendingOrderRequest[]>;
+  getPendingOrderRequest(id: string): Promise<PendingOrderRequest | null>;
+  /**
+   * Staff Allow/Reject — atomic (table lock / row lock).
+   * Allow + session open = device bind + order turant banta hai.
+   * Allow + bill pending = approved-hold, order bill clear par banega.
+   * Reject = order banta hi nahi.
+   */
+  decidePendingOrderRequest(
+    id: string,
+    action: 'allow' | 'reject',
+    staffId: string,
+  ): Promise<{ request: PendingOrderRequest; order: Order | null; session: TableSession | null }>;
+  /** 2 minute baad customer staff ko reminder bhej sakta hai. */
+  remindPendingOrderRequest(
+    id: string,
+    deviceTokenHash: string,
+  ): Promise<{ request: PendingOrderRequest; reminded: boolean } | null>;
+  /**
+   * Guest poll: approved-hold ka bill clear ho gaya ho to naya session +
+   * order atomically banta hai; warna request jaisa hai waisa laut-ta hai.
+   */
+  finalizePendingOrderRequest(
+    id: string,
+    deviceTokenHash: string,
+  ): Promise<{ request: PendingOrderRequest; order: Order | null; session: TableSession | null } | null>;
 
   getOrder(id: string): Promise<Order | null>;
   updateOrderStatus(
@@ -296,7 +371,7 @@ export interface Store {
   deleteTable(id: string): Promise<boolean>;
 
   /** Split bill into exactly 2 hisse (amounts must sum to bill total). */
-  createBillSplits(billId: string, amountsPaise: [number, number]): Promise<BillSplit[]>;
+  createBillSplits(billId: string, amountsPaise: number[]): Promise<BillSplit[]>;
   listBillSplits(billId: string): Promise<BillSplit[]>;
   /**
    * Collect one hissa. When every hissa is paid the bill itself is marked
@@ -319,4 +394,40 @@ export interface Store {
   getLastPaidBillForTable(
     tableId: string,
   ): Promise<{ bill: Bill; session: TableSession; orders: Order[] } | null>;
+
+  /* ---- P0 (29 Dec 2026) ---- */
+  /** Bill adjustments save + totals recompute (discount GST se pehle). */
+  updateBillAdjustments(billId: string, patch: BillPatch): Promise<Bill | null>;
+  /** Partial payment entry; pura ho jaye to bill paid + session band. */
+  addBillPayment(input: {
+    billId: string; amountPaise: number;
+    method: import('../domain/types').PaymentMethod; staffId: string | null;
+  }): Promise<{ payment: BillPayment; bill: Bill; paidPaise: number; remainingPaise: number; billPaid: boolean } | null>;
+  listBillPayments(billId: string): Promise<BillPayment[]>;
+  /** Table transfer: session + orders dusri (khali) table par. */
+  transferSession(sessionId: string, toTableId: string): Promise<TableSession | null>;
+  /** Takeaway/counter order: bina table, token number ke saath. */
+  createTakeawayOrder(input: {
+    restaurantId: string; orderType: OrderType; items: NewOrderItem[];
+    guestName: string | null; guestPhone: string | null;
+  }): Promise<{ session: TableSession; order: Order }>;
+  /** Open takeaway/counter sessions (floor par alag list). */
+  listOpenTakeawaySessions(restaurantId: string): Promise<TableSession[]>;
+  createGuestCall(input: {
+    restaurantId: string; tableId: string; tableLabel: string;
+    sessionId: string | null; type: GuestCallType;
+  }): Promise<GuestCall>;
+  listOpenGuestCalls(restaurantId: string): Promise<GuestCall[]>;
+  completeGuestCall(id: string, staffId: string | null): Promise<GuestCall | null>;
+  /** Audit log append-only: sirf add + list, update/delete hai hi nahi. */
+  addAuditLog(input: Omit<AuditLogEntry, 'id' | 'createdAt'>): Promise<AuditLogEntry>;
+  listAuditLog(restaurantId: string, limit: number): Promise<AuditLogEntry[]>;
+  /** Day-close: Z snapshot save; us date ke bill edit lock ho jate hain. */
+  createDayClose(input: Omit<DayClose, 'id' | 'createdAt'>): Promise<DayClose>;
+  getDayClose(restaurantId: string, date: string): Promise<DayClose | null>;
+  listDayCloses(restaurantId: string, limit: number): Promise<DayClose[]>;
+  /** Reports/Z ke liye: date range ke saare bill (void/discount samet). */
+  listBillsInRange(restaurantId: string, fromDate: string, toDate: string): Promise<Bill[]>;
+  listOrdersInRange(restaurantId: string, fromDate: string, toDate: string): Promise<Order[]>;
+  listPrintLogsInRange(restaurantId: string, fromDate: string, toDate: string): Promise<PrintLog[]>;
 }

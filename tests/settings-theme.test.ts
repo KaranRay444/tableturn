@@ -175,7 +175,7 @@ describe('branding endpoint: admin-only, validated, guest-visible', () => {
   it('admin starts with empty branding and can save logo + footer + GSTIN', async () => {
     const before = await request(app).get('/staff/settings/branding').set(auth(adminToken));
     expect(before.status).toBe(200);
-    expect(before.body.branding).toEqual({ logoUrl: null, receiptFooter: null, gstin: null });
+    expect(before.body.branding).toEqual({ logoUrl: null, receiptFooter: null, gstin: null, fssai: null });
 
     const logo = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
     const saved = await request(app)
@@ -187,6 +187,7 @@ describe('branding endpoint: admin-only, validated, guest-visible', () => {
       logoUrl: logo,
       receiptFooter: 'Dhanyavaad! Phir aaiye 🙏',
       gstin: '24ABCDE1234F1Z5', // normalised to uppercase
+      fssai: null,
     });
   });
 
@@ -215,6 +216,6 @@ describe('branding endpoint: admin-only, validated, guest-visible', () => {
       .set(auth(adminToken))
       .send({ logoUrl: '', receiptFooter: '', gstin: '' });
     expect(cleared.status).toBe(200);
-    expect(cleared.body.branding).toEqual({ logoUrl: null, receiptFooter: null, gstin: null });
+    expect(cleared.body.branding).toEqual({ logoUrl: null, receiptFooter: null, gstin: null, fssai: null });
   });
 });

@@ -6,6 +6,7 @@ import {
   deviceCanView,
   hashDeviceToken,
   publicOrder,
+  publicPendingRequest,
   publicSessionForGuest,
 } from '../domain/sessionAccess';
 import { ApiError, asyncHandler, badRequest, conflict, notFound } from '../errors';
@@ -14,6 +15,7 @@ import { guestPaymentView, isValidUtr, normalizeUtr, paymentSettingsOf, upiAvail
 import type { Realtime } from '../realtime/socket';
 import { ipAndParam, rateLimit } from '../middleware/rateLimit';
 import { printingSettingsOf } from '../domain/printing';
+import { resolveOrderItems } from '../domain/orderItems';
 import type { Store } from '../store/store';
 
 const placeOrderSchema = z.object({
@@ -23,6 +25,8 @@ const placeOrderSchema = z.object({
         menuItemId: z.string().min(1),
         quantity: z.number().int().min(1).max(50),
         note: z.string().max(200).optional(),
+        variantId: z.string().max(80).nullable().optional(),
+        addonIds: z.array(z.string().max(80)).max(20).optional(),
       }),
     )
     .min(1)
@@ -62,13 +66,25 @@ const REFUSALS: Record<string, { status: number; message: string }> = {
     status: 409,
     message: 'Table abhi staff ne open nahi ki hai. Staff ko bolo table open karke PIN de dein.',
   },
+  PENDING_EXISTS: {
+    status: 409,
+    message:
+      'Is table ke liye ek order pehle se staff confirmation ka wait kar raha hai — thodi der me phir try karo ya staff ko bulao.',
+  },
+  REJECT_COOLDOWN: {
+    status: 429,
+    message:
+      'Staff ne abhi is table ke liye order confirm nahi kiya — kuchh der ruk kar ya staff se baat karke phir try karo.',
+  },
 };
 
 /**
- * Guest routes are authorised by the table QR token plus the anti-mischief
- * session lock: the first device to order binds to the session, a different
- * phone scanning the same QR cannot order (or see the bill) until staff
- * approve it or it enters the session PIN.
+ * Guest routes are authorised by the table QR token plus the session
+ * algorithm: pehla device primary, wahi device repeat order bina rukawat.
+ * Dusra device (confirm mode, default) block nahi hota — order pending
+ * request ban kar staff ke paas jaata hai, customer waiting screen par
+ * rehta hai. Strict mode me purana block, open me seedha join, sahi
+ * Table PIN hamesha seedha join.
  */
 export function guestRouter(store: Store, config: Config, realtime: Realtime): Router {
   const router = Router();
@@ -104,11 +120,22 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
           'Ye table abhi band hai — staff se bolo dusri table par bitha dein.');
       }
       const pinModeEnabled = restaurant?.pinModeEnabled ?? false;
-      const decision = decideGuestAccess({ session, pinModeEnabled, deviceTokenHash });
+      const sessionConfirmMode = restaurant?.sessionConfirmMode ?? 'confirm';
+      const decision = decideGuestAccess({
+        session, pinModeEnabled, sessionConfirmMode, deviceTokenHash,
+      });
+      const activeRequests = await store.listPendingOrderRequests(table.restaurantId);
+      const ownRequest = deviceTokenHash
+        ? activeRequests.find(
+            (r) => r.tableId === table.id && r.deviceTokenHash === deviceTokenHash,
+          ) ?? null
+        : null;
       const canView = deviceCanView(session, deviceTokenHash);
       const orders = session && canView ? await store.listOrdersBySession(session.id) : [];
       const bill = session && canView ? await store.getBillBySession(session.id) : null;
       const splits = bill ? await store.listBillSplits(bill.id) : [];
+      const billPayments = bill ? await store.listBillPayments(bill.id) : [];
+      const paidPaise = billPayments.reduce((sum, x) => sum + x.amountPaise, 0);
       const pendingSplit = splits.find((s) => s.status === 'pending') ?? null;
       // Receipt after payment: session closes on pay, so the paid bill is
       // exposed only to a device that was bound to that session — the next
@@ -151,6 +178,10 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
               logoUrl: restaurant.logoUrl,
               receiptFooter: restaurant.receiptFooter,
               gstin: restaurant.gstin,
+              fssai: restaurant.fssai ?? null,
+              // Service charge default OFF; malik enable kare to guest
+              // khud choose kar sakta hai — auto kabhi nahi (CCPA).
+              serviceChargeEnabled: restaurant.serviceChargeEnabled ?? false,
               // Order limits (malik setting) — stepper yahi se rukta hai.
               limits: (() => {
                 const p = printingSettingsOf(restaurant);
@@ -169,23 +200,34 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
         restaurantOpen,
         openingHoursNote: restaurant?.openingHoursNote ?? null,
         table: { id: table.id, label: table.label, capacity: table.capacity ?? null, section: table.section ?? null },
-        menu: menu.filter((m) => m.isAvailable),
+        // Sold-out item menu me grey dikhta hai (saaf pata chale), order nahi hota.
+        menu,
         session: publicSessionForGuest(session),
         orders: orders.map(publicOrder),
         bill,
         splits,
+        billPayments,
+        remainingPaise: bill ? Math.max(0, bill.totalPaise - paidPaise) : null,
         lastPaidBill,
         lastPaidOrders,
         paymentsEnabled: paymentsConfigured(config),
         // Anti-mischief state for the guest UI.
         pinModeEnabled,
+        sessionConfirmMode,
+        // Table states: free / occupied / bill_pending.
+        tableState: !session ? 'free' : session.status === 'billed' ? 'bill_pending' : 'occupied',
+        // Device states: primary / pending / approved / none.
+        deviceState: ownRequest
+          ? ownRequest.status === 'approved' ? 'approved' : 'pending'
+          : canView && session ? 'primary' : 'none',
+        pendingRequest: publicPendingRequest(ownRequest),
         tableOccupied: Boolean(session && session.status !== 'closed'),
         deviceApproved: canView && Boolean(session),
         needsPin: decision === 'pin-required',
         tableNotOpen: decision === 'not-open',
         canOrder:
           restaurantOpen &&
-          ['create', 'allow', 'claim', 'join-with-pin', 'pin-required'].includes(decision),
+          ['create', 'allow', 'claim', 'join-with-pin', 'pin-required', 'confirm'].includes(decision),
       });
     }),
   );
@@ -230,22 +272,8 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
       }
       const body = placeOrderSchema.parse(req.body);
 
-      // Prices and names come from the menu, never from the client.
-      const items = [];
-      for (const line of body.items) {
-        const menuItem = await store.getMenuItem(line.menuItemId);
-        if (!menuItem || menuItem.restaurantId !== table.restaurantId) {
-          throw badRequest(`Unknown menu item: ${line.menuItemId}`);
-        }
-        if (!menuItem.isAvailable) throw conflict(`${menuItem.name} is not available right now`);
-        items.push({
-          menuItemId: menuItem.id,
-          name: menuItem.name,
-          pricePaise: menuItem.pricePaise,
-          quantity: line.quantity,
-          note: line.note ?? null,
-        });
-      }
+      // Prices/names/variants/add-ons menu se aate hain, client se kabhi nahi.
+      const items = await resolveOrderItems(store, table.restaurantId, body.items);
 
       // Order limits (malik setting, 29 Dec 2026) — server hi final hai,
       // client stepper sirf madad hai. Price hamesha menu se (upar), client
@@ -312,16 +340,109 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
         throw err;
       }
 
+      if (result.kind === 'pending') {
+        // Dubara order: table block nahi — staff confirmation pending.
+        if (!result.duplicate) {
+          await store.addAuditLog({
+            restaurantId: table.restaurantId,
+            actorStaffId: null, actorEmail: null, actorRole: 'guest',
+            action: 'order_request_created', entityType: 'pending_order_request',
+            entityId: result.request.id,
+            details: `Table ${table.label} se naya order confirmation maanga (${result.request.reason})`,
+            reason: null,
+          }).catch(() => undefined);
+          realtime.emitToRestaurant(table.restaurantId, 'order-request:created', {
+            tableId: table.id,
+            tableLabel: table.label,
+            request: publicPendingRequest(result.request),
+          });
+        }
+        return res.status(202).json({
+          status: 'pending_confirmation',
+          session: publicSessionForGuest(result.session),
+          request: publicPendingRequest(result.request),
+          duplicate: result.duplicate,
+          message: result.request.reason === 'bill_pending'
+            ? 'Table ka bill pending hai — staff confirm karega aur purana bill clear hote hi tumhara order chalega.'
+            : 'Table par pehle se order chal raha hai, staff se confirm karwaya ja raha hai…',
+        });
+      }
       const order = publicOrder(result.order);
       if (!result.duplicate) {
         realtime.emitToRestaurant(table.restaurantId, 'order:created', order);
         realtime.emitToTable(table.id, 'order:created', order);
       }
-      res.status(result.duplicate ? 200 : 201).json({
+      return res.status(result.duplicate ? 200 : 201).json({
         session: publicSessionForGuest(result.session),
         order,
         duplicate: result.duplicate,
       });
+    }),
+  );
+
+  /**
+   * Waiting screen poll: staff ne Allow/Reject kiya? Approved-hold (bill
+   * pending) ka bill clear ho gaya ho to yahi poll order bana deta hai.
+   * Sirf wahi device dekh sakta hai jisne request bheji thi.
+   */
+  router.get(
+    '/:qrToken/order-requests/:id',
+    rateLimit({
+      windowMs: 60_000, max: 60,
+      keyFn: (req) => `${deviceTokenOf(req) || req.ip || 'unknown'}:${req.params.qrToken}`,
+    }),
+    asyncHandler(async (req, res) => {
+      const table = await resolveTable(req.params.qrToken);
+      const deviceToken = deviceTokenOf(req);
+      if (!deviceToken) throw new ApiError(403, 'DEVICE_REQUIRED', 'Device token chahiye');
+      const hash = hashDeviceToken(deviceToken);
+      const out = await store.finalizePendingOrderRequest(req.params.id, hash);
+      if (!out || out.request.tableId !== table.id) throw notFound('Order request');
+      if (out.order) {
+        realtime.emitToRestaurant(table.restaurantId, 'order:created', publicOrder(out.order));
+        realtime.emitToTable(table.id, 'order:created', publicOrder(out.order));
+        realtime.emitToRestaurant(table.restaurantId, 'order-request:decided', {
+          tableId: table.id, requestId: out.request.id, status: 'approved',
+        });
+      }
+      res.json({
+        request: publicPendingRequest(out.request),
+        order: out.order ? publicOrder(out.order) : null,
+        session: publicSessionForGuest(out.session),
+      });
+    }),
+  );
+
+  /** 2 minute se jawab nahi aaya to customer staff ko reminder bhejta hai. */
+  router.post(
+    '/:qrToken/order-requests/:id/remind',
+    rateLimit({
+      windowMs: 60_000, max: 6,
+      keyFn: (req) => `${deviceTokenOf(req) || req.ip || 'unknown'}:${req.params.qrToken}`,
+    }),
+    asyncHandler(async (req, res) => {
+      const table = await resolveTable(req.params.qrToken);
+      const deviceToken = deviceTokenOf(req);
+      if (!deviceToken) throw new ApiError(403, 'DEVICE_REQUIRED', 'Device token chahiye');
+      const out = await store.remindPendingOrderRequest(
+        req.params.id, hashDeviceToken(deviceToken),
+      );
+      if (!out || out.request.tableId !== table.id) throw notFound('Order request');
+      if (out.reminded) {
+        await store.addAuditLog({
+          restaurantId: table.restaurantId,
+          actorStaffId: null, actorEmail: null, actorRole: 'guest',
+          action: 'order_request_reminded', entityType: 'pending_order_request',
+          entityId: out.request.id,
+          details: `Table ${table.label} ke guest ne staff ko reminder bheja`,
+          reason: null,
+        }).catch(() => undefined);
+        realtime.emitToRestaurant(table.restaurantId, 'order-request:reminded', {
+          tableId: table.id, tableLabel: table.label,
+          request: publicPendingRequest(out.request),
+        });
+      }
+      res.json({ request: publicPendingRequest(out.request), reminded: out.reminded });
     }),
   );
 
@@ -511,8 +632,46 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
     }),
   );
 
-  // Call waiter: bell button on the guest page. Rate-limited hard so a
-  // bored guest cannot spam the staff board; staff get a live toast.
+  // Quick call buttons: waiter / paani / bill (P0). Staff board par open
+  // call list banti hai, done mark hota hai. Rate-limited spam ke liye.
+  async function guestCall(req: Request, type: 'waiter' | 'water' | 'bill') {
+    const table = await resolveTable(req.params.qrToken);
+    const restaurant = await store.getRestaurant(table.restaurantId);
+    if (restaurant && !restaurant.isActive) {
+      throw new ApiError(403, 'RESTAURANT_DISABLED', 'Ye restaurant abhi active nahi hai.');
+    }
+    const session = await store.getOpenSession(table.id);
+    const call = await store.createGuestCall({
+      restaurantId: table.restaurantId,
+      tableId: table.id,
+      tableLabel: table.label,
+      sessionId: session?.id ?? null,
+      type,
+    });
+    realtime.emitToRestaurant(table.restaurantId, 'guest:called', call);
+    if (type === 'waiter') {
+      realtime.emitToRestaurant(table.restaurantId, 'waiter:called', {
+        tableId: table.id,
+        tableLabel: table.label,
+      });
+    }
+    return { called: true, type, tableLabel: table.label, callId: call.id };
+  }
+
+  router.post(
+    '/:qrToken/call',
+    rateLimit({
+      windowMs: 60_000,
+      max: 6,
+      keyFn: ipAndParam('qrToken'),
+      message: 'Staff ko bula liya hai — thoda ruko, wo aa raha hai.',
+    }),
+    asyncHandler(async (req, res) => {
+      const body = z.object({ type: z.enum(['waiter', 'water', 'bill']) }).parse(req.body ?? {});
+      res.json(await guestCall(req, body.type));
+    }),
+  );
+
   router.post(
     '/:qrToken/call-waiter',
     rateLimit({
@@ -522,16 +681,65 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
       message: 'Waiter ko bula liya hai — thoda ruko, wo aa raha hai.',
     }),
     asyncHandler(async (req, res) => {
+      res.json(await guestCall(req, 'waiter'));
+    }),
+  );
+
+  // Service charge: SIRF guest khud choose kare to lagta hai (CCPA rule).
+  // Malik ne setting OFF rakhi hai to ye endpoint band hai. Default 0.
+  router.post(
+    '/:qrToken/bill/service-charge',
+    rateLimit({
+      windowMs: 5 * 60_000,
+      max: 10,
+      keyFn: (req) => `${deviceTokenOf(req) || req.ip || 'unknown'}:${req.params.qrToken}`,
+      message: 'Thoda ruko, phir try karo.',
+    }),
+    asyncHandler(async (req, res) => {
+      const body = z
+        .object({
+          percent: z.number().min(0).max(25).nullable().optional(),
+          amountPaise: z.number().int().min(0).max(1_000_000).nullable().optional(),
+        })
+        .refine((b) => b.percent != null || b.amountPaise != null, {
+          message: 'Service charge percent ya amount do (0 = nahi chahiye)',
+        })
+        .parse(req.body ?? {});
       const table = await resolveTable(req.params.qrToken);
       const restaurant = await store.getRestaurant(table.restaurantId);
-      if (restaurant && !restaurant.isActive) {
-        throw new ApiError(403, 'RESTAURANT_DISABLED', 'Ye restaurant abhi active nahi hai.');
+      if (!restaurant?.serviceChargeEnabled) {
+        throw conflict('Is restaurant me service charge band hai — bill par koi extra charge nahi lagega.');
       }
-      realtime.emitToRestaurant(table.restaurantId, 'waiter:called', {
-        tableId: table.id,
-        tableLabel: table.label,
+      const session = await store.getOpenSession(table.id);
+      const deviceToken = deviceTokenOf(req);
+      const deviceTokenHash = deviceToken ? hashDeviceToken(deviceToken) : null;
+      if (!session || !deviceCanView(session, deviceTokenHash)) {
+        throw new ApiError(403, 'TABLE_OCCUPIED', 'Ye bill is phone ka nahi hai. Staff se confirm karo.');
+      }
+      const bill = await store.getBillBySession(session.id);
+      if (!bill) throw notFound('Bill');
+      if (bill.status !== 'unpaid') throw conflict('Bill band ho chuka hai');
+      const payments = await store.listBillPayments(bill.id);
+      const splits = await store.listBillSplits(bill.id);
+      if (payments.length || splits.length) {
+        throw conflict('Payment/split shuru ho chuka hai — service charge ab nahi badlega');
+      }
+      const amountPaise = body.amountPaise != null
+        ? body.amountPaise
+        : Math.round(((bill.subtotalPaise - bill.discountPaise) * (body.percent ?? 0)) / 100);
+      const updated = await store.updateBillAdjustments(bill.id, {
+        serviceChargePaise: amountPaise,
       });
-      res.json({ called: true, tableLabel: table.label });
+      await store.addAuditLog({
+        restaurantId: table.restaurantId, actorStaffId: null, actorEmail: null,
+        actorRole: 'guest', action: 'service_charge_guest', entityType: 'bill',
+        entityId: bill.id,
+        details: `Guest ne khud service charge chuna: ₹${(amountPaise / 100).toFixed(2)}`,
+        reason: null,
+      });
+      realtime.emitToRestaurant(table.restaurantId, 'bill:updated', updated);
+      realtime.emitToTable(table.id, 'bill:updated', updated);
+      res.json({ bill: updated });
     }),
   );
 

@@ -941,3 +941,29 @@ select:focus-visible, textarea:focus-visible, .table-card:focus-visible,
 
 .kot-card.kot-oldest { border: 2px solid #b3261e; box-shadow: 0 0 0 3px rgba(179,38,30,.15); }
 .oldest-banner { background: #fdecea; color: #b3261e; font-weight: 800; border-radius: 8px; padding: 6px 9px; margin-bottom: 8px; font-size: 13px; }
+
+/* P0 (29 Dec 2026): floor status colours, kitchen timer, calls, egg mark */
+.chip.bill-called { background: #fde8e0; color: #b3352b; }
+.table-card.is-free { border-top: 4px solid #1d8a4e; }
+.table-card.is-running, .table-card.is-occupied { border-top: 4px solid #d97706; }
+.table-card.is-ready { border-top: 4px solid #15803d; background: #f2fbf4; }
+.table-card.is-billed { border-top: 4px solid #5b3a8c; }
+.table-card.is-bill-called { border-top: 4px solid #b3352b; background: #fdf1ee; }
+.table-card.is-takeaway { border-top: 4px solid #141210; }
+.floor-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); margin: 6px 0 12px; }
+.floor-legend .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; }
+.floor-legend .dot.free { background: #1d8a4e; }
+.floor-legend .dot.running { background: #d97706; }
+.floor-legend .dot.ready { background: #15803d; }
+.floor-legend .dot.billed { background: #5b3a8c; }
+.floor-legend .dot.bill-called { background: #b3352b; }
+.kot-card.kot-late { border-color: #d97706; }
+.kot-card.kot-critical { border-color: #b3352b; background: #fdf1ee; }
+.kot-card .elapsed.critical { color: #b3352b; font-weight: 800; }
+.kot-card .note { font-weight: 700; }
+.mark.egg { border-color: #b45309; }
+.mark.egg span { background: #f59e0b; }
+.call-card { border-top: 4px solid #b3352b; }
+.request-card { border: 2px solid #141210; border-top: 6px solid #b3352b; background: #fff7e8; }
+@media (min-width: 900px) { .request-card { grid-column: span 2; } }
+.request-card .head .label { white-space: normal; }

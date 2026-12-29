@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { hashPassword, requireAuth, requireRole, signStaffToken, verifyPassword } from '../auth/auth';
 import type { Config } from '../config';
 import { STAFF_SETTABLE, TRANSITION_ROLES, canTransition } from '../domain/orderState';
-import { publicOrder, publicSessionForStaff } from '../domain/sessionAccess';
+import { publicOrder, publicPendingRequest, publicSessionForStaff } from '../domain/sessionAccess';
 import type { OrderStatus } from '../domain/types';
 import { ApiError, asyncHandler, conflict, forbidden, notFound, unauthorized } from '../errors';
 import { createRazorpayOrder } from '../payments/razorpay';
@@ -19,6 +19,7 @@ import { parseCreditSms } from '../domain/smsParser';
 import { badRequest } from '../errors';
 import { ipAndEmail, rateLimit } from '../middleware/rateLimit';
 import type { Store } from '../store/store';
+import { staffP0Router } from './p0';
 
 const loginSchema = z.object({
   email: z.string().email(),
@@ -46,12 +47,27 @@ const imageUrlSchema = z
   .nullable()
   .optional();
 
+const variantSchema = z.object({
+  id: z.string().min(1).max(80),
+  name: z.string().trim().min(1).max(40),
+  pricePaise: z.number().int().min(0).max(10_000_000),
+});
+const addonSchema = z.object({
+  id: z.string().min(1).max(80),
+  name: z.string().trim().min(1).max(40),
+  pricePaise: z.number().int().min(0).max(10_000_000),
+  required: z.boolean().optional(),
+});
+
 const menuItemSchema = z.object({
   name: z.string().min(1).max(120),
   description: z.string().max(300).nullable().optional(),
   pricePaise: z.number().int().min(0),
   category: z.string().min(1).max(60).default('Main'),
   isVeg: z.boolean().optional(),
+  dietType: z.enum(['veg', 'nonveg', 'egg']).optional(),
+  variants: z.array(variantSchema).max(10).optional(),
+  addons: z.array(addonSchema).max(20).optional(),
   spiceLevel: z.number().int().min(0).max(3).nullable().optional(),
   prepMinutes: z.number().int().min(0).max(240).nullable().optional(),
   imageUrl: imageUrlSchema,
@@ -128,6 +144,7 @@ const brandingSchema = z
       .optional(),
     receiptFooter: z.string().trim().max(120).nullable().optional(),
     gstin: z.string().trim().max(20).nullable().optional(),
+    fssai: z.string().trim().max(20).nullable().optional(),
   })
   .refine((body) => Object.keys(body).length > 0, { message: 'Nothing to update' });
 
@@ -172,10 +189,13 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
       }
       res.json({
         token: signStaffToken(config, user),
-        staff: { id: user.id, email: user.email, role: user.role, restaurantId: user.restaurantId },
+        staff: { id: user.id, email: user.email, role: user.role, restaurantId: user.restaurantId, displayName: user.displayName },
       });
     }),
   );
+
+  // P0 routes (PIN login public, baaki andar auth) — 29 Dec 2026.
+  router.use(staffP0Router(store, config, realtime));
 
   router.use(requireAuth(config));
 
@@ -207,8 +227,18 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
                 sum + o.items.reduce((s, i) => s + i.pricePaise * i.quantity, 0),
               0,
             );
+          const floorStatus = !session
+            ? 'free'
+            : bill
+              ? 'billed'
+              : orders.some((o) => o.status === 'ready')
+                ? 'ready'
+                : orders.some((o) => ['placed', 'accepted', 'preparing'].includes(o.status))
+                  ? 'running'
+                  : 'occupied';
           return {
             ...table,
+            floorStatus,
             session: publicSessionForStaff(session),
             orders: orders.map(publicOrder),
             bill,
@@ -219,10 +249,32 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
         }),
       );
       const restaurant = await store.getRestaurant(restaurantId);
+      const guestCalls = await store.listOpenGuestCalls(restaurantId);
+      const pendingOrderRequests = (await store.listPendingOrderRequests(restaurantId))
+        .map(publicPendingRequest);
+      const takeawaySessions = await store.listOpenTakeawaySessions(restaurantId);
+      const takeaway = await Promise.all(
+        takeawaySessions.map(async (session) => {
+          const orders = await store.listOrdersBySession(session.id);
+          const bill = await store.getBillBySession(session.id);
+          return {
+            session: publicSessionForStaff(session),
+            orders: orders.map(publicOrder),
+            bill,
+            runningTotalPaise: orders
+              .filter((o) => o.status !== 'cancelled')
+              .reduce((sum, o) => sum + o.items.reduce((x, i) => x + i.pricePaise * i.quantity, 0), 0),
+          };
+        }),
+      );
       res.json({
+        guestCalls,
+        pendingOrderRequests,
+        takeaway,
         tables: enriched,
         restaurantName: restaurant?.name ?? 'Restaurant',
         pinModeEnabled: restaurant?.pinModeEnabled ?? false,
+        sessionConfirmMode: restaurant?.sessionConfirmMode ?? 'confirm',
         isOpen: restaurant?.isOpen ?? true,
         openingHoursNote: restaurant?.openingHoursNote ?? null,
         // Which methods cashier may confirm (UPI ID itself stays admin-only).
@@ -360,6 +412,29 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
     }),
   );
 
+  // Dubara-order mode (malik setting): confirm default / strict / open.
+  router.patch(
+    '/settings/session-confirm',
+    requireRole('admin'),
+    asyncHandler(async (req, res) => {
+      const body = z.object({ mode: z.enum(['confirm', 'strict', 'open']) }).parse(req.body);
+      const restaurant = await store.updateRestaurant(req.staff!.restaurantId, {
+        sessionConfirmMode: body.mode,
+      });
+      if (!restaurant) throw notFound('Restaurant');
+      await store.addAuditLog({
+        restaurantId: req.staff!.restaurantId,
+        actorStaffId: req.staff!.sub, actorEmail: req.staff!.email,
+        actorRole: req.staff!.role,
+        action: 'session_confirm_mode', entityType: 'restaurant',
+        entityId: restaurant.id,
+        details: `Dubara-order mode: ${body.mode}`,
+        reason: null,
+      }).catch(() => undefined);
+      res.json({ sessionConfirmMode: restaurant.sessionConfirmMode });
+    }),
+  );
+
   // Restaurant profile (name + GST) — admin only (audit fix, 29 Dec 2026).
   router.get(
     '/settings/restaurant',
@@ -442,10 +517,15 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
   // Admin lists/adds/removes waiter/kitchen/cashier logins of their own
   // restaurant and resets their passwords. Admins (incl. self) can never
   // be created, removed or password-reset from here — owner only.
-  const publicMember = (m: { id: string; email: string; role: string; createdAt: Date }) => ({
+  const publicMember = (m: {
+    id: string; email: string; role: string; createdAt: Date;
+    displayName?: string | null; pinHash?: string | null;
+  }) => ({
     id: m.id,
     email: m.email,
     role: m.role,
+    displayName: m.displayName ?? null,
+    hasPin: Boolean(m.pinHash),
     createdAt: m.createdAt,
   });
 
@@ -562,7 +642,8 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
     logoUrl: string | null;
     receiptFooter: string | null;
     gstin: string | null;
-  }) => ({ logoUrl: r.logoUrl, receiptFooter: r.receiptFooter, gstin: r.gstin });
+    fssai?: string | null;
+  }) => ({ logoUrl: r.logoUrl, receiptFooter: r.receiptFooter, gstin: r.gstin, fssai: r.fssai ?? null });
 
   router.get(
     '/settings/branding',
@@ -585,6 +666,7 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
         logoUrl?: string | null;
         receiptFooter?: string | null;
         gstin?: string | null;
+        fssai?: string | null;
       } = {};
       if (body.logoUrl !== undefined) patch.logoUrl = body.logoUrl?.trim() || null;
       if (body.receiptFooter !== undefined) {
@@ -598,6 +680,13 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
           );
         }
         patch.gstin = gstin;
+      }
+      if (body.fssai !== undefined) {
+        const fssai = body.fssai?.replace(/\s/g, '') || null;
+        if (fssai && !/^\d{14}$/.test(fssai)) {
+          throw badRequest('FSSAI number 14 digit ka hota hai — licence par dekho.');
+        }
+        patch.fssai = fssai;
       }
       const updated = await store.updateRestaurant(restaurant.id, patch);
       if (!updated) throw notFound('Restaurant');
@@ -707,6 +796,14 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
       printedByEmail: req.staff!.email,
       override: isOverride,
     });
+    if (log.printNumber > 1) {
+      await store.addAuditLog({
+        restaurantId, actorStaffId: req.staff!.sub, actorEmail: req.staff!.email,
+        actorRole: req.staff!.role, action: 'reprint', entityType: kind,
+        entityId: refId, details: `${kind} print #${log.printNumber}`,
+        reason: body.reason?.trim() || null,
+      });
+    }
     return { log, printCount: log.printNumber, maxPrints: max, isReprint: log.printNumber > 1 };
   }
 
@@ -885,6 +982,55 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
     }),
   );
 
+  // Dubara-order request par staff ka faisla: Allow = order session me
+  // judta hai (bill pending ho to bill clear tak hold), Reject = order
+  // banta hi nahi. Kitchen decide nahi karta.
+  router.post(
+    '/order-requests/:id/:action(allow|reject)',
+    requireRole('waiter', 'cashier', 'admin'),
+    asyncHandler(async (req, res) => {
+      const action = req.params.action as 'allow' | 'reject';
+      const existing = await store.getPendingOrderRequest(req.params.id);
+      if (!existing || existing.restaurantId !== req.staff!.restaurantId) {
+        throw notFound('Order request');
+      }
+      let out;
+      try {
+        out = await store.decidePendingOrderRequest(existing.id, action, req.staff!.sub);
+      } catch (err) {
+        const code = (err as { code?: string }).code;
+        if (code === 'REQUEST_DECIDED' || code === 'REQUEST_STALE' || code === 'ITEM_SOLD_OUT') {
+          throw conflict((err as Error).message);
+        }
+        throw err;
+      }
+      await store.addAuditLog({
+        restaurantId: req.staff!.restaurantId,
+        actorStaffId: req.staff!.sub, actorEmail: req.staff!.email,
+        actorRole: req.staff!.role,
+        action: action === 'allow' ? 'order_request_allowed' : 'order_request_rejected',
+        entityType: 'pending_order_request', entityId: out.request.id,
+        details: `Table ${out.request.tableLabel} ka dubara order ${action === 'allow' ? 'allow' : 'reject'} kiya (${out.request.reason})`,
+        reason: null,
+      }).catch(() => undefined);
+      realtime.emitToRestaurant(req.staff!.restaurantId, 'order-request:decided', {
+        tableId: out.request.tableId,
+        requestId: out.request.id,
+        status: out.request.status,
+        hold: out.request.status === 'approved' && !out.request.orderId,
+      });
+      if (out.order) {
+        realtime.emitToRestaurant(req.staff!.restaurantId, 'order:created', publicOrder(out.order));
+        realtime.emitToTable(out.request.tableId, 'order:created', publicOrder(out.order));
+      }
+      res.json({
+        request: publicPendingRequest(out.request),
+        order: out.order ? publicOrder(out.order) : null,
+        session: publicSessionForStaff(out.session),
+      });
+    }),
+  );
+
   router.post(
     '/sessions/:id/regenerate-pin',
     requireRole('waiter', 'cashier', 'admin'),
@@ -940,7 +1086,10 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
         description: body.description ?? null,
         pricePaise: body.pricePaise,
         category: body.category,
-        isVeg: body.isVeg,
+        isVeg: body.dietType ? body.dietType === 'veg' : body.isVeg,
+        dietType: body.dietType,
+        variants: body.variants ?? [],
+        addons: body.addons ?? [],
         spiceLevel: body.spiceLevel ?? null,
         prepMinutes: body.prepMinutes ?? null,
         imageUrl: body.imageUrl ?? null,
@@ -965,9 +1114,11 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
     }),
   );
 
+  // Sold-out one-tap: waiter/kitchen/malik — jo pehle dekhe wahi band kare,
+  // guest ko turant sold-out dikhta hai (P0, 29 Dec 2026).
   router.patch(
     '/menu/:id/availability',
-    requireRole('admin'),
+    requireRole('waiter', 'kitchen', 'admin'),
     asyncHandler(async (req, res) => {
       const body = availabilitySchema.parse(req.body);
       const existing = await store.getMenuItem(req.params.id);
@@ -975,6 +1126,14 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
         throw notFound('Menu item');
       }
       const item = await store.setMenuItemAvailability(existing.id, body.isAvailable);
+      await store.addAuditLog({
+        restaurantId: req.staff!.restaurantId, actorStaffId: req.staff!.sub,
+        actorEmail: req.staff!.email, actorRole: req.staff!.role,
+        action: body.isAvailable ? 'item_available' : 'item_sold_out',
+        entityType: 'menu_item', entityId: existing.id,
+        details: existing.name, reason: null,
+      });
+      realtime.emitToRestaurant(req.staff!.restaurantId, 'menu:updated', { itemId: existing.id });
       res.json({ item });
     }),
   );
@@ -1027,6 +1186,21 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
       );
       realtime.emitToRestaurant(order.restaurantId, 'order:updated', updated);
       realtime.emitToTable(order.tableId, 'order:updated', updated);
+      if (target === 'cancelled') {
+        // Kitchen ko turant laal alert — khana banana band karein.
+        realtime.emitToRestaurant(order.restaurantId, 'order:cancelled', updated);
+        await store.addAuditLog({
+          restaurantId: order.restaurantId, actorStaffId: req.staff!.sub,
+          actorEmail: req.staff!.email, actorRole: req.staff!.role,
+          action: 'order_cancel', entityType: 'order', entityId: order.id,
+          details: order.items.map((i) => `${i.quantity}× ${i.name}`).join(', '),
+          reason: body.cancelReason ?? null,
+        });
+      }
+      if (target === 'ready') {
+        // Waiter ko alert (toast + sound staff app me).
+        realtime.emitToRestaurant(order.restaurantId, 'order:ready', updated);
+      }
       res.json({ order: updated });
     }),
   );
@@ -1303,6 +1477,7 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
           logoUrl: restaurant?.logoUrl ?? null,
           receiptFooter: restaurant?.receiptFooter ?? null,
           gstin: restaurant?.gstin ?? null,
+          fssai: restaurant?.fssai ?? null,
           orders: orders.filter((o) => o.status !== 'cancelled').map(publicOrder),
         },
       });
@@ -1330,6 +1505,7 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
           logoUrl: restaurant?.logoUrl ?? null,
           receiptFooter: restaurant?.receiptFooter ?? null,
           gstin: restaurant?.gstin ?? null,
+          fssai: restaurant?.fssai ?? null,
           orders: orders.filter((o) => o.status !== 'cancelled').map(publicOrder),
         },
       });

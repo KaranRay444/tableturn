@@ -235,18 +235,28 @@ Staff ko customer flow pata hoga to wo customer ki madad kar payega:
 
 > [Screenshot: Customer order flow — menu, bag, status]
 
-### Session lock — dusra phone kyun block hota hai?
-Jo phone **pehle** table ka QR scan karke order shuru karta hai, table usi phone se **lock** ho jati hai. Dusra phone scan karega to use order karne nahi milega.
+### Dubara order — table block nahi hoti, staff confirm karta hai (29 Dec 2026)
+Ye TableTurn ka session algorithm hai. **Table kabhi completely block nahi hoti.**
 
-**Kyun?** Taaki dusri table wala ya bahar wala aadmi is table par order na kar sake.
+1. **Pehla order normal hota hai.** Jo phone pehle order karta hai wo table ka **primary** phone ban jata hai. Pehle order par staff Verify + Accept karta hai.
+2. **Wahi phone dobara order kare** to bina kisi rukawat ke order ho jata hai.
+3. **Dusra phone** (table par baitha dost, ya galti se scan karne wala) order kare to:
+   - Customer ke phone par **waiting screen** aati hai: *"Table par pehle se order chal raha hai, staff se confirm karwaya ja raha hai…"*
+   - Staff ke Floor screen par upar **lal card** aata hai: *"Table T1 se naya order — wahi customer hai?"* saath me sound, toast aur tab par badge.
+   - Staff table ki taraf dekh kar **Allow** kare to order usi table ke session me jud jata hai aur kitchen me chala jata hai. Dusra phone bhi ab primary ki tarah order kar sakta hai.
+   - **Reject** kare to order banta hi nahi, customer ko polite message milta hai. Reject ke baad wo phone 2 minute tak dobara request nahi bhej sakta.
+   - 2 minute tak jawab na mile to customer **"Staff ko yaad dilao"** button se reminder bhej sakta hai. 10 minute me jawab na aaye to request expire ho jati hai, customer dobara bhej sakta hai.
+   - Ek table par ek samay me **ek hi** pending request rehti hai.
+4. **Bill ban chuka ho** aur naya order aaye to staff confirm karega, lekin order **purana bill clear hone tak hold** rahega. Bill pay hote hi order naye session me apne aap chal jayega — customer ko waiting screen par ye saaf dikhta hai.
+5. Har request, Allow aur Reject **audit log** me record hota hai (malik dekh sakta hai kisne kya kiya).
 
-**Agar ek hi table par dusra aadmi bhi order karna chahe:**
-1. Staff screen par us table ko kholo.
-2. **Allow new device** par click karo.
-3. Ab dusra phone scan karke order kar sakta hai.
+**Malik mode chun sakta hai** (Admin → Dubara order confirmation):
+- **Staff confirmation (default, recommended)** — upar wala tareeka.
+- **Strict block** — purana tareeka, dusra phone order hi nahi kar sakta.
+- **Open** — koi bhi phone seedha order kar sakta hai (bill pending par bhi hold rahega).
 
 ### Table PIN mode (optional — default OFF)
-PIN mode ON karne par customer ko order se pehle table ka **PIN** dalna padta hai. PIN staff batata hai.
+PIN mode ON karne par customer ko order se pehle table ka **PIN** dalna padta hai. PIN staff batata hai. Sahi PIN dalne wala phone seedha jud jata hai — confirmation ka wait nahi.
 
 - **Default OFF hai** — normal restaurant ke liye OFF hi rakho, customer ke liye easy hai.
 - **ON kab karein?** Jab fake order zyada aa rahe hon, ya badi jagah ho jahan staff har table par nazar nahi rakh sakta.
@@ -698,3 +708,58 @@ Table add/edit/hataana, QR change aur QR print — ye sab **sirf malik (admin)**
 ---
 
 *TableTurn Setup Guide — Karan ke dwara taiyaar. Payment setup Karan ke saath decide hoga — abhi pay-at-counter.*
+
+## 20. P0 features — roz ke restaurant kaam (29 Dec 2026)
+
+### Menu variants, add-ons aur diet mark
+- Item me **Half/Full** jaise variants aur **Extra butter/cheese** jaise add-ons lag sakte hain. Malik Admin → Menu → item par **Variant/Add-on** button se set karta hai, format: `Half:149, Full:249` aur `Extra butter:20`.
+- Customer order karte time size + extra chunta hai; price bill aur KOT dono par sahi aata hai.
+- Har item par **veg (hara) / non-veg (lal) / egg (peela)** mark dikhta hai. Malik diet type set karta hai. Customer **Veg only** filter se sirf veg item dekh sakta hai.
+- **Sold out** ek tap me: waiter, kitchen ya malik item ko sold out mark kar sakta hai (kitchen screen par bhi panel hai). Customer ko item grey dikhta hai, order nahi hota.
+- Item note ke ready chips: **Kam mirchi, Jain, No onion** aadi — customer tap kare ya khud likhe; note KOT aur kitchen card par bada dikhta hai.
+- **CSV menu import** (malik): Admin → Menu me template download karo, Excel me bharo, file chuno, **Preview** dekho (galti wali line number ke saath dikhti hai), phir Import. Same naam wala item update ho jata hai.
+
+### Customer quick call
+Customer ek tap me **Waiter bulao / Paani chahiye / Bill chahiye** bhej sakta hai. Staff Floor screen par call card aata hai, kaam ho jaye to **Ho gaya** dabao.
+
+### Takeaway / Counter
+Floor screen par **+ Naya takeaway order**: parcel ya counter order token number ke saath banta hai. Malik Admin → Billing settings me **packaging charge** set kar sakta hai, wo takeaway bill par alag line me aata hai.
+
+### Table status aur transfer
+Floor par table ke rang: **hara = free, narangi = order chal raha, gehra hara = ready, baingani = bill pending, lal = bill manga**. Guest dusri table par chala jaye to table khol kar **Table transfer** se poora order/bill nayi table par bhej do. Saare table QR ek A4 sheet par print karna pehle se hai (Admin → Tables).
+
+### GST bill, FSSAI, bill number, void
+- Bill par **CGST + SGST** alag-alag, **GSTIN** aur **FSSAI number** (malik Billing settings me dalta hai, 14 digit) chapta hai.
+- Har bill ka number **B-000001** sequence me banta hai — beech me gap nahi aata.
+- Bill cancel karna ho to **Void** hota hai, delete kabhi nahi. Void bill number sequence me rehta hai aur Z report me reason + naam ke saath dikhta hai. Paid bill void karne par refund method batana padta hai.
+
+### Discount, void, NC — ek approval system
+- Discount **% ya flat ₹** me, reason hamesha mandatory. Malik ne **staff limit** set ki hai (default 10%): limit ke andar waiter/cashier khud de sakta hai, usse zyada par **malik ka 4-digit PIN** lagega.
+- **Void** aur **NC bill** (no-charge, staff khana/malik ke guest) par hamesha malik PIN + reason lagega.
+- Malik apna PIN Admin → Billing settings → **Apna malik PIN** se set kare. PIN set na ho to staff bada discount/void/NC kar hi nahi payega — pehle PIN set karna zaroori hai.
+- Discount GST se pehle katta hai, bill par line dikhti hai.
+
+### Partial payment aur barabar hisse
+- **Partial payment**: aadha cash, baaki UPI — har entry alag record hoti hai, bacha hua amount dikhta hai.
+- **Barabar hisse**: bill 2–10 logo me barabar baant sakte ho (purana 2-hisse wala tareeka bhi hai).
+- **Round-off** setting ON karne par bill total nearest ₹ ho jata hai, line bill par dikhti hai.
+
+### Service charge — auto kabhi nahi (CCPA rule)
+Service charge **default OFF** hai. Malik enable kare to bhi customer khud choose kare (₹0 / 5% / 10%) tabhi lagta hai. Bill me auto kabhi nahi judta — ye kanoon (CCPA) ka rule hai.
+
+### Day-close Z report aur audit log
+- Reports screen par **Z report**: aaj ki sale, cash/UPI collection, drawer me **expected cash**, aur exception list (discount/void/cancel/reprint — naam + reason ke saath).
+- Raat ko drawer ka cash gino, amount dalo, **Din band karo** dabao. Farak (variance) record ho jata hai aur us din ke bill **lock** ho jate hain — baad me edit nahi honge. Din band sirf malik karta hai.
+- **Audit log** (Admin, sirf malik): kisne kab cancel/discount/void/reprint/settings/order-confirm kiya — sab record, edit/delete nahi hota.
+- Reports screen par **item-wise, category-wise, payment-wise** sale aur discount/void report date range ke saath milti hai.
+
+### Staff PIN login
+- Malik har staff ka **4-digit PIN + naam** set kar sakta hai (Admin → Staff → PIN set karo).
+- Shared device par staff email + PIN se **fast login** kar sakta hai, aur login ke baad **Switch (PIN)** se bina logout kiye dusra staff aa sakta hai.
+- Galat PIN baar-baar dalne par kuch der ke liye rukawat lag jati hai (rate limit).
+
+### Kitchen timer aur alerts
+- Har order par **timer** chalta hai: 15 minute par narangi, 25 minute par lal — late order turant dikhta hai.
+- Order **cancel** ho to kitchen ko lal alert + sound: "ye mat banao". Order **ready** ho to waiter ko sound + toast.
+
+> Demo restaurant me sab staff ka PIN **1234** hai (sirf demo ke liye). Asli restaurant me malik apna PIN khud set kare, demo PIN kabhi asli jagah mat rakho.

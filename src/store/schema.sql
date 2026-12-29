@@ -250,3 +250,136 @@ CREATE INDEX IF NOT EXISTS print_logs_by_ref ON print_logs (kind, ref_id);
 ALTER TABLE dining_tables ADD COLUMN IF NOT EXISTS capacity INTEGER;
 ALTER TABLE dining_tables ADD COLUMN IF NOT EXISTS section TEXT;
 ALTER TABLE dining_tables ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT true;
+
+-- P0 final completeness (29 Dec 2026; idempotent): variants/add-ons, diet,
+-- takeaway token, GST bill number/void/discount/service/packaging/round-off,
+-- partial payments, guest calls, audit log, day-close Z, staff PIN.
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS fssai TEXT;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS packaging_charge_paise INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS round_off_enabled BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS discount_staff_limit_percent INTEGER NOT NULL DEFAULT 10;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS service_charge_enabled BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS next_bill_seq INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS token_seq_date TEXT;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS token_seq INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS diet_type TEXT NOT NULL DEFAULT 'veg';
+ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS variants JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS addons JSONB NOT NULL DEFAULT '[]'::jsonb;
+UPDATE menu_items SET diet_type = 'nonveg' WHERE is_veg = false AND diet_type = 'veg';
+ALTER TABLE staff_users ADD COLUMN IF NOT EXISTS display_name TEXT;
+ALTER TABLE staff_users ADD COLUMN IF NOT EXISTS pin_hash TEXT;
+ALTER TABLE table_sessions ALTER COLUMN table_id DROP NOT NULL;
+ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS order_type TEXT NOT NULL DEFAULT 'dinein';
+ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS token_number INTEGER;
+ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS guest_name TEXT;
+ALTER TABLE table_sessions ADD COLUMN IF NOT EXISTS guest_phone TEXT;
+ALTER TABLE orders ALTER COLUMN table_id DROP NOT NULL;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS order_type TEXT NOT NULL DEFAULT 'dinein';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS token_number INTEGER;
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS variant_name TEXT;
+ALTER TABLE order_items ADD COLUMN IF NOT EXISTS addons JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS bill_number TEXT;
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS discount_paise INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS discount_reason TEXT;
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS discount_by_staff_id TEXT;
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS discount_approved_by_staff_id TEXT;
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS service_charge_paise INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS packaging_paise INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS round_off_paise INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS is_nc BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS void_reason TEXT;
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS void_by_staff_id TEXT;
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS void_at TIMESTAMPTZ;
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS refund_method TEXT;
+DO $$
+BEGIN
+  ALTER TABLE bills DROP CONSTRAINT IF EXISTS bills_status_check;
+  ALTER TABLE bills ADD CONSTRAINT bills_status_check
+    CHECK (status IN ('unpaid', 'paid', 'void'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS bills_number_per_restaurant
+  ON bills (restaurant_id, bill_number) WHERE bill_number IS NOT NULL;
+CREATE TABLE IF NOT EXISTS bill_payments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  bill_id UUID NOT NULL REFERENCES bills(id) ON DELETE CASCADE,
+  restaurant_id UUID NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+  amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+  method TEXT NOT NULL CHECK (method IN ('online', 'cash', 'upi', 'card')),
+  collected_by_staff_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS bill_payments_by_bill ON bill_payments (bill_id);
+CREATE TABLE IF NOT EXISTS guest_calls (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  restaurant_id UUID NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+  table_id UUID NOT NULL REFERENCES dining_tables(id) ON DELETE CASCADE,
+  table_label TEXT NOT NULL DEFAULT '',
+  session_id UUID,
+  type TEXT NOT NULL CHECK (type IN ('waiter', 'water', 'bill')),
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done')),
+  done_at TIMESTAMPTZ,
+  done_by_staff_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS guest_calls_open ON guest_calls (restaurant_id, status);
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  restaurant_id UUID NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+  actor_staff_id TEXT,
+  actor_email TEXT,
+  actor_role TEXT,
+  action TEXT NOT NULL,
+  entity_type TEXT NOT NULL,
+  entity_id TEXT,
+  details TEXT,
+  reason TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS audit_logs_by_restaurant ON audit_logs (restaurant_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS day_closes (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  restaurant_id UUID NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+  date TEXT NOT NULL,
+  expected_cash_paise INTEGER NOT NULL,
+  counted_cash_paise INTEGER NOT NULL,
+  variance_paise INTEGER NOT NULL,
+  summary JSONB NOT NULL DEFAULT '{}'::jsonb,
+  exceptions JSONB NOT NULL DEFAULT '[]'::jsonb,
+  closed_by_staff_id TEXT,
+  closed_by_email TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (restaurant_id, date)
+);
+
+-- Dubara-order staff confirmation (Karan, 29 Dec 2026): dusra device order
+-- kare to table block nahi — pending request staff ke paas jaati hai.
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS session_confirm_mode TEXT NOT NULL DEFAULT 'confirm';
+CREATE TABLE IF NOT EXISTS pending_order_requests (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  restaurant_id UUID NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+  table_id UUID NOT NULL REFERENCES dining_tables(id) ON DELETE CASCADE,
+  table_label TEXT NOT NULL DEFAULT '',
+  session_id UUID,
+  device_token_hash TEXT NOT NULL,
+  items JSONB NOT NULL DEFAULT '[]'::jsonb,
+  total_paise INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending', 'approved', 'rejected', 'expired')),
+  reason TEXT NOT NULL DEFAULT 'occupied' CHECK (reason IN ('occupied', 'bill_pending')),
+  client_order_id TEXT,
+  order_id UUID,
+  decided_by_staff_id TEXT,
+  decided_at TIMESTAMPTZ,
+  reminder_count INTEGER NOT NULL DEFAULT 0,
+  last_reminded_at TIMESTAMPTZ,
+  expires_at TIMESTAMPTZ NOT NULL DEFAULT (now() + interval '10 minutes'),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Ek table par ek hi active request (pending ya approved-hold) — race-proof.
+CREATE UNIQUE INDEX IF NOT EXISTS pending_order_one_active_per_table
+  ON pending_order_requests (table_id)
+  WHERE status = 'pending' OR (status = 'approved' AND order_id IS NULL);
+CREATE INDEX IF NOT EXISTS pending_order_by_restaurant
+  ON pending_order_requests (restaurant_id, status, created_at);

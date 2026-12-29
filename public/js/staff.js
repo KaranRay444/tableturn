@@ -26,6 +26,17 @@
   let subscriptionInfo = null; // admin due-banner source (Batch A)
   let paymentClaims = []; // pending UPI claims (cashier/admin)
   let smsEvidence = []; // unmatched bank SMS evidence
+  let guestCalls = []; // waiter/paani/bill open calls (P0)
+  let pendingOrderRequests = []; // dubara-order staff confirmation
+  let sessionConfirmMode = 'confirm';
+  let takeawayList = []; // open takeaway/counter sessions (P0)
+  const NOTE_CHIPS = ['Kam mirchi', 'Zyada mirchi', 'Jain (no onion-garlic)', 'No onion', 'No garlic', 'Kam tel', 'Bina dhania'];
+  const orderLabel = (order) => order.tokenNumber
+    ? `Token ${order.tokenNumber}${order.orderType === 'counter' ? ' · Counter' : ' · Takeaway'}`
+    : `Table ${tableLabel(order.tableId)}`;
+  const itemLabel = (i) => i.name
+    + (i.variantName ? ` (${i.variantName})` : '')
+    + ((i.addons || []).length ? ` + ${i.addons.map((a) => a.name).join(', ')}` : '');
   const istTime = (iso) =>
     iso
       ? new Date(iso).toLocaleTimeString('en-IN', {
@@ -220,6 +231,30 @@
     }
   });
 
+  $('pin-login-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('pin-login-submit');
+    btn.disabled = true;
+    $('login-error').classList.add('hidden');
+    try {
+      const res = await TT.api('/staff/auth/pin-login', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: $('pin-email').value.trim(),
+          pin: $('pin-code').value.trim(),
+        }),
+      });
+      session = res;
+      sessionStorage.setItem(TOKEN_KEY, JSON.stringify(session));
+      await enterApp();
+    } catch (err) {
+      $('login-error').textContent = err.message;
+      $('login-error').classList.remove('hidden');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
   // Demo logins sirf ?demo=1 par — real restaurant ke staff page par
   // demo password public nahi dikhna chahiye.
   if (new URLSearchParams(location.search).get('demo') === '1') {
@@ -256,7 +291,9 @@
     $('logout').classList.remove('hidden');
     $('conn').classList.remove('hidden');
     $('who').innerHTML = `<span class="chip role">${TT.esc(role())}</span>
-      <span class="meta" style="margin-left:8px">${TT.esc(session.staff.email)}</span>`;
+      <span class="meta" style="margin-left:8px">${TT.esc(session.staff.displayName || session.staff.email)}</span>
+      <button type="button" class="btn ghost small" id="pin-switch" style="margin-left:8px">Switch (PIN)</button>`;
+    $('pin-switch')?.addEventListener('click', openPinSwitch);
     view = LANDING[role()] || 'floor';
     // Deep-link / refresh keeps the tab; a tab this role cannot open
     // lands on their home tab with a friendly note, never a dead end.
@@ -302,6 +339,9 @@
         if (v.id === 'floor' && readyCount) badge = `<span class="count">${readyCount} ready</span>`;
         if (v.id === 'floor' && paymentClaims.length)
           badge += `<span class="count pay-count">${paymentClaims.length} payment verify</span>`;
+        const waitingCount = pendingOrderRequests.filter((r) => r.status === 'pending').length;
+        if (v.id === 'floor' && waitingCount)
+          badge += `<span class="count pay-count">🔔 ${waitingCount} order confirm</span>`;
         return `<button type="button" class="tab ${view === v.id ? 'active' : ''}" data-view="${v.id}" aria-current="${view === v.id ? 'page' : 'false'}">${v.label}${badge}</button>`;
       })
       .join('');
@@ -329,7 +369,7 @@
       const isNew = !knownOrderIds.has(order.id);
       if (isNew) newOrderIds.add(order.id);
       TT.beep();
-      if (view !== 'kitchen') TT.toast(`New order — Table ${tableLabel(order.tableId)}`);
+      if (view !== 'kitchen') TT.toast(`New order — ${orderLabel(order)}`);
       if (isNew && printing?.printAutoKot && ['kitchen', 'admin'].includes(role())) {
         printKotSlip(order).catch(() => {});
       }
@@ -346,8 +386,58 @@
       TT.toast(`Table ${tableLabel(info.tableId)} par naya phone join maang raha hai — Floor me Allow karo`);
       onEvent();
     });
+    socket.on('order-request:created', (info) => {
+      TT.beep();
+      TT.toast(`🔔 Table ${info.tableLabel} se naya order — wahi customer hai? Floor me Allow/Reject karo`);
+      onEvent();
+    });
+    socket.on('order-request:reminded', (info) => {
+      TT.beep();
+      TT.toast(`🔔 Table ${info.tableLabel} ka guest wait kar raha hai — order confirm karo`);
+      onEvent();
+    });
+    socket.on('order-request:decided', onEvent);
     socket.on('waiter:called', (info) => {
+      TT.beep();
       TT.toast(`Table ${info.tableLabel || tableLabel(info.tableId)} par waiter bulaya hai`);
+      onEvent();
+    });
+    socket.on('guest:called', (call) => {
+      TT.beep();
+      TT.toast(call.type === 'water'
+        ? `Table ${call.tableLabel} ko paani chahiye 💧`
+        : call.type === 'bill'
+          ? `Table ${call.tableLabel} ne bill manga 🧾`
+          : `Table ${call.tableLabel} par waiter bulaya hai 🛎`);
+      onEvent();
+    });
+    socket.on('guest:call-done', onEvent);
+    socket.on('order:cancelled', (order) => {
+      TT.beep();
+      TT.toast(`❌ Order CANCEL — ${orderLabel(order)}: ${order.items.map((i) => `${i.quantity}× ${itemLabel(i)}`).join(', ')}${order.cancelReason ? ` (${order.cancelReason})` : ''} — ye mat banao!`, true);
+      onEvent();
+    });
+    socket.on('order:ready', (order) => {
+      if (['waiter', 'admin'].includes(role())) {
+        TT.beep();
+        TT.toast(`✅ Ready hai — ${orderLabel(order)} par serve karo`);
+      }
+      onEvent();
+    });
+    socket.on('bill:updated', onEvent);
+    socket.on('bill:void', (bill) => {
+      TT.toast(`Bill ${bill.billNumber || ''} void ho gaya`, true);
+      onEvent();
+    });
+    socket.on('bill:payment', onEvent);
+    socket.on('menu:updated', onEvent);
+    socket.on('session:transferred', (info) => {
+      TT.toast(`Guest ${info.toLabel} par transfer ho gaya`);
+      onEvent();
+    });
+    socket.on('day:closed', (info) => {
+      TT.toast(`${info.date} ka din band ho gaya (Z report)`);
+      onEvent();
     });
     socket.on('session:closed', onEvent);
     socket.on('session:opened', onEvent);
@@ -392,6 +482,10 @@
       staffApi('/staff/orders/active'),
     ]);
     tables = tablesRes.tables;
+    guestCalls = tablesRes.guestCalls || [];
+    pendingOrderRequests = tablesRes.pendingOrderRequests || [];
+    sessionConfirmMode = tablesRes.sessionConfirmMode || 'confirm';
+    takeawayList = tablesRes.takeaway || [];
     if (['waiter', 'cashier', 'admin'].includes(role())) {
       try {
         const claimsRes = await staffApi('/staff/payment-claims');
@@ -437,10 +531,10 @@
       CANCELLABLE.includes(order.status) && ['waiter', 'cashier', 'admin'].includes(role());
     const ageMin = (Date.now() - new Date(order.createdAt).getTime()) / 60000;
     const verifyFirst = order.isFirstInSession && order.status === 'placed';
-    return `<article class="card kot-card ${newOrderIds.has(order.id) ? 'is-new' : ''} ${verifyFirst ? 'verify-first' : ''} ${isOldest ? 'kot-oldest' : ''}">
+    return `<article class="card kot-card ${newOrderIds.has(order.id) ? 'is-new' : ''} ${verifyFirst ? 'verify-first' : ''} ${isOldest ? 'kot-oldest' : ''} ${ageMin >= 25 ? 'kot-critical' : ageMin >= 15 ? 'kot-late' : ''}">
       <div class="head">
-        <span class="table-label ${verifyFirst ? 'big' : ''}">Table ${TT.esc(tableLabel(order.tableId))}</span>
-        <span class="elapsed ${ageMin >= 15 ? 'late' : ''}" data-elapsed="${order.createdAt}">${TT.elapsed(order.createdAt)}</span>
+        <span class="table-label ${verifyFirst ? 'big' : ''}">${TT.esc(orderLabel(order))}</span>
+        <span class="elapsed ${ageMin >= 25 ? 'critical' : ageMin >= 15 ? 'late' : ''}" data-elapsed="${order.createdAt}" title="Kitchen timer">⏱ ${TT.elapsed(order.createdAt)}</span>
       </div>
       ${isOldest ? '<div class="oldest-banner">⏰ Sabse purana order — pehle ye banao</div>' : ''}
       ${queuePos ? `<div class="muted small">Queue me #${queuePos} · purana order upar</div>` : ''}
@@ -448,8 +542,8 @@
       <ul>
         ${order.items
           .map(
-            (i) => `<li><span class="q">${i.quantity}×</span>${TT.esc(i.name)}
-              ${i.note ? `<div class="note">${TT.esc(i.note)}</div>` : ''}</li>`,
+            (i) => `<li><span class="q">${i.quantity}×</span>${TT.esc(itemLabel(i))}
+              ${i.note ? `<div class="note">⚠ ${TT.esc(i.note)}</div>` : ''}</li>`,
           )
           .join('')}
       </ul>
@@ -520,6 +614,41 @@
           })
           .join('')}
       </div>`;
+    // Sold-out one-tap panel (kitchen/waiter/malik) — item khatam ho to yahin band karo.
+    if (['kitchen', 'waiter', 'admin'].includes(role())) {
+      const panel = document.createElement('section');
+      panel.className = 'card';
+      panel.style.cssText = 'padding:16px;margin-top:18px';
+      panel.innerHTML = `<h3 class="section-title" style="margin-top:0">Sold out one-tap</h3>
+        <p class="muted small">Item khatam ho gaya? Band kar do — guest ko turant sold out dikhega.</p>
+        <div id="soldout-list"><div class="skeleton">Menu load ho raha hai…</div></div>`;
+      $('view-slot').appendChild(panel);
+      staffApi('/staff/menu').then(({ menu: items }) => {
+        menu = items;
+        const list = panel.querySelector('#soldout-list');
+        if (!list) return;
+        list.innerHTML = items.map((item) => `
+          <div class="member-row">
+            <div class="who"><div class="email" data-i18n-skip>${TT.esc(item.name)}</div>
+              <div class="meta">${TT.esc(item.category)} · ${item.isAvailable ? 'Available hai' : '<strong>Sold out hai</strong>'}</div></div>
+            <button type="button" class="btn ${item.isAvailable ? 'secondary danger' : 'success'} small"
+              data-soldout="${item.id}" data-next="${item.isAvailable ? '0' : '1'}">
+              ${item.isAvailable ? 'Sold out karo' : 'Wapas available karo'}</button>
+          </div>`).join('');
+        list.querySelectorAll('[data-soldout]').forEach((btn) =>
+          btn.addEventListener('click', async () => {
+            btn.disabled = true;
+            try {
+              await staffApi(`/staff/menu/${btn.dataset.soldout}/availability`, {
+                method: 'PATCH',
+                body: JSON.stringify({ isAvailable: btn.dataset.next === '1' }),
+              });
+              TT.toast(btn.dataset.next === '1' ? 'Item wapas available hai' : 'Item sold out kar diya — guest ko dikh gaya');
+              await refresh();
+            } catch (err) { TT.toast(err.message, true); btn.disabled = false; }
+          }));
+      }).catch(() => {});
+    }
     const cancelled = tables.flatMap((t) =>
       (t.orders || []).filter((o) => o.status === 'cancelled').map((o) => ({ ...o, tableLabel: t.label })));
     if (cancelled.length) {
@@ -643,9 +772,16 @@
   /* ---------------- floor & billing ---------------- */
 
   function tableState(table) {
+    const call = guestCalls.find((c) => c.tableId === table.id);
+    if (call?.type === 'bill')
+      return { chip: '<span class="chip bill-called">🧾 Bill manga</span>', key: 'bill-called' };
     if (!table.session) return { chip: '<span class="chip free">Free</span>', key: 'free' };
     if (table.bill && table.bill.status === 'unpaid')
-      return { chip: '<span class="chip billed">Bill pending</span>', key: 'billed' };
+      return { chip: `<span class="chip billed">Bill pending${table.bill.billNumber ? ` · ${TT.esc(table.bill.billNumber)}` : ''}</span>`, key: 'billed' };
+    if (table.floorStatus === 'ready')
+      return { chip: '<span class="chip ready">Ready to serve</span>', key: 'ready' };
+    if (table.floorStatus === 'running')
+      return { chip: '<span class="chip occupied">Order chal raha hai</span>', key: 'running' };
     return { chip: '<span class="chip occupied">Occupied</span>', key: 'occupied' };
   }
 
@@ -738,11 +874,308 @@
     );
   }
 
+
+  /* ---------------- P0 helpers: PIN switch, calls, takeaway ---------------- */
+
+  async function openPinSwitch() {
+    let staffList = [];
+    try {
+      const res = await staffApi('/staff/pin-switch-list');
+      staffList = res.staff || [];
+    } catch (err) { TT.toast(err.message, true); return; }
+    openModal({
+      title: 'Staff switch karo (PIN)',
+      bodyHtml: `
+        <p class="muted small" style="margin:0 0 12px">Shared device par naam chuno aur apna 4-digit PIN dalo — har kaam tumhare naam se record hoga.</p>
+        <div class="field"><label for="switch-staff">Staff</label>
+          <select id="switch-staff" name="staffId">
+            ${staffList.map((m) => `<option value="${m.id}" ${m.hasPin ? '' : 'disabled'}>${TT.esc(m.name)} (${TT.esc(m.role)})${m.hasPin ? '' : ' — PIN set nahi hai'}</option>`).join('')}
+          </select></div>
+        <div class="field"><label for="switch-pin">4-digit PIN</label>
+          <input id="switch-pin" name="pin" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" placeholder="• • • •" autocomplete="one-time-code" /></div>`,
+      submitLabel: 'Switch karo',
+      onSubmit: async (form) => {
+        const res = await TT.api('/staff/auth/pin-login', {
+          method: 'POST',
+          body: JSON.stringify({ staffId: form.get('staffId'), pin: String(form.get('pin') || '') }),
+        });
+        session = res;
+        sessionStorage.setItem(TOKEN_KEY, JSON.stringify(session));
+        TT.toast(`Ab tum ${res.staff.displayName || res.staff.email} (${res.staff.role}) ho`);
+        await enterApp();
+      },
+    });
+  }
+
+
+  function orderRequestsHtml() {
+    if (!pendingOrderRequests.length || !['waiter', 'cashier', 'admin'].includes(role())) return '';
+    return `<h2 class="section-title">🔔 Naya order confirmation (${pendingOrderRequests.length})</h2>
+      <div class="floor-grid" style="margin-bottom:18px">
+        ${pendingOrderRequests.map((r) => `<article class="card claim-card request-card">
+          <div class="head"><span class="label">Table ${TT.esc(r.tableLabel)} se naya order</span>
+            <span class="chip ${r.hold ? 'billed' : 'occupied'}">${r.hold ? 'Bill clear ka wait' : 'Wahi customer hai?'}</span></div>
+          <p class="muted small" style="margin:6px 0">${r.reason === 'bill_pending'
+            ? 'Table ka bill pending hai — Allow karne par purana bill clear hote hi order chalega.'
+            : 'Table par pehle se order chal raha hai, dusre phone se order aaya hai. Table par wahi guest hai to Allow karo.'}</p>
+          ${r.items.map((i) => `<div class="stats"><span>${i.quantity}× ${TT.esc(itemLabel(i))}${i.note ? ` (${TT.esc(i.note)})` : ''}</span>
+            <span class="num">${TT.money(i.pricePaise * i.quantity)}</span></div>`).join('')}
+          <div class="stats"><span>Total · wait ${TT.elapsed(r.createdAt)}${r.reminderCount ? ` · ${r.reminderCount} reminder` : ''}</span>
+            <span class="num"><strong>${TT.money(r.totalPaise)}</strong></span></div>
+          ${r.status === 'pending' ? `<div class="actions" style="margin-top:10px">
+            <button type="button" class="btn success small" data-request-allow="${r.id}">✓ Allow — order jud jaye</button>
+            <button type="button" class="btn secondary small danger" data-request-reject="${r.id}">Reject</button>
+          </div>` : '<p class="muted small" style="margin-top:8px">Allow ho gaya hai — purana bill clear hote hi order apne aap chalega.</p>'}
+        </article>`).join('')}
+      </div>`;
+  }
+
+  function bindOrderRequestButtons(scope) {
+    const decide = async (btn, action) => {
+      btn.disabled = true;
+      try {
+        const out = await staffApi(`/staff/order-requests/${btn.dataset.requestAllow || btn.dataset.requestReject}/${action}`, {
+          method: 'POST', body: '{}',
+        });
+        TT.toast(action === 'reject'
+          ? 'Request reject kar di — order nahi bana'
+          : out.order
+            ? 'Allow ho gaya — order kitchen me gaya ✓'
+            : 'Allow ho gaya — bill clear hote hi order chalega');
+        await refresh();
+      } catch (err) { TT.toast(err.message, true); btn.disabled = false; }
+    };
+    scope.querySelectorAll('[data-request-allow]').forEach((btn) =>
+      btn.addEventListener('click', () => decide(btn, 'allow')));
+    scope.querySelectorAll('[data-request-reject]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        if (confirm('Reject karein? Guest ko polite message jayega aur order nahi banega.')) {
+          decide(btn, 'reject');
+        }
+      }));
+  }
+
+  function guestCallsHtml() {
+    if (!guestCalls.length || !['waiter', 'cashier', 'admin'].includes(role())) return '';
+    const label = { waiter: '🛎 Waiter bulaya', water: '💧 Paani chahiye', bill: '🧾 Bill chahiye' };
+    return `<h2 class="section-title">Guest calls (${guestCalls.length})</h2>
+      <div class="floor-grid" style="margin-bottom:18px">
+        ${guestCalls.map((c) => `<article class="card claim-card call-card">
+          <div class="head"><span class="label">Table ${TT.esc(c.tableLabel)}</span>
+            <span class="chip occupied">${label[c.type] || TT.esc(c.type)}</span></div>
+          <div class="stats"><span>Kitni der se</span><span class="num">${TT.elapsed(c.createdAt)}</span></div>
+          <div class="actions"><button type="button" class="btn success small" data-call-done="${c.id}">Ho gaya ✓</button></div>
+        </article>`).join('')}
+      </div>`;
+  }
+
+  function bindGuestCallButtons(scope) {
+    scope.querySelectorAll('[data-call-done]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          await staffApi(`/staff/guest-calls/${btn.dataset.callDone}/done`, { method: 'POST', body: '{}' });
+          TT.toast('Call complete mark kar diya');
+          await refresh();
+        } catch (err) { TT.toast(err.message, true); btn.disabled = false; }
+      }));
+  }
+
+  function takeawayHtml() {
+    if (!['waiter', 'cashier', 'admin'].includes(role())) return '';
+    const cards = takeawayList.map((entry) => {
+      const sess = entry.session;
+      const live = entry.orders.filter((o) => o.status !== 'cancelled');
+      const allServed = live.length > 0 && live.every((o) => ['served', 'billed'].includes(o.status));
+      return `<article class="card table-card is-takeaway">
+        <div class="head"><span class="label">Token ${sess.tokenNumber}</span>
+          <span class="chip billed">${sess.orderType === 'counter' ? 'Counter' : 'Takeaway'}</span></div>
+        ${sess.guestName ? `<div class="stats"><span>Naam</span><span>${TT.esc(sess.guestName)}${sess.guestPhone ? ` · ${TT.esc(sess.guestPhone)}` : ''}</span></div>` : ''}
+        ${entry.orders.map((o) => `<div class="stats"><span>${o.items.map((i) => `${i.quantity}× ${TT.esc(itemLabel(i))}`).join(', ')}</span>
+          <span>${TT.statusChip(o.status)}</span></div>
+          <div class="actions" style="margin:6px 0">
+            ${NEXT[o.status] && NEXT[o.status].roles.includes(role())
+              ? `<button type="button" class="btn small" data-advance="${o.id}" data-status="${NEXT[o.status].status}">${NEXT[o.status].label}</button>` : ''}
+            ${CANCELLABLE.includes(o.status)
+              ? `<button type="button" class="btn secondary small" data-advance="${o.id}" data-status="cancelled">Cancel</button>` : ''}
+          </div>`).join('')}
+        <div class="stats"><span>${entry.bill ? `Bill ${TT.esc(entry.bill.billNumber || '')}` : 'Running total'}</span>
+          <span class="num"><strong>${TT.money(entry.bill ? entry.bill.totalPaise : entry.runningTotalPaise)}</strong></span></div>
+        ${!entry.bill && allServed
+          ? `<button type="button" class="btn block" data-takeaway-bill="${sess.id}" style="margin-top:10px">Bill banao</button>` : ''}
+        ${entry.bill && entry.bill.status === 'unpaid'
+          ? `<div class="actions" style="margin-top:10px">
+               ${paymentMethods.cash ? `<button type="button" class="btn success small" data-takeaway-pay="${entry.bill.id}" data-method="cash">Cash mila</button>` : ''}
+               ${paymentMethods.upi ? `<button type="button" class="btn success small" data-takeaway-pay="${entry.bill.id}" data-method="upi">UPI mila</button>` : ''}
+               ${paymentMethods.card ? `<button type="button" class="btn success small" data-takeaway-pay="${entry.bill.id}" data-method="card">Card mila</button>` : ''}
+             </div>` : ''}
+      </article>`;
+    }).join('');
+    return `<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+        <h2 class="section-title" style="margin:0">Takeaway / Counter (${takeawayList.length})</h2>
+        <button type="button" class="btn" id="new-takeaway">+ Naya takeaway order</button>
+      </div>
+      ${takeawayList.length ? `<div class="floor-grid" style="margin:14px 0 18px">${cards}</div>`
+        : '<p class="muted small" style="margin:10px 0 18px">Abhi koi takeaway/counter order nahi hai. Parcel order yahan token number ke saath chalega.</p>'}`;
+  }
+
+  function bindTakeawayButtons(scope) {
+    scope.querySelector('#new-takeaway')?.addEventListener('click', openTakeawayModal);
+    scope.querySelectorAll('[data-takeaway-bill]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          const out = await staffApi(`/staff/sessions/${btn.dataset.takeawayBill}/bill`, { method: 'POST', body: '{}' });
+          TT.toast(`Bill ${out.bill.billNumber || ''} ready — ${TT.money(out.bill.totalPaise)}${out.bill.packagingPaise ? ` (packaging ${TT.money(out.bill.packagingPaise)} shamil)` : ''}`);
+          await refresh();
+        } catch (err) { TT.toast(err.message, true); btn.disabled = false; }
+      }));
+    scope.querySelectorAll('[data-takeaway-pay]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          const out = await staffApi(`/staff/bills/${btn.dataset.takeawayPay}/pay`, {
+            method: 'POST', body: JSON.stringify({ method: btn.dataset.method }),
+          });
+          TT.toast(`Payment mil gaya — ${TT.money(out.bill.totalPaise)}`);
+          await refresh();
+          showReceipt(out.bill, out.receipt);
+        } catch (err) { TT.toast(err.message, true); btn.disabled = false; }
+      }));
+    bindAdvanceButtons(scope);
+  }
+
+  async function openTakeawayModal() {
+    let items = menu;
+    try {
+      const res = await staffApi('/staff/menu');
+      items = res.menu; menu = items;
+    } catch (err) { TT.toast(err.message, true); return; }
+    const cart = new Map(); // key -> {menuItemId, variantId, addonIds, quantity, note}
+    const keyOf = (id, v, a) => [id, v || '', [...a].sort().join('+')].join('|');
+    const unitOf = (item, line) => {
+      let price = item.pricePaise;
+      const variant = (item.variants || []).find((v) => v.id === line.variantId);
+      if (variant) price = variant.pricePaise;
+      for (const id of line.addonIds) {
+        const addon = (item.addons || []).find((a) => a.id === id);
+        if (addon) price += addon.pricePaise;
+      }
+      return price;
+    };
+    const renderCart = () => {
+      const slot = document.getElementById('tk-cart');
+      if (!slot) return;
+      const lines = [...cart.entries()];
+      const total = lines.reduce((sum, [, line]) => {
+        const item = items.find((m) => m.id === line.menuItemId);
+        return sum + unitOf(item, line) * line.quantity;
+      }, 0);
+      slot.innerHTML = lines.length
+        ? lines.map(([key, line]) => {
+            const item = items.find((m) => m.id === line.menuItemId);
+            const variant = (item.variants || []).find((v) => v.id === line.variantId);
+            const addons = line.addonIds.map((id) => (item.addons || []).find((a) => a.id === id)?.name).filter(Boolean);
+            return `<div class="stats"><span>${line.quantity}× ${TT.esc(item.name)}${variant ? ` (${TT.esc(variant.name)})` : ''}${addons.length ? ` + ${TT.esc(addons.join(', '))}` : ''}${line.note ? ` · ${TT.esc(line.note)}` : ''}</span>
+              <span class="num">${TT.money(unitOf(item, line) * line.quantity)}
+              <button type="button" class="btn secondary small" data-tk-remove="${TT.esc(key)}">×</button></span></div>`;
+          }).join('') + `<div class="stats"><span><strong>Subtotal</strong></span><span class="num"><strong>${TT.money(total)}</strong></span></div>
+            <p class="muted small">GST + packaging charge bill par jud jayega.</p>`
+        : '<p class="muted small">Neeche se item add karo.</p>';
+      slot.querySelectorAll('[data-tk-remove]').forEach((btn) =>
+        btn.addEventListener('click', () => { cart.delete(btn.dataset.tkRemove); renderCart(); }));
+    };
+    openModal({
+      title: 'Naya takeaway / counter order',
+      submitLabel: 'Order bhejo (token milega)',
+      bodyHtml: `
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+          <div class="field"><label for="tk-type">Order type</label>
+            <select id="tk-type" name="orderType">
+              <option value="takeaway">Takeaway (parcel)</option>
+              <option value="counter">Counter</option>
+            </select></div>
+          <div class="field"><label for="tk-name">Guest naam (optional)</label>
+            <input id="tk-name" name="guestName" maxlength="60" placeholder="Naam" /></div>
+        </div>
+        <div class="field"><label for="tk-phone">Phone (optional)</label>
+          <input id="tk-phone" name="guestPhone" maxlength="15" inputmode="tel" placeholder="Mobile number" /></div>
+        <div id="tk-cart" style="margin:10px 0"></div>
+        <h4 style="margin:12px 0 8px">Item add karo</h4>
+        <div style="max-height:300px;overflow:auto">
+        ${items.map((item) => `
+          <div class="member-row" style="align-items:flex-start">
+            <div class="who">
+              <div class="email" data-i18n-skip>${TT.esc(item.name)} ${item.isAvailable === false ? '<span class="chip cancelled">Sold out</span>' : ''}</div>
+              <div class="meta">${TT.esc(item.category)} · ${TT.money(item.pricePaise)}</div>
+              ${(item.variants || []).length ? `<select data-tk-variant="${item.id}" style="margin-top:6px">
+                ${item.variants.map((v) => `<option value="${TT.esc(v.id)}">${TT.esc(v.name)} · ${TT.money(v.pricePaise)}</option>`).join('')}
+              </select>` : ''}
+              ${(item.addons || []).length ? `<div style="margin-top:6px">${item.addons.map((a) =>
+                `<label class="muted small" style="margin-right:10px"><input type="checkbox" data-tk-addon="${item.id}" value="${TT.esc(a.id)}" /> ${TT.esc(a.name)} +${TT.money(a.pricePaise)}</label>`).join('')}</div>` : ''}
+              <div style="margin-top:6px">${NOTE_CHIPS.slice(0, 4).map((chip) =>
+                `<button type="button" class="btn secondary small" data-tk-chip="${item.id}" data-chip="${TT.esc(chip)}" style="margin:0 4px 4px 0">${TT.esc(chip)}</button>`).join('')}
+                <input data-tk-note="${item.id}" maxlength="200" placeholder="Note (optional)" style="margin-top:4px" /></div>
+            </div>
+            <button type="button" class="btn small" data-tk-add="${item.id}" ${item.isAvailable === false ? 'disabled' : ''}>+ Add</button>
+          </div>`).join('')}
+        </div>`,
+      onSubmit: async (form) => {
+        if (!cart.size) throw new Error('Pehle kam se kam ek item add karo');
+        const out = await staffApi('/staff/takeaway/orders', {
+          method: 'POST',
+          body: JSON.stringify({
+            orderType: form.get('orderType'),
+            guestName: String(form.get('guestName') || '').trim() || null,
+            guestPhone: String(form.get('guestPhone') || '').trim() || null,
+            items: [...cart.values()],
+          }),
+        });
+        TT.toast(`Token ${out.tokenNumber} — order kitchen me gaya ✓`);
+        await refresh();
+      },
+    });
+    renderCart();
+    document.querySelectorAll('[data-tk-add]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const item = items.find((m) => m.id === btn.dataset.tkAdd);
+        const variantId = document.querySelector(`[data-tk-variant="${item.id}"]`)?.value
+          || (item.variants || [])[0]?.id || null;
+        const addonIds = [...document.querySelectorAll(`[data-tk-addon="${item.id}"]:checked`)].map((c) => c.value);
+        const note = document.querySelector(`[data-tk-note="${item.id}"]`)?.value.trim() || '';
+        const key = keyOf(item.id, variantId, addonIds);
+        const line = cart.get(key) || { menuItemId: item.id, variantId, addonIds, quantity: 0, note: '' };
+        line.quantity += 1;
+        if (note) line.note = note;
+        cart.set(key, line);
+        renderCart();
+      }));
+    document.querySelectorAll('[data-tk-chip]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const input = document.querySelector(`[data-tk-note="${btn.dataset.tkChip}"]`);
+        if (!input) return;
+        const value = btn.dataset.chip;
+        input.value = input.value.includes(value)
+          ? input.value.replace(value, '').replace(/^,\s*|,\s*$/g, '').trim()
+          : [input.value.trim(), value].filter(Boolean).join(', ');
+      }));
+  }
+
   function renderFloor() {
     $('view-slot').innerHTML = `
       ${dashHead('Floor & billing', 'Table tap karo — orders, bill aur payment sab andar.')}
+      ${orderRequestsHtml()}
+      ${guestCallsHtml()}
       ${claimsHtml()}
+      ${takeawayHtml()}
       <h2 class="section-title">Tables</h2>
+      <div class="floor-legend">
+        <span><i class="dot free"></i>Free</span>
+        <span><i class="dot running"></i>Order chal raha</span>
+        <span><i class="dot ready"></i>Ready</span>
+        <span><i class="dot billed"></i>Bill pending</span>
+        <span><i class="dot bill-called"></i>Bill manga</span>
+      </div>
       <div class="floor-grid">
         ${tables
           .map((table) => {
@@ -803,6 +1236,9 @@
       }),
     );
     bindClaimButtons($('view-slot'));
+    bindGuestCallButtons($('view-slot'));
+    bindOrderRequestButtons($('view-slot'));
+    bindTakeawayButtons($('view-slot'));
   }
 
   function closeModal() {
@@ -908,7 +1344,7 @@
     const size = printing?.printPaperSize || '80';
     const widthMm = size === 'a4' ? 190 : Number(size) - 8;
     const lines = (order.items || [])
-      .map((i) => `<div>${i.quantity} x ${TT.esc(i.name)}${i.note ? `<br/><em>${TT.esc(i.note)}</em>` : ''}</div>`)
+      .map((i) => `<div>${i.quantity} x ${TT.esc(itemLabel(i))}${i.note ? `<br/><strong>⚠ ${TT.esc(i.note)}</strong>` : ''}</div>`)
       .join('');
     const frame = document.createElement('iframe');
     frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
@@ -920,7 +1356,7 @@
       body { font-family: monospace; width: ${widthMm}mm; margin: 0; }
       h1 { font-size: 20px; margin: 0 0 4px; } div { font-size: 15px; padding: 3px 0; border-bottom: 1px dashed #999; }
       </style></head><body>
-      <h1>KOT — Table ${TT.esc(tableLabel(order.tableId))}</h1>
+      <h1>KOT — ${TT.esc(orderLabel(order))}</h1>
       <div>${new Date(order.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</div>
       ${lines}
       <div>Order #${TT.esc(String(order.id).slice(0, 8).toUpperCase())}</div>
@@ -938,14 +1374,14 @@
     const byName = new Map();
     for (const order of receipt?.orders || []) {
       for (const line of order.items || []) {
-        const key = `${line.name}|${line.pricePaise}`;
+        const key = `${itemLabel(line)}|${line.pricePaise}`;
         const existing = byName.get(key);
         if (existing) {
           existing.quantity += line.quantity;
           existing.amountPaise += line.pricePaise * line.quantity;
         } else {
           const entry = {
-            name: line.name,
+            name: itemLabel(line),
             quantity: line.quantity,
             amountPaise: line.pricePaise * line.quantity,
           };
@@ -961,13 +1397,21 @@
       receiptFooter: receipt?.receiptFooter ?? null,
       logoUrl: receipt?.logoUrl ?? null,
       gstin: receipt?.gstin ?? null,
+      fssai: receipt?.fssai ?? null,
+      billNumber: bill.billNumber || null,
+      discountPaise: bill.discountPaise || 0,
+      serviceChargePaise: bill.serviceChargePaise || 0,
+      packagingPaise: bill.packagingPaise || 0,
+      roundOffPaise: bill.roundOffPaise || 0,
+      isNc: Boolean(bill.isNc),
+      void: bill.status === 'void',
       showLogo: p.printShowLogo !== false,
       showGstin: p.printShowGstin !== false,
       showTableOrder: p.printShowTableOrder !== false,
       duplicateWatermark: p.printDuplicateWatermark !== false,
       copies: p.printCopies || 1,
       tableLabel: receipt?.tableLabel || '',
-      orderLabel: bill.id ? `#${String(bill.id).slice(0, 8).toUpperCase()}` : '',
+      orderLabel: bill.billNumber || (bill.id ? `#${String(bill.id).slice(0, 8).toUpperCase()}` : ''),
       billId: bill.id,
       paidAt: bill.paidAt || bill.createdAt,
       paid: bill.status === 'paid',
@@ -1033,7 +1477,7 @@
       const splits = table.splits || [];
       const splitBox = splits.length
         ? `<section class="security-box" style="margin:0 0 12px">
-             <h3>Bill split — 2 hisse</h3>
+             <h3>Bill split — hisse</h3>
              ${splits.map((s) => `<div class="stats"><span>${TT.esc(s.label)}</span>
                <span class="num"><strong>${TT.money(s.amountPaise)}</strong> · ${s.status === 'paid' ? `paid ✓ (${TT.esc((s.method || '').toUpperCase())})` : 'baki hai'}</span></div>
                ${s.status !== 'paid' && canBill ? `<div class="actions" style="margin:6px 0 10px">
@@ -1051,10 +1495,37 @@
                  <input id="m-split-first" type="number" min="1" step="1" inputmode="numeric"
                    value="${Math.round(table.bill.totalPaise / 200)}" /></div>
                <button type="button" class="btn secondary small" id="m-split">Bill 2 hisso me baanto</button>
+               <div class="field" style="margin:12px 0 8px"><label for="m-split-parts">Ya barabar hisse (2-10 log)</label>
+                 <input id="m-split-parts" type="number" min="2" max="10" step="1" value="3" /></div>
+               <button type="button" class="btn secondary small" id="m-split-equal">Barabar hisso me baanto</button>
+               <h4 style="margin:16px 0 6px">Partial payment (aadha cash, baaki UPI)</h4>
+               <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+                 <div class="field" style="margin:0"><label for="m-partial-amount">Amount (₹)</label>
+                   <input id="m-partial-amount" type="number" min="1" step="1" placeholder="500" /></div>
+                 <div class="field" style="margin:0"><label for="m-partial-method">Method</label>
+                   <select id="m-partial-method">
+                     ${paymentMethods.cash ? '<option value="cash">Cash</option>' : ''}
+                     ${paymentMethods.upi ? '<option value="upi">UPI</option>' : ''}
+                     ${paymentMethods.card ? '<option value="card">Card</option>' : ''}
+                   </select></div>
+               </div>
+               <div id="m-partial-state" class="muted small" style="margin:8px 0"></div>
+               <button type="button" class="btn secondary small" id="m-partial">Partial payment entry karo</button>
              </section>`
           : '';
+      const adjustBox = canBill
+        ? `<section class="security-box" style="margin:0 0 12px">
+             <h3>Discount / Void / NC</h3>
+             <p class="muted small" style="margin:0 0 8px">Discount limit se zyada, void aur NC par malik ka PIN lagega. Reason hamesha mandatory hai.</p>
+             <div class="actions">
+               <button type="button" class="btn secondary small" id="m-discount">Discount do</button>
+               ${['cashier', 'admin'].includes(role()) ? '<button type="button" class="btn secondary small danger" id="m-void">Bill void karo</button>' : ''}
+               ${['cashier', 'admin'].includes(role()) ? '<button type="button" class="btn secondary small" id="m-nc">NC bill (no charge)</button>' : ''}
+             </div>
+           </section>`
+        : '';
       actions = canBill
-        ? `${claimBox}${splitBox}${splits.length ? '' : `${utrField}${methodBtns}
+        ? `${claimBox}${splitBox}${adjustBox}${splits.length ? '' : `${utrField}${methodBtns}
            <button type="button" class="btn secondary" id="m-pay-online">Collect online</button>`}
            <button type="button" class="btn secondary" id="m-receipt">Receipt / print</button>`
         : `${splitBox}<span class="muted small">Payment waiter/cashier collect karta hai.</span>`;
@@ -1066,7 +1537,13 @@
            <div class="row"><span>Subtotal</span><span class="num">${TT.money(bill.subtotalPaise)}</span></div>
            <div class="row muted"><span>CGST</span><span class="num">${TT.money(bill.cgstPaise)}</span></div>
            <div class="row muted"><span>SGST</span><span class="num">${TT.money(bill.sgstPaise)}</span></div>
-           <div class="row grand"><span>Total</span><span class="num">${TT.money(bill.totalPaise)}</span></div>
+           ${bill.discountPaise ? `<div class="row" style="color:#15803d"><span>Discount${bill.discountReason ? ` (${TT.esc(bill.discountReason)})` : ''}</span><span class="num">−${TT.money(bill.discountPaise)}</span></div>` : ''}
+           ${bill.packagingPaise ? `<div class="row"><span>Packaging charge</span><span class="num">${TT.money(bill.packagingPaise)}</span></div>` : ''}
+           ${bill.serviceChargePaise ? `<div class="row"><span>Service charge (guest ne chuna)</span><span class="num">${TT.money(bill.serviceChargePaise)}</span></div>` : ''}
+           ${bill.roundOffPaise ? `<div class="row muted"><span>Round off</span><span class="num">${bill.roundOffPaise > 0 ? '+' : '−'}${TT.money(Math.abs(bill.roundOffPaise))}</span></div>` : ''}
+           ${bill.isNc ? '<div class="row" style="color:#15803d"><span>NC bill (no charge)</span><span class="num">₹0</span></div>' : ''}
+           ${bill.status === 'void' ? `<div class="row" style="color:#b3352b"><span>VOID${bill.voidReason ? ` — ${TT.esc(bill.voidReason)}` : ''}</span><span class="num">—</span></div>` : ''}
+           <div class="row grand"><span>Total${bill.billNumber ? ` · ${TT.esc(bill.billNumber)}` : ''}</span><span class="num">${TT.money(bill.totalPaise)}</span></div>
          </div>`
       : '';
 
@@ -1084,6 +1561,8 @@
              <button type="button" class="btn secondary small" id="m-allow-device">Allow new device</button>
              <button type="button" class="btn secondary small" id="m-regen-pin">New PIN</button>
              <button type="button" class="btn secondary small danger" id="m-close-session">Close / kick session</button>
+             ${['waiter', 'cashier', 'admin'].includes(role())
+               ? '<button type="button" class="btn secondary small" id="m-transfer">Table transfer karo</button>' : ''}
            </div>
            <p class="muted small" style="margin:8px 0 0">Fake order lage to Close dabao — session band, table free, unpaid bill hat jayega.</p>
          </section>`
@@ -1118,7 +1597,7 @@
                         <div class="lines">
                           ${order.items
                             .map(
-                              (i) => `<div><span>${TT.esc(i.name)} × ${i.quantity}</span>
+                              (i) => `<div><span>${TT.esc(itemLabel(i))} × ${i.quantity}${i.note ? ` <span class="muted">(${TT.esc(i.note)})</span>` : ''}</span>
                                 <span class="num">${TT.money(i.pricePaise * i.quantity)}</span></div>`,
                             )
                             .join('')}
@@ -1267,6 +1746,164 @@
       }),
     );
 
+
+    const transferBtn = $('m-transfer');
+    if (transferBtn)
+      transferBtn.addEventListener('click', () => {
+        const free = tables.filter((t) => !t.session && t.id !== table.id && t.isActive !== false);
+        if (!free.length) return TT.toast('Koi khali table nahi hai transfer ke liye', true);
+        openModal({
+          title: `Table ${table.label} se transfer karo`,
+          bodyHtml: `<p class="muted small" style="margin:0 0 12px">Guest dusri table par gaya hai to poora order/bill wahi chala jayega.</p>
+            <div class="field"><label for="transfer-to">Nayi table (khali wali)</label>
+              <select id="transfer-to" name="toTableId">
+                ${free.map((t) => `<option value="${t.id}">Table ${TT.esc(t.label)}${t.section ? ` · ${TT.esc(t.section)}` : ''}</option>`).join('')}
+              </select></div>`,
+          submitLabel: 'Transfer karo',
+          onSubmit: async (form) => {
+            await staffApi(`/staff/sessions/${table.session.id}/transfer`, {
+              method: 'POST',
+              body: JSON.stringify({ toTableId: form.get('toTableId') }),
+            });
+            TT.toast('Guest nayi table par transfer ho gaya');
+            closeModal();
+            await refresh();
+          },
+        });
+      });
+
+    const approvalFields = (extra = '') => `
+      ${extra}
+      <div class="field"><label for="ap-reason">Reason (mandatory)</label>
+        <input id="ap-reason" name="reason" maxlength="200" required placeholder="Reason likho…" /></div>
+      ${role() === 'admin' ? '<p class="muted small">Tum malik ho — PIN nahi chahiye, reason record hoga.</p>'
+        : `<div class="field"><label for="ap-pin">Malik ka PIN (limit se zyada / void / NC par)</label>
+             <input id="ap-pin" name="approverPin" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" placeholder="• • • •" autocomplete="one-time-code" /></div>`}`;
+
+    $('m-discount')?.addEventListener('click', () => {
+      openModal({
+        title: `Discount do — Bill ${table.bill.billNumber || ''}`,
+        bodyHtml: approvalFields(`
+          <p class="muted small" style="margin:0 0 12px">Bill subtotal ${TT.money(table.bill.subtotalPaise)}.
+            Staff limit ke andar PIN nahi lagega, usse zyada par malik PIN lagega. Discount GST se pehle kat-ta hai.</p>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+            <div class="field"><label for="disc-percent">Discount %</label>
+              <input id="disc-percent" name="percent" type="number" min="0" max="100" step="0.5" placeholder="10" /></div>
+            <div class="field"><label for="disc-flat">Ya flat ₹</label>
+              <input id="disc-flat" name="flat" type="number" min="0" step="1" placeholder="50" /></div>
+          </div>`),
+        submitLabel: 'Discount lagao',
+        onSubmit: async (form) => {
+          const percent = form.get('percent') ? Number(form.get('percent')) : null;
+          const flat = form.get('flat') ? Math.round(Number(form.get('flat')) * 100) : null;
+          if (percent == null && flat == null) throw new Error('Discount % ya flat ₹ — ek do');
+          const out = await staffApi(`/staff/bills/${table.bill.id}/discount`, {
+            method: 'POST',
+            body: JSON.stringify({
+              percent, flatPaise: flat,
+              reason: String(form.get('reason') || '').trim(),
+              approverPin: String(form.get('approverPin') || '') || undefined,
+            }),
+          });
+          TT.toast(`Discount lag gaya — naya total ${TT.money(out.bill.totalPaise)}`);
+          await refresh();
+        },
+      });
+    });
+
+    $('m-void')?.addEventListener('click', () => {
+      openModal({
+        title: `Bill void karo — ${table.bill.billNumber || ''}`,
+        danger: true,
+        bodyHtml: approvalFields(`
+          <p class="muted small" style="margin:0 0 12px">Bill delete kabhi nahi hoga — void mark hoga, number sequence me rahega,
+            Z report me naam + reason ke saath dikhega.</p>`),
+        submitLabel: 'Bill void karo',
+        onSubmit: async (form) => {
+          await staffApi(`/staff/bills/${table.bill.id}/void`, {
+            method: 'POST',
+            body: JSON.stringify({
+              reason: String(form.get('reason') || '').trim(),
+              approverPin: String(form.get('approverPin') || '') || undefined,
+            }),
+          });
+          TT.toast('Bill void ho gaya — table free hai');
+          closeModal();
+          await refresh();
+        },
+      });
+    });
+
+    $('m-nc')?.addEventListener('click', () => {
+      openModal({
+        title: `NC bill — ${table.bill.billNumber || ''}`,
+        bodyHtml: approvalFields(`
+          <p class="muted small" style="margin:0 0 12px">No-charge bill (staff khana / malik ke guest). Total ₹0 ho jayega,
+            report me alag dikhega.</p>`),
+        submitLabel: 'NC karo',
+        onSubmit: async (form) => {
+          const out = await staffApi(`/staff/bills/${table.bill.id}/nc`, {
+            method: 'POST',
+            body: JSON.stringify({
+              reason: String(form.get('reason') || '').trim(),
+              approverPin: String(form.get('approverPin') || '') || undefined,
+            }),
+          });
+          TT.toast('NC bill ho gaya — table free hai');
+          closeModal();
+          await refresh();
+          showReceipt(out.bill, null);
+        },
+      });
+    });
+
+    $('m-split-equal')?.addEventListener('click', async (e) => {
+      const parts = Number($('m-split-parts')?.value || 0);
+      if (!parts || parts < 2 || parts > 10) return TT.toast('Hisse 2 se 10 ke beech rakho', true);
+      e.currentTarget.disabled = true;
+      try {
+        await staffApi(`/staff/bills/${table.bill.id}/split-equal`, {
+          method: 'POST', body: JSON.stringify({ parts }),
+        });
+        TT.toast(`Bill ${parts} barabar hisso me bant gaya`);
+        await refresh();
+      } catch (err) { TT.toast(err.message, true); e.currentTarget.disabled = false; }
+    });
+
+    if ($('m-partial-state') && table.bill) {
+      staffApi(`/staff/bills/${table.bill.id}/payments`).then((out) => {
+        const el = $('m-partial-state');
+        if (!el) return;
+        el.innerHTML = out.payments.length
+          ? out.payments.map((x) => `${TT.money(x.amountPaise)} ${TT.esc(x.method.toUpperCase())}`).join(' · ')
+            + ` — bacha hua <strong>${TT.money(out.remainingPaise)}</strong>`
+          : 'Abhi koi partial entry nahi hai.';
+      }).catch(() => {});
+    }
+    $('m-partial')?.addEventListener('click', async (e) => {
+      const rupees = Number($('m-partial-amount')?.value || 0);
+      if (!rupees || rupees <= 0) return TT.toast('Partial amount ₹ me daalo', true);
+      e.currentTarget.disabled = true;
+      try {
+        const out = await staffApi(`/staff/bills/${table.bill.id}/payments`, {
+          method: 'POST',
+          body: JSON.stringify({
+            amountPaise: Math.round(rupees * 100),
+            method: $('m-partial-method')?.value || 'cash',
+          }),
+        });
+        if (out.billPaid) {
+          TT.toast('Pura payment ho gaya — bill paid ✓');
+          closeModal();
+          await refresh();
+          showReceipt(out.bill, null);
+        } else {
+          TT.toast(`Entry ho gayi — bacha hua ${TT.money(out.remainingPaise)}`);
+          await refresh();
+        }
+      } catch (err) { TT.toast(err.message, true); e.currentTarget.disabled = false; }
+    });
+
     bindClaimButtons($('modal-slot'));
     const receiptBtn = $('m-receipt');
     if (receiptBtn)
@@ -1336,7 +1973,106 @@
           <button type="button" class="btn secondary" id="range-csv">⬇ Range CSV</button>
         </div>
         <div id="range-body" style="margin-top:14px"><p class="muted small">Date chun ke Report dekho dabao — total sale, method split aur cancel reasons aayenge.</p></div>
+      </section>
+      <section class="card" style="padding:18px;margin-top:18px" id="reports-full">
+        <h3 class="section-title" style="margin-top:0">🧾 Item / Category / Payment / Discount-Void report</h3>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+          <div class="field" style="margin:0"><label for="full-from">From</label>
+            <input type="date" id="full-from" value="${istToday()}" /></div>
+          <div class="field" style="margin:0"><label for="full-to">To</label>
+            <input type="date" id="full-to" value="${istToday()}" /></div>
+          <button type="button" class="btn" id="full-load">Report dekho</button>
+        </div>
+        <div id="full-body" style="margin-top:14px"><p class="muted small">Date chun ke Report dekho dabao.</p></div>
+      </section>
+      <section class="card" style="padding:18px;margin-top:18px" id="z-report">
+        <h3 class="section-title" style="margin-top:0">🌙 Day-close Z report</h3>
+        <div id="z-body"><div class="skeleton">Z report load ho raha hai…</div></div>
       </section>`;
+    const loadFull = async () => {
+      const from = $('full-from').value; const to = $('full-to').value;
+      $('full-body').innerHTML = '<div class="skeleton">Loading…</div>';
+      try {
+        const r = await staffApi(`/staff/reports/full?from=${from}&to=${to}`);
+        const payRows = Object.entries(r.payments).map(([method, v]) =>
+          `<tr><td>${TT.esc(method.toUpperCase())}</td><td class="r num">${v.count}</td><td class="r num">${TT.money(v.amountPaise)}</td></tr>`).join('');
+        $('full-body').innerHTML = `
+          <div class="stat-grid">
+            <div class="card stat-card stat-green"><div class="value num">${TT.money(r.totals.revenuePaise)}</div><div class="label">Revenue · ${r.totals.billsPaid} bill</div></div>
+            <div class="card stat-card"><div class="value num">${TT.money(r.totals.discountPaise)}</div><div class="label">Discount diya</div></div>
+            <div class="card stat-card"><div class="value num">${r.totals.voidBills} / ${r.totals.ncBills}</div><div class="label">Void / NC bill</div></div>
+            <div class="card stat-card"><div class="value num">${TT.money(r.totals.serviceChargePaise)}</div><div class="label">Service charge (guest ne chuna)</div></div>
+          </div>
+          <h4 style="margin:16px 0 8px">Item-wise sales</h4>
+          ${r.items.length ? `<div class="table-scroll"><table class="data"><thead><tr><th>Item</th><th>Category</th><th class="r">Qty</th><th class="r">Revenue</th></tr></thead>
+            <tbody>${r.items.map((i) => `<tr><td data-i18n-skip>${TT.esc(i.name)}</td><td>${TT.esc(i.category)}</td>
+              <td class="r num">${i.quantity}</td><td class="r num">${TT.money(i.revenuePaise)}</td></tr>`).join('')}</tbody></table></div>`
+            : '<div class="empty">Is range me koi sale nahi.</div>'}
+          <h4 style="margin:16px 0 8px">Category-wise sales</h4>
+          ${r.categories.length ? `<div class="table-scroll"><table class="data"><thead><tr><th>Category</th><th class="r">Qty</th><th class="r">Revenue</th></tr></thead>
+            <tbody>${r.categories.map((c) => `<tr><td>${TT.esc(c.category)}</td><td class="r num">${c.quantity}</td>
+              <td class="r num">${TT.money(c.revenuePaise)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+          <h4 style="margin:16px 0 8px">Payment-wise sales</h4>
+          <div class="table-scroll"><table class="data"><thead><tr><th>Method</th><th class="r">Entries</th><th class="r">Amount</th></tr></thead>
+            <tbody>${payRows}</tbody></table></div>
+          <h4 style="margin:16px 0 8px">Discount / Void / NC / Cancel / Reprint (${r.exceptions.length})</h4>
+          ${r.exceptions.length ? `<div class="table-scroll"><table class="data"><thead><tr><th>Type</th><th>Bill</th><th>Reason</th><th>Kisne</th><th class="r">Amount</th></tr></thead>
+            <tbody>${r.exceptions.map((x) => `<tr><td>${TT.esc(x.kind)}</td><td>${TT.esc(x.billNumber || '—')}</td>
+              <td><strong>${TT.esc(x.reason || '—')}</strong></td><td data-i18n-skip>${TT.esc(x.by || '—')}${x.approvedBy ? ` · approve: ${TT.esc(x.approvedBy)}` : ''}</td>
+              <td class="r num">${x.amountPaise != null ? TT.money(x.amountPaise) : '—'}</td></tr>`).join('')}</tbody></table></div>`
+            : '<div class="empty">Koi exception nahi — saaf din 🎉</div>'}`;
+      } catch (err) { $('full-body').innerHTML = `<div class="empty">${TT.esc(err.message)}</div>`; }
+    };
+    $('full-load')?.addEventListener('click', loadFull);
+    loadFull();
+    (async () => {
+      const zBody = $('z-body');
+      if (!zBody) return;
+      try {
+        const z = await staffApi(`/staff/reports/z?date=${summaryDate}`);
+        const closed = z.close;
+        zBody.innerHTML = `
+          <div class="stat-grid">
+            <div class="card stat-card stat-green"><div class="value num">${TT.money(z.summary.revenuePaise)}</div><div class="label">Aaj ki sale · ${z.summary.billsPaid} bill</div></div>
+            <div class="card stat-card"><div class="value num">${TT.money(z.payments.cash.amountPaise)}</div><div class="label">Cash collection</div></div>
+            <div class="card stat-card"><div class="value num">${TT.money(z.payments.upi.amountPaise)}</div><div class="label">UPI collection</div></div>
+            <div class="card stat-card stat-orange"><div class="value num">${TT.money(z.expectedCashPaise)}</div><div class="label">Drawer me expected cash</div></div>
+          </div>
+          <h4 style="margin:16px 0 8px">Exception list (${z.exceptions.length}) — naam + reason ke saath</h4>
+          ${z.exceptions.length ? `<div class="table-scroll"><table class="data"><thead><tr><th>Type</th><th>Bill</th><th>Reason</th><th>Kisne</th><th class="r">Amount</th></tr></thead>
+            <tbody>${z.exceptions.map((x) => `<tr><td>${TT.esc(x.kind)}</td><td>${TT.esc(x.billNumber || '—')}</td>
+              <td><strong>${TT.esc(x.reason || '—')}</strong></td><td data-i18n-skip>${TT.esc(x.by || '—')}</td>
+              <td class="r num">${x.amountPaise != null ? TT.money(x.amountPaise) : '—'}</td></tr>`).join('')}</tbody></table></div>`
+            : '<div class="empty">Aaj koi void/discount/reprint nahi — saaf din 🎉</div>'}
+          ${closed
+            ? `<div class="join-flag" style="margin-top:14px">🌙 ${TT.esc(closed.date)} ka din band hai — expected cash ${TT.money(closed.expectedCashPaise)},
+                 counted ${TT.money(closed.countedCashPaise)}, farak <strong>${TT.money(closed.variancePaise)}</strong>.
+                 Us din ke bill ab edit nahi honge.</div>`
+            : role() === 'admin'
+              ? `<form id="day-close-form" style="margin-top:16px">
+                   <div class="field"><label for="counted-cash">Drawer ka cash gino aur daalo (₹)</label>
+                     <input id="counted-cash" type="number" min="0" step="1" required placeholder="Gina hua cash" /></div>
+                   <p class="muted small">Din band karne par Z report save hoga aur us din ke bill lock ho jayenge (edit nahi honge). Ye wapas nahi hoga.</p>
+                   <button class="btn block" type="submit">Din band karo (Z report)</button>
+                 </form>`
+              : '<p class="muted small" style="margin-top:12px">Din band (Z report) sirf malik karta hai.</p>'}`;
+        $('day-close-form')?.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const counted = Number($('counted-cash').value || 0);
+          if (!confirm(`Din band karein? Expected cash ${TT.money(z.expectedCashPaise)}, tumne gina ₹${counted}. Farak Z report me record hoga aur din lock ho jayega.`)) return;
+          try {
+            const out = await staffApi('/staff/day-close', {
+              method: 'POST',
+              body: JSON.stringify({ date: summaryDate, countedCashPaise: Math.round(counted * 100) }),
+            });
+            TT.toast(`Din band ho gaya — cash farak ${TT.money(out.close.variancePaise)}`);
+            renderSummary();
+          } catch (err) { TT.toast(err.message, true); }
+        });
+      } catch (err) {
+        zBody.innerHTML = `<div class="empty">${TT.esc(err.message)}</div>`;
+      }
+    })();
     let rangeData = null;
     const loadRange = async () => {
       const from = $('range-from').value; const to = $('range-to').value;
@@ -1518,9 +2254,10 @@
     let members = [];
     let selfId = null;
     let sales7 = null; let salesMonth = null;
+    let billingSettings = null; let auditEntries = [];
     const istD = (off) => new Date(Date.now() + 5.5 * 3600e3 - off * 86400e3).toISOString().slice(0, 10);
     try {
-      const [menuRes, payRes, subRes, smsRes, profileRes, membersRes, s7, sM, printRes] = await Promise.all([
+      const [menuRes, payRes, subRes, smsRes, profileRes, membersRes, s7, sM, printRes, billingRes, auditRes] = await Promise.all([
         staffApi('/staff/menu'),
         staffApi('/staff/settings/payment'),
         staffApi('/staff/settings/subscription'),
@@ -1530,7 +2267,11 @@
         staffApi(`/staff/reports/sales?from=${istD(6)}&to=${istD(0)}`).catch(() => null),
         staffApi(`/staff/reports/sales?from=${istD(0).slice(0, 8)}01&to=${istD(0)}`).catch(() => null),
         staffApi('/staff/settings/printing').catch(() => null),
+        staffApi('/staff/settings/billing').catch(() => null),
+        staffApi('/staff/audit-log?limit=100').catch(() => null),
       ]);
+      billingSettings = billingRes?.billing || null;
+      auditEntries = auditRes?.entries || [];
       if (printRes?.printing) printing = printRes.printing;
       sales7 = s7; salesMonth = sM;
       profile = profileRes.restaurant;
@@ -1592,6 +2333,8 @@
         <a class="admin-chip" href="#admin-printing" data-admin-jump="admin-printing">🖨️ Printing</a>
         <a class="admin-chip" href="#admin-subscription" data-admin-jump="admin-subscription">⭐ Subscription</a>
         <a class="admin-chip" href="#admin-restaurant" data-admin-jump="admin-restaurant">🏪 Restaurant</a>
+        <a class="admin-chip" href="#admin-billing" data-admin-jump="admin-billing">🧾 Billing / GST</a>
+        <a class="admin-chip" href="#admin-audit" data-admin-jump="admin-audit">📜 Audit log</a>
       </nav>
       <div class="two-col">
         <section>
@@ -1651,8 +2394,64 @@
               <button class="btn block" type="submit" style="margin-top:12px">Naam + GST save karo</button>
             </form>
           </div>
+          <div class="card security-box" id="admin-billing" style="margin-bottom:18px">
+            <h3>🧾 Billing settings — GST / FSSAI / discount / service charge</h3>
+            <p class="muted small">GSTIN + FSSAI bill par chapte hain. Service charge default OFF hai —
+              ON karne par bhi guest khud choose kare tabhi lagega, auto kabhi nahi (CCPA rule).</p>
+            <form id="billing-settings">
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+                <div class="field"><label for="bill-fssai">FSSAI number (14 digit)</label>
+                  <input id="bill-fssai" maxlength="20" inputmode="numeric" placeholder="Licence number"
+                    value="${TT.esc(billingSettings?.fssai || '')}" /></div>
+                <div class="field"><label for="bill-packaging">Packaging charge ₹ (takeaway/counter)</label>
+                  <input id="bill-packaging" type="number" min="0" step="1"
+                    value="${billingSettings ? Math.round(billingSettings.packagingChargePaise / 100) : 0}" /></div>
+                <div class="field"><label for="bill-discount-limit">Staff discount limit % (bina malik PIN)</label>
+                  <input id="bill-discount-limit" type="number" min="0" max="100" step="1"
+                    value="${billingSettings?.discountStaffLimitPercent ?? 10}" /></div>
+              </div>
+              <label class="switch-row"><span>Bill total round-off (nearest ₹)</span>
+                <label class="switch"><input type="checkbox" id="bill-roundoff" ${billingSettings?.roundOffEnabled ? 'checked' : ''} /><span class="track"></span></label></label>
+              <label class="switch-row"><span>Guest ko service charge choose karne do (voluntary)</span>
+                <label class="switch"><input type="checkbox" id="bill-service" ${billingSettings?.serviceChargeEnabled ? 'checked' : ''} /><span class="track"></span></label></label>
+              <button class="btn block" type="submit" style="margin-top:12px">Billing settings save karo</button>
+            </form>
+            <h4 style="margin:18px 0 6px">Apna malik PIN</h4>
+            <p class="muted small">Discount limit se zyada, void, refund aur NC par yahi PIN lagega.
+              Staff PIN login ke liye bhi yahi chalega.</p>
+            <form id="my-pin-form" style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+              <div class="field" style="margin:0"><label for="my-pin">4-digit PIN</label>
+                <input id="my-pin" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" placeholder="• • • •" /></div>
+              <div class="field" style="margin:0"><label for="my-name">Display naam</label>
+                <input id="my-name" maxlength="60" placeholder="Malik" value="${TT.esc(session.staff.displayName || '')}" /></div>
+              <button class="btn secondary" type="submit">PIN save karo</button>
+            </form>
+          </div>
+          <div class="card security-box" id="admin-audit" style="margin-bottom:18px">
+            <h3>📜 Audit log — kisne kya kiya</h3>
+            <p class="muted small">Cancel, discount, void, reprint, settings — sab record hota hai, edit/delete nahi hota. Sirf malik dekhta hai.</p>
+            ${auditEntries.length ? `<div class="table-scroll" style="max-height:360px;overflow:auto"><table class="data">
+              <thead><tr><th>Time</th><th>Kaam</th><th>Kisne</th><th>Detail / Reason</th></tr></thead>
+              <tbody>${auditEntries.map((x) => `<tr>
+                <td class="num">${istTime(x.createdAt)}</td>
+                <td><strong>${TT.esc(x.action)}</strong></td>
+                <td data-i18n-skip>${TT.esc(x.actorEmail || x.actorRole || '—')}</td>
+                <td>${TT.esc(x.details || '')}${x.reason ? ` · <em>${TT.esc(x.reason)}</em>` : ''}</td>
+              </tr>`).join('')}</tbody></table></div>`
+              : '<div class="empty">Abhi koi audit entry nahi hai.</div>'}
+          </div>
           <div class="card security-box" style="margin-bottom:18px">
-            <h3>Table PIN mode ${pinModeEnabled ? '· ON' : '· OFF'}</h3>
+            <h3>Dubara order confirmation + Table PIN</h3>
+            <p class="muted small">Table par pehle se order chal raha ho aur dusra phone order kare to kya ho?
+              <strong>Staff confirmation</strong> (default) me table block nahi hoti — customer wait karta hai,
+              staff Floor card par Allow/Reject karta hai. Bill pending par order bill clear tak hold rehta hai.</p>
+            <div class="field"><label for="session-confirm-mode">Dubara order mode</label>
+              <select id="session-confirm-mode">
+                <option value="confirm" ${sessionConfirmMode === 'confirm' ? 'selected' : ''}>Staff confirmation (recommended)</option>
+                <option value="strict" ${sessionConfirmMode === 'strict' ? 'selected' : ''}>Strict block (dusra phone order nahi kar sakta)</option>
+                <option value="open" ${sessionConfirmMode === 'open' ? 'selected' : ''}>Open (koi bhi phone seedha order kare)</option>
+              </select></div>
+            <h4 style="margin:14px 0 6px">Table PIN mode ${pinModeEnabled ? '· ON' : '· OFF'} (optional)</h4>
             <p class="muted small">ON karne par staff pehle table open karega aur guest ko 4-digit PIN dega.
             Guest ek baar PIN daalega, phir usi phone se order chalega. Dusri table se koi QR scan
             karke fake order nahi daal payega. Busy/mischief wale time ke liye best hai.</p>
@@ -1788,9 +2587,13 @@
               ${members.map((m) => `
                 <div class="member-row">
                   <div class="who">
-                    <div class="email" data-i18n-skip>${TT.esc(m.email)}${m.id === selfId ? ' <span class="muted small">(tum)</span>' : ''}</div>
-                    <div class="meta"><span class="role-chip ${m.role === 'admin' ? 'admin' : ''}">${TT.esc(m.role)}</span></div>
+                    <div class="email" data-i18n-skip>${TT.esc(m.displayName || m.email)}${m.id === selfId ? ' <span class="muted small">(tum)</span>' : ''}</div>
+                    <div class="meta"><span class="role-chip ${m.role === 'admin' ? 'admin' : ''}">${TT.esc(m.role)}</span>
+                      <span class="muted small" data-i18n-skip>${TT.esc(m.email)}</span>
+                      <span class="muted small">${m.hasPin ? '· PIN set hai ✓' : '· PIN set nahi'}</span></div>
                   </div>
+                  ${m.role !== 'admin' ? `
+                    <button type="button" class="btn secondary small" data-member-pin="${m.id}" data-email="${TT.esc(m.email)}" data-name="${TT.esc(m.displayName || '')}">PIN set karo</button>` : ''}
                   ${m.role !== 'admin' && m.id !== selfId ? `
                     <button type="button" class="btn secondary small" data-member-reset="${m.id}" data-email="${TT.esc(m.email)}">Password reset</button>
                     <button type="button" class="btn secondary small danger" data-member-remove="${m.id}" data-email="${TT.esc(m.email)}">Remove</button>` : ''}
@@ -1877,8 +2680,12 @@
                 (item) => `<div class="card menu-admin-row ${item.isAvailable ? '' : 'unavailable'}" data-menu-name="${TT.esc((item.name + ' ' + item.category).toLowerCase())}">
                   <img class="admin-thumb" src="${TT.esc(item.imageUrl || TT.dishImg(item))}" alt="" loading="lazy" onerror="this.onerror=null;this.src='${TT.dishImg(item)}'" />
                   <div class="info">
-                    <div class="name">${item.isVeg ? '<span class="mark veg"><span></span></span>' : '<span class="mark nonveg"><span></span></span>'}${TT.esc(item.name)}</div>
-                    <div class="muted small">${TT.esc(item.category)}${item.prepMinutes ? ` · ${item.prepMinutes} min` : ''}${item.spiceLevel ? ` · spice ${item.spiceLevel}/3` : ''}</div>
+                    <div class="name">${(item.dietType || (item.isVeg ? 'veg' : 'nonveg')) === 'egg'
+                      ? '<span class="mark egg"><span></span></span>'
+                      : item.isVeg ? '<span class="mark veg"><span></span></span>' : '<span class="mark nonveg"><span></span></span>'}${TT.esc(item.name)}${item.isAvailable === false ? ' <span class="chip cancelled">Sold out</span>' : ''}</div>
+                    <div class="muted small">${TT.esc(item.category)} · ${TT.esc(item.dietType || (item.isVeg ? 'veg' : 'nonveg'))}${item.prepMinutes ? ` · ${item.prepMinutes} min` : ''}${item.spiceLevel ? ` · spice ${item.spiceLevel}/3` : ''}</div>
+                    ${(item.variants || []).length ? `<div class="muted small">Variants: ${item.variants.map((v) => `${TT.esc(v.name)} ${TT.money(v.pricePaise)}`).join(' · ')}</div>` : ''}
+                    ${(item.addons || []).length ? `<div class="muted small">Add-ons: ${item.addons.map((a) => `${TT.esc(a.name)} +${TT.money(a.pricePaise)}`).join(' · ')}</div>` : ''}
                     ${item.description ? `<div class="muted small">${TT.esc(item.description)}</div>` : ''}
                   </div>
                   <div class="price-edit">
@@ -1887,6 +2694,7 @@
                       data-price-input="${item.id}" aria-label="Price for ${TT.esc(item.name)}" />
                     <button type="button" class="btn secondary small" data-price-save="${item.id}">Save</button>
                     <button type="button" class="btn secondary small" data-photo-change="${item.id}">Photo</button>
+                    <button type="button" class="btn secondary small" data-item-edit="${item.id}">Variant/Add-on</button>
                   </div>
                   <label class="switch" title="${item.isAvailable ? 'Available' : 'Unavailable'}">
                     <input type="checkbox" data-availability="${item.id}" ${item.isAvailable ? 'checked' : ''} />
@@ -1895,6 +2703,23 @@
                 </div>`,
               )
               .join('')}
+          </div>
+          <div class="card" style="padding:16px;margin-top:14px" id="admin-csv-import">
+            <h3 class="section-title">📥 CSV se menu import karo</h3>
+            <p class="muted small">Excel/CSV se poora menu ek saath — onboarding fast hoga.
+              Pehle template download karo, phir file chuno ya CSV chipkao, preview dekho, phir import karo.
+              Same naam wala item update ho jayega, naya ban jayega.</p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+              <button type="button" class="btn secondary small" id="csv-template">Template CSV download karo</button>
+              <input type="file" id="csv-file" accept=".csv,text/csv" />
+            </div>
+            <div class="field"><label for="csv-text">Ya CSV yahan chipkao</label>
+              <textarea id="csv-text" rows="5" placeholder="name,category,price,diet,description"></textarea></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" class="btn secondary" id="csv-preview">Preview dekho</button>
+              <button type="button" class="btn" id="csv-import" disabled>Import karo</button>
+            </div>
+            <div id="csv-result" style="margin-top:12px"></div>
           </div>
           <form id="add-item" class="card" style="padding:16px;margin-top:14px">
             <h3 class="section-title">Add menu item</h3>
@@ -1910,7 +2735,7 @@
               <input id="item-desc" maxlength="300" /></div>
             <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px">
               <div class="field"><label for="item-veg">Type</label>
-                <select id="item-veg"><option value="veg">Veg</option><option value="nonveg">Non-veg</option></select></div>
+                <select id="item-veg"><option value="veg">Veg</option><option value="nonveg">Non-veg</option><option value="egg">Egg</option></select></div>
               <div class="field"><label for="item-spice">Spice (0-3)</label>
                 <input id="item-spice" type="number" min="0" max="3" step="1" placeholder="—" /></div>
               <div class="field"><label for="item-prep">Prep (min)</label>
@@ -1921,6 +2746,10 @@
               <input id="item-photo-url" type="url" placeholder="https://… photo ka link" style="margin-top:8px" />
               <div class="muted small">Photo nahi doge to dish illustration lagega. Upload wali photo auto-compress ho jayegi.</div>
             </div>
+            <div class="field"><label for="item-variants">Variants (optional) — Half:149, Full:249</label>
+              <input id="item-variants" placeholder="Half:149, Full:249" /></div>
+            <div class="field"><label for="item-addons">Add-ons (optional) — Extra butter:20, Extra cheese:40</label>
+              <input id="item-addons" placeholder="Extra butter:20, Extra cheese:40" /></div>
             <button class="btn block" type="submit">Add item</button>
           </form>
         </section>
@@ -2050,6 +2879,171 @@
         });
       }),
     );
+
+
+    const parsePriceList = (text) => String(text || '')
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .map((part) => {
+        const [name, price] = part.split(':').map((x) => x.trim());
+        if (!name || !(Number(price) >= 0)) throw new Error(`Format galat hai: "${part}" — Naam:Price likho, jaise Half:149`);
+        return {
+          id: name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x',
+          name,
+          pricePaise: Math.round(Number(price) * 100),
+        };
+      });
+    const priceListText = (list) => (list || [])
+      .map((x) => `${x.name}:${Math.round(x.pricePaise / 100)}`).join(', ');
+
+    $('billing-settings')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = e.target.querySelector('button[type="submit"]');
+      btn.disabled = true;
+      try {
+        await staffApi('/staff/settings/billing', {
+          method: 'PATCH',
+          body: JSON.stringify({
+            fssai: $('bill-fssai').value.trim() || null,
+            packagingChargePaise: Math.round(Number($('bill-packaging').value || 0) * 100),
+            discountStaffLimitPercent: Number($('bill-discount-limit').value || 10),
+            roundOffEnabled: $('bill-roundoff').checked,
+            serviceChargeEnabled: $('bill-service').checked,
+          }),
+        });
+        TT.toast('Billing settings save ho gayi ✓');
+        renderAdmin();
+      } catch (err) { TT.toast(err.message, true); btn.disabled = false; }
+    });
+
+    $('my-pin-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const pin = $('my-pin').value.trim();
+      if (!/^\d{4}$/.test(pin)) return TT.toast('PIN 4 digit ka rakho', true);
+      try {
+        await staffApi('/staff/me/pin', {
+          method: 'PATCH',
+          body: JSON.stringify({ pin, displayName: $('my-name').value.trim() || null }),
+        });
+        session.staff.displayName = $('my-name').value.trim() || null;
+        sessionStorage.setItem(TOKEN_KEY, JSON.stringify(session));
+        TT.toast('Malik PIN save ho gaya ✓');
+        renderAdmin();
+      } catch (err) { TT.toast(err.message, true); }
+    });
+
+    $('view-slot').querySelectorAll('[data-member-pin]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        openModal({
+          title: 'Staff PIN set karo',
+          bodyHtml: `
+            <p class="muted small" style="margin:0 0 12px">${TT.esc(btn.dataset.email)} ke liye 4-digit PIN set karo —
+              shared device par naam + PIN se fast login hoga.</p>
+            <div class="field"><label for="member-pin-name">Display naam</label>
+              <input id="member-pin-name" name="displayName" maxlength="60" value="${TT.esc(btn.dataset.name || '')}" placeholder="Jaise Ramesh" /></div>
+            <div class="field"><label for="member-pin-code">4-digit PIN</label>
+              <input id="member-pin-code" name="pin" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required placeholder="• • • •" /></div>`,
+          submitLabel: 'PIN set karo',
+          onSubmit: async (form) => {
+            const pin = String(form.get('pin') || '');
+            if (!/^\d{4}$/.test(pin)) throw new Error('PIN 4 digit ka rakho');
+            await staffApi(`/staff/members/${btn.dataset.memberPin}/pin`, {
+              method: 'PATCH',
+              body: JSON.stringify({ pin, displayName: String(form.get('displayName') || '').trim() || null }),
+            });
+            TT.toast('Staff PIN set ho gaya ✓');
+            renderAdmin();
+          },
+        });
+      }),
+    );
+
+    $('view-slot').querySelectorAll('[data-item-edit]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const item = menu.find((m) => m.id === btn.dataset.itemEdit);
+        if (!item) return;
+        openModal({
+          title: `${item.name} — variant / add-on / diet`,
+          bodyHtml: `
+            <div class="field"><label for="edit-diet">Diet type</label>
+              <select id="edit-diet" name="dietType">
+                <option value="veg" ${(item.dietType || 'veg') === 'veg' ? 'selected' : ''}>Veg</option>
+                <option value="nonveg" ${item.dietType === 'nonveg' ? 'selected' : ''}>Non-veg</option>
+                <option value="egg" ${item.dietType === 'egg' ? 'selected' : ''}>Egg</option>
+              </select></div>
+            <div class="field"><label for="edit-variants">Variants — Half:149, Full:249 (khali = koi variant nahi)</label>
+              <input id="edit-variants" name="variants" value="${TT.esc(priceListText(item.variants))}" placeholder="Half:149, Full:249" /></div>
+            <div class="field"><label for="edit-addons">Add-ons — Extra butter:20, Extra cheese:40</label>
+              <input id="edit-addons" name="addons" value="${TT.esc(priceListText(item.addons))}" placeholder="Extra butter:20" /></div>
+            <p class="muted small">Guest order karte time size + extra choose karega, price bill/KOT par sahi aayega.</p>`,
+          submitLabel: 'Save karo',
+          onSubmit: async (form) => {
+            await staffApi(`/staff/menu/${item.id}`, {
+              method: 'PATCH',
+              body: JSON.stringify({
+                dietType: form.get('dietType'),
+                isVeg: form.get('dietType') === 'veg',
+                variants: parsePriceList(form.get('variants')),
+                addons: parsePriceList(form.get('addons')),
+              }),
+            });
+            TT.toast('Item update ho gaya ✓');
+            renderAdmin();
+          },
+        });
+      }),
+    );
+
+    $('csv-template')?.addEventListener('click', async () => {
+      try {
+        const res = await fetch('/staff/menu/import/template', { headers: authHeaders() });
+        const text = await res.text();
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
+        a.download = 'tableturn-menu-template.csv';
+        a.click();
+        URL.revokeObjectURL(a.href);
+      } catch (err) { TT.toast(err.message, true); }
+    });
+    $('csv-file')?.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      $('csv-text').value = await file.text();
+      $('csv-import').disabled = true;
+      $('csv-result').innerHTML = '<p class="muted small">File load ho gayi — Preview dekho dabao.</p>';
+    });
+    const csvResultHtml = (out) => `
+      ${out.rows ? `<p class="muted small">${out.rows.length} item mile — ${out.rows.filter((r) => r.action === 'create').length} naye, ${out.rows.filter((r) => r.action === 'update').length} update honge.</p>
+        <div class="table-scroll" style="max-height:260px;overflow:auto"><table class="data">
+          <thead><tr><th>Line</th><th>Item</th><th>Category</th><th>Diet</th><th class="r">Price</th><th>Action</th></tr></thead>
+          <tbody>${out.rows.map((r) => `<tr><td class="num">${r.line}</td><td data-i18n-skip>${TT.esc(r.name)}</td>
+            <td>${TT.esc(r.category)}</td><td>${TT.esc(r.dietType)}</td>
+            <td class="r num">${TT.money(r.pricePaise)}</td><td>${TT.esc(r.action)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+      ${out.errors?.length ? `<div class="join-flag" style="margin-top:10px">⚠ ${out.errors.length} line me galti hai — wo import nahi hongi:<br/>
+        ${out.errors.map((x) => `Line ${x.line}: ${TT.esc(x.message)}`).join('<br/>')}</div>` : ''}`;
+    $('csv-preview')?.addEventListener('click', async () => {
+      const csv = $('csv-text').value.trim();
+      if (!csv) return TT.toast('Pehle CSV file chuno ya chipkao', true);
+      try {
+        const out = await staffApi('/staff/menu/import', {
+          method: 'POST', body: JSON.stringify({ csv, preview: true }),
+        });
+        $('csv-result').innerHTML = csvResultHtml(out);
+        $('csv-import').disabled = !out.rows.length;
+      } catch (err) { TT.toast(err.message, true); }
+    });
+    $('csv-import')?.addEventListener('click', async (e) => {
+      e.currentTarget.disabled = true;
+      try {
+        const out = await staffApi('/staff/menu/import', {
+          method: 'POST',
+          body: JSON.stringify({ csv: $('csv-text').value.trim(), preview: false }),
+        });
+        TT.toast(`Menu import ho gaya — ${out.created} naye, ${out.updated} update ✓`);
+        renderAdmin();
+      } catch (err) { TT.toast(err.message, true); e.currentTarget.disabled = false; }
+    });
 
     $('menu-search')?.addEventListener('input', (e) => {
       const q = e.target.value.trim().toLowerCase();
@@ -2548,6 +3542,9 @@
             pricePaise: Math.round(Number($('item-price').value) * 100),
             description: $('item-desc').value.trim() || null,
             isVeg: $('item-veg').value === 'veg',
+            dietType: $('item-veg').value,
+            variants: parsePriceList($('item-variants')?.value || ''),
+            addons: parsePriceList($('item-addons')?.value || ''),
             spiceLevel: $('item-spice').value === '' ? null : Number($('item-spice').value),
             prepMinutes: $('item-prep').value === '' ? null : Number($('item-prep').value),
             imageUrl: await (async () => {

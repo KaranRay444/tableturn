@@ -121,6 +121,10 @@
     }
     r.appendChild(el('div', 'ttr-r-name', data.restaurantName || 'Restaurant'));
     if (data.gstin && data.showGstin !== false) r.appendChild(el('div', 'ttr-r-meta', 'GSTIN: ' + data.gstin));
+    if (data.fssai) r.appendChild(el('div', 'ttr-r-meta', 'FSSAI: ' + data.fssai));
+    if (data.billNumber) r.appendChild(el('div', 'ttr-r-meta', 'Bill No: ' + data.billNumber));
+    if (data.void) r.appendChild(el('div', 'ttr-r-meta', '*** VOID BILL ***'));
+    if (data.isNc) r.appendChild(el('div', 'ttr-r-meta', '*** NC BILL (NO CHARGE) ***'));
 
     var metaBits = [];
     if (data.showTableOrder !== false && data.orderLabel) metaBits.push(String(data.orderLabel));
@@ -154,6 +158,12 @@
       r.appendChild(line(
         'SGST' + (data.gstRateBps ? ' (' + pctFromBps(data.gstRateBps) + ')' : ''),
         money(data.sgstPaise)));
+    }
+    if (Number(data.discountPaise) > 0) r.appendChild(line('Discount', '-' + money(data.discountPaise)));
+    if (Number(data.packagingPaise) > 0) r.appendChild(line('Packaging charge', money(data.packagingPaise)));
+    if (Number(data.serviceChargePaise) > 0) r.appendChild(line('Service charge (voluntary)', money(data.serviceChargePaise)));
+    if (Number(data.roundOffPaise) !== 0 && data.roundOffPaise != null) {
+      r.appendChild(line('Round off', (data.roundOffPaise > 0 ? '+' : '-') + money(Math.abs(data.roundOffPaise))));
     }
     r.appendChild(line('TOTAL', money(data.totalPaise), 'ttr-r-grand'));
 
@@ -319,6 +329,12 @@
     row('Subtotal', money(data.subtotalPaise));
     if (Number(data.cgstPaise) > 0) row('CGST', money(data.cgstPaise));
     if (Number(data.sgstPaise) > 0) row('SGST', money(data.sgstPaise));
+    if (Number(data.discountPaise) > 0) row('Discount', '-' + money(data.discountPaise));
+    if (Number(data.packagingPaise) > 0) row('Packaging', money(data.packagingPaise));
+    if (Number(data.serviceChargePaise) > 0) row('Service charge', money(data.serviceChargePaise));
+    if (Number(data.roundOffPaise) !== 0 && data.roundOffPaise != null) {
+      row('Round off', (data.roundOffPaise > 0 ? '+' : '-') + money(Math.abs(data.roundOffPaise)));
+    }
     row('TOTAL', money(data.totalPaise), true);
     y += 16;
     x.font = '19px monospace'; x.fillStyle = '#6b7684';

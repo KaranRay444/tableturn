@@ -31,7 +31,7 @@ describe.skipIf(!databaseUrl)('PgStore', () => {
     expect(table).not.toBeNull();
 
     const menu = await store.listMenu(table!.restaurantId);
-    const { session, order } = await store.placeGuestOrder(table!, [
+    const placedOrder = await store.placeGuestOrder(table!, [
       {
         menuItemId: menu[0].id,
         name: menu[0].name,
@@ -40,6 +40,8 @@ describe.skipIf(!databaseUrl)('PgStore', () => {
         note: null,
       },
     ]);
+  if (placedOrder.kind !== 'order') throw new Error('expected direct order');
+  const { session, order } = placedOrder;
     expect(order.status).toBe('placed');
     expect(order.sessionId).toBe(session.id);
   });

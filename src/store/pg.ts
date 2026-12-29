@@ -2,13 +2,18 @@ import { randomBytes } from 'crypto';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { Pool, type PoolClient } from 'pg';
-import { computeBill } from '../domain/billing';
+import { computeAdjustedBill, computeBill } from '../domain/billing';
+import { istDateString } from '../domain/daySummary';
 import { computeDaySummary, istDayRange } from '../domain/daySummary';
 import { KITCHEN_QUEUE_STATUSES } from '../domain/orderState';
 import { decideGuestAccess, generatePin, hashDeviceToken } from '../domain/sessionAccess';
 import type {
+  AuditLogEntry,
   Bill,
+  BillPayment,
   BillSplit,
+  DayClose,
+  GuestCall,
   PrintLog,
   DaySummary,
   DiningTable,
@@ -19,12 +24,13 @@ import type {
   PaymentMethod,
   PaymentRejectReason,
   PaymentSmsEvidence,
+  PendingOrderRequest,
   Restaurant,
   StaffRole,
   StaffUser,
   TableSession,
 } from '../domain/types';
-import type { GuestOrderContext, MenuItemInput, NewOrderItem, RestaurantPatch, Store } from './store';
+import type { BillPatch, GuestOrderContext, MenuItemInput, NewOrderItem, PlaceGuestOrderResult, RestaurantPatch, Store } from './store';
 
 function codedError(code: string, message: string): Error {
   return Object.assign(new Error(message), { code });
@@ -38,6 +44,7 @@ const toRestaurant = (r: Row): Restaurant => ({
   name: r.name,
   gstRateBps: r.gst_rate_bps,
   pinModeEnabled: r.pin_mode_enabled ?? false,
+  sessionConfirmMode: r.session_confirm_mode ?? 'confirm',
   isActive: r.is_active ?? true,
   planStatus: r.plan_status ?? 'trial',
   upiId: r.upi_id ?? null,
@@ -78,6 +85,14 @@ const toRestaurant = (r: Row): Restaurant => ({
   maxActiveOrdersPerTable: r.max_active_orders_per_table ?? 10,
   minOrderAmountPaise: r.min_order_amount_paise ?? null,
 
+  fssai: r.fssai ?? null,
+  packagingChargePaise: r.packaging_charge_paise ?? 0,
+  roundOffEnabled: r.round_off_enabled ?? false,
+  discountStaffLimitPercent: r.discount_staff_limit_percent ?? 10,
+  serviceChargeEnabled: r.service_charge_enabled ?? false,
+  nextBillSeq: r.next_bill_seq ?? 1,
+  tokenSeqDate: r.token_seq_date ?? null,
+  tokenSeq: r.token_seq ?? 0,
   lastSmsAt: r.last_sms_at ? new Date(r.last_sms_at) : null,
   lastSmsStatus: r.last_sms_status ?? null,
   createdAt: new Date(r.created_at),
@@ -108,6 +123,28 @@ const toTable = (r: Row): DiningTable => ({
   createdAt: new Date(r.created_at),
 });
 
+const toPendingRequest = (r: Row): PendingOrderRequest => ({
+  id: r.id,
+  restaurantId: r.restaurant_id,
+  tableId: r.table_id,
+  tableLabel: r.table_label ?? '',
+  sessionId: r.session_id ?? null,
+  deviceTokenHash: r.device_token_hash,
+  items: Array.isArray(r.items) ? r.items : [],
+  totalPaise: r.total_paise ?? 0,
+  status: r.status,
+  reason: r.reason ?? 'occupied',
+  clientOrderId: r.client_order_id ?? null,
+  orderId: r.order_id ?? null,
+  decidedByStaffId: r.decided_by_staff_id ?? null,
+  decidedAt: r.decided_at ? new Date(r.decided_at) : null,
+  reminderCount: r.reminder_count ?? 0,
+  lastRemindedAt: r.last_reminded_at ? new Date(r.last_reminded_at) : null,
+  expiresAt: new Date(r.expires_at),
+  createdAt: new Date(r.created_at),
+  updatedAt: new Date(r.updated_at),
+});
+
 const toMenuItem = (r: Row): MenuItem => ({
   id: r.id,
   restaurantId: r.restaurant_id,
@@ -120,6 +157,9 @@ const toMenuItem = (r: Row): MenuItem => ({
   spiceLevel: r.spice_level ?? null,
   prepMinutes: r.prep_minutes ?? null,
   imageUrl: r.image_url ?? null,
+  dietType: r.diet_type ?? (r.is_veg === false ? 'nonveg' : 'veg'),
+  variants: Array.isArray(r.variants) ? r.variants : [],
+  addons: Array.isArray(r.addons) ? r.addons : [],
   createdAt: new Date(r.created_at),
 });
 
@@ -129,13 +169,19 @@ const toStaff = (r: Row): StaffUser => ({
   email: r.email,
   passwordHash: r.password_hash,
   role: r.role,
+  displayName: r.display_name ?? null,
+  pinHash: r.pin_hash ?? null,
   createdAt: new Date(r.created_at),
 });
 
 const toSession = (r: Row): TableSession => ({
   id: r.id,
   restaurantId: r.restaurant_id,
-  tableId: r.table_id,
+  tableId: r.table_id ?? null,
+  orderType: r.order_type ?? 'dinein',
+  tokenNumber: r.token_number ?? null,
+  guestName: r.guest_name ?? null,
+  guestPhone: r.guest_phone ?? null,
   status: r.status,
   openedAt: new Date(r.opened_at),
   closedAt: r.closed_at ? new Date(r.closed_at) : null,
@@ -165,6 +211,19 @@ const toBill = (r: Row): Bill => ({
   verifiedByStaffId: r.verified_by_staff_id ?? null,
   paymentRejectedCount: r.payment_rejected_count ?? 0,
   lastPaymentRejectReason: r.last_payment_reject_reason ?? null,
+  billNumber: r.bill_number ?? null,
+  discountPaise: r.discount_paise ?? 0,
+  discountReason: r.discount_reason ?? null,
+  discountByStaffId: r.discount_by_staff_id ?? null,
+  discountApprovedByStaffId: r.discount_approved_by_staff_id ?? null,
+  serviceChargePaise: r.service_charge_paise ?? 0,
+  packagingPaise: r.packaging_paise ?? 0,
+  roundOffPaise: r.round_off_paise ?? 0,
+  isNc: r.is_nc ?? false,
+  voidReason: r.void_reason ?? null,
+  voidByStaffId: r.void_by_staff_id ?? null,
+  voidAt: r.void_at ? new Date(r.void_at) : null,
+  refundMethod: r.refund_method ?? null,
   createdAt: new Date(r.created_at),
   paidAt: r.paid_at ? new Date(r.paid_at) : null,
 });
@@ -192,6 +251,42 @@ const toPrintLog = (r: Row): PrintLog => ({
   printedByStaffId: r.printed_by_staff_id ?? null,
   printedByEmail: r.printed_by_email ?? null,
   override: r.override ?? false,
+  createdAt: new Date(r.created_at),
+});
+
+const toBillPayment = (r: Row): BillPayment => ({
+  id: r.id, billId: r.bill_id, restaurantId: r.restaurant_id,
+  amountPaise: r.amount_paise, method: r.method,
+  collectedByStaffId: r.collected_by_staff_id ?? null,
+  createdAt: new Date(r.created_at),
+});
+
+const toGuestCall = (r: Row): GuestCall => ({
+  id: r.id, restaurantId: r.restaurant_id, tableId: r.table_id,
+  tableLabel: r.table_label ?? '', sessionId: r.session_id ?? null,
+  type: r.type, status: r.status,
+  createdAt: new Date(r.created_at),
+  doneAt: r.done_at ? new Date(r.done_at) : null,
+  doneByStaffId: r.done_by_staff_id ?? null,
+});
+
+const toAuditLog = (r: Row): AuditLogEntry => ({
+  id: r.id, restaurantId: r.restaurant_id,
+  actorStaffId: r.actor_staff_id ?? null, actorEmail: r.actor_email ?? null,
+  actorRole: r.actor_role ?? null, action: r.action,
+  entityType: r.entity_type, entityId: r.entity_id ?? null,
+  details: r.details ?? null, reason: r.reason ?? null,
+  createdAt: new Date(r.created_at),
+});
+
+const toDayClose = (r: Row): DayClose => ({
+  id: r.id, restaurantId: r.restaurant_id, date: r.date,
+  expectedCashPaise: r.expected_cash_paise,
+  countedCashPaise: r.counted_cash_paise,
+  variancePaise: r.variance_paise,
+  summary: r.summary ?? {}, exceptions: Array.isArray(r.exceptions) ? r.exceptions : [],
+  closedByStaffId: r.closed_by_staff_id ?? null,
+  closedByEmail: r.closed_by_email ?? null,
   createdAt: new Date(r.created_at),
 });
 
@@ -274,6 +369,12 @@ export class PgStore implements Store {
       maxQtyPerOrder: 'max_qty_per_order',
       maxActiveOrdersPerTable: 'max_active_orders_per_table',
       minOrderAmountPaise: 'min_order_amount_paise',
+      fssai: 'fssai',
+      packagingChargePaise: 'packaging_charge_paise',
+      roundOffEnabled: 'round_off_enabled',
+      discountStaffLimitPercent: 'discount_staff_limit_percent',
+      serviceChargeEnabled: 'service_charge_enabled',
+      sessionConfirmMode: 'session_confirm_mode',
 
       lastSmsAt: 'last_sms_at',
       lastSmsStatus: 'last_sms_status',
@@ -367,8 +468,8 @@ export class PgStore implements Store {
   async createMenuItem(restaurantId: string, input: MenuItemInput): Promise<MenuItem> {
     const row = await this.one(
       `INSERT INTO menu_items
-         (restaurant_id, name, description, price_paise, category, is_veg, spice_level, prep_minutes, image_url)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+         (restaurant_id, name, description, price_paise, category, is_veg, spice_level, prep_minutes, image_url, diet_type, variants, addons)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12::jsonb) RETURNING *`,
       [
         restaurantId,
         input.name,
@@ -379,6 +480,9 @@ export class PgStore implements Store {
         input.spiceLevel ?? null,
         input.prepMinutes ?? null,
         input.imageUrl ?? null,
+        input.dietType ?? (input.isVeg === false ? 'nonveg' : 'veg'),
+        JSON.stringify(input.variants ?? []),
+        JSON.stringify(input.addons ?? []),
       ],
       toMenuItem,
     );
@@ -395,14 +499,23 @@ export class PgStore implements Store {
       spiceLevel: 'spice_level',
       prepMinutes: 'prep_minutes',
       imageUrl: 'image_url',
+      dietType: 'diet_type',
+      variants: 'variants',
+      addons: 'addons',
     };
     const sets: string[] = [];
     const values: unknown[] = [id];
     for (const [field, column] of Object.entries(columns)) {
       if (field in patch) {
-        values.push((patch as Record<string, unknown>)[field]);
-        sets.push(`${column} = $${values.length}`);
+        const raw = (patch as Record<string, unknown>)[field];
+        const isJson = field === 'variants' || field === 'addons';
+        values.push(isJson ? JSON.stringify(raw ?? []) : raw);
+        sets.push(`${column} = $${values.length}${isJson ? '::jsonb' : ''}`);
       }
+    }
+    if (patch.dietType && !('isVeg' in patch)) {
+      values.push(patch.dietType === 'veg');
+      sets.push(`is_veg = $${values.length}`);
     }
     if (!sets.length) return this.getMenuItem(id);
     return this.one(
@@ -467,6 +580,21 @@ export class PgStore implements Store {
     );
   }
 
+  async getStaffById(id: string): Promise<StaffUser | null> {
+    return this.one('SELECT * FROM staff_users WHERE id = $1', [id], toStaff);
+  }
+
+  async updateStaffPin(id: string, pinHash: string | null, displayName?: string | null) {
+    if (displayName !== undefined) {
+      return this.one(
+        'UPDATE staff_users SET pin_hash = $2, display_name = $3 WHERE id = $1 RETURNING *',
+        [id, pinHash, displayName], toStaff);
+    }
+    return this.one(
+      'UPDATE staff_users SET pin_hash = $2 WHERE id = $1 RETURNING *',
+      [id, pinHash], toStaff);
+  }
+
   async deleteStaff(id: string): Promise<boolean> {
     const { rowCount } = await this.pool.query('DELETE FROM staff_users WHERE id = $1', [id]);
     return (rowCount ?? 0) > 0;
@@ -509,6 +637,8 @@ export class PgStore implements Store {
         pricePaise: r.price_paise,
         quantity: r.quantity,
         note: r.note,
+        variantName: r.variant_name ?? null,
+        addons: Array.isArray(r.addons) ? r.addons : [],
       };
       const list = itemsByOrder.get(r.order_id) ?? [];
       list.push(item);
@@ -518,7 +648,9 @@ export class PgStore implements Store {
       id: r.id,
       restaurantId: r.restaurant_id,
       sessionId: r.session_id,
-      tableId: r.table_id,
+      tableId: r.table_id ?? null,
+      orderType: r.order_type ?? 'dinein',
+      tokenNumber: r.token_number ?? null,
       status: r.status,
       items: itemsByOrder.get(r.id) ?? [],
       isFirstInSession: r.is_first_in_session ?? false,
@@ -646,10 +778,13 @@ export class PgStore implements Store {
          WHERE session_id = $1 AND status NOT IN ('paid', 'cancelled') RETURNING id`,
         [sessionId],
       );
-      // Drop an unpaid bill so a kicked fake session never hits revenue.
-      await client.query("DELETE FROM bills WHERE session_id = $1 AND status = 'unpaid'", [
-        sessionId,
-      ]);
+      // P0: bill delete kabhi nahi — kicked session ka bill VOID hota hai.
+      await client.query(
+        `UPDATE bills SET status = 'void',
+           void_reason = 'Session band kiya gaya (staff)', void_at = now()
+         WHERE session_id = $1 AND status = 'unpaid'`,
+        [sessionId],
+      );
       const updated = await client.query(
         `UPDATE table_sessions
          SET status = 'closed', closed_at = now(),
@@ -670,23 +805,75 @@ export class PgStore implements Store {
     }
   }
 
+/* ---- Dubara-order staff confirmation helpers (PG) ---- */
+  private async expireStaleRequestsPg(client?: PoolClient): Promise<void> {
+    const q = client ?? this.pool;
+    await q.query(
+      `UPDATE pending_order_requests SET status = 'expired', updated_at = now()
+       WHERE status = 'pending' AND expires_at < now()`,
+    );
+  }
+
+  private async insertOrderPg(
+    client: PoolClient,
+    table: DiningTable,
+    session: TableSession,
+    items: NewOrderItem[],
+    deviceTokenHash: string | null,
+    clientOrderId: string | null,
+  ): Promise<string> {
+    const prior = await client.query(
+      'SELECT count(*)::int AS n FROM orders WHERE session_id = $1',
+      [session.id],
+    );
+    const orderRow = await client.query(
+      `INSERT INTO orders
+         (restaurant_id, session_id, table_id, is_first_in_session, client_order_id, device_token_hash)
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+      [table.restaurantId, session.id, table.id, prior.rows[0].n === 0,
+       clientOrderId, deviceTokenHash],
+    );
+    const orderId = orderRow.rows[0].id as string;
+    for (const item of items) {
+      await client.query(
+        `INSERT INTO order_items (order_id, menu_item_id, name, price_paise, quantity, note, variant_name, addons)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)`,
+        [orderId, item.menuItemId, item.name, item.pricePaise, item.quantity, item.note,
+         item.variantName ?? null, JSON.stringify(item.addons ?? [])],
+      );
+    }
+    return orderId;
+  }
+
+  private async assertItemsAvailablePg(client: PoolClient, items: NewOrderItem[]): Promise<void> {
+    for (const item of items) {
+      const { rows } = await client.query(
+        'SELECT is_available FROM menu_items WHERE id = $1',
+        [item.menuItemId],
+      );
+      if (!rows.length || !rows[0].is_available) {
+        throw codedError('ITEM_SOLD_OUT',
+          `${item.name} ab sold out hai — guest ko bata kar request reject karo ya item wapas available karo`);
+      }
+    }
+  }
+
   async placeGuestOrder(
     table: DiningTable,
     items: NewOrderItem[],
     context: GuestOrderContext = {},
-  ): Promise<{ session: TableSession; order: Order; duplicate: boolean }> {
+  ): Promise<PlaceGuestOrderResult> {
     const client: PoolClient = await this.pool.connect();
     let committed = false;
     try {
       await client.query('BEGIN');
-      // Lock the table row so concurrent guests serialise on session reuse
-      // and on the device-lock decision.
       await client.query('SELECT id FROM dining_tables WHERE id = $1 FOR UPDATE', [table.id]);
       const restaurantRow = await client.query(
-        'SELECT pin_mode_enabled FROM restaurants WHERE id = $1',
+        'SELECT pin_mode_enabled, session_confirm_mode FROM restaurants WHERE id = $1',
         [table.restaurantId],
       );
       const pinModeEnabled = restaurantRow.rows[0]?.pin_mode_enabled ?? false;
+      const mode = restaurantRow.rows[0]?.session_confirm_mode ?? 'confirm';
       const deviceTokenHash = context.deviceToken ? hashDeviceToken(context.deviceToken) : null;
       const existing = await client.query(
         "SELECT * FROM table_sessions WHERE table_id = $1 AND status <> 'closed'",
@@ -698,6 +885,7 @@ export class PgStore implements Store {
       const decision = decideGuestAccess({
         session,
         pinModeEnabled,
+        sessionConfirmMode: mode,
         deviceTokenHash,
         pin: context.pin,
       });
@@ -712,8 +900,6 @@ export class PgStore implements Store {
         case 'pin-invalid':
           throw codedError('PIN_INVALID', 'Wrong table PIN');
         case 'occupied': {
-          // Record the join request and COMMIT it before refusing, so staff
-          // see "Allow new device" even though the order was rejected.
           if (deviceTokenHash && session) {
             await client.query(
               `UPDATE table_sessions
@@ -728,6 +914,79 @@ export class PgStore implements Store {
           committed = true;
           throw codedError('TABLE_OCCUPIED', 'Table is occupied by another device');
         }
+        case 'confirm': {
+          if (!session || !deviceTokenHash) {
+            throw codedError('TABLE_OCCUPIED', 'Table is occupied by another device');
+          }
+          await this.expireStaleRequestsPg(client);
+          const active = await client.query(
+            `SELECT * FROM pending_order_requests
+             WHERE table_id = $1
+               AND (status = 'pending' OR (status = 'approved' AND order_id IS NULL))
+             FOR UPDATE`,
+            [table.id],
+          );
+          if (active.rows.length) {
+            const req = toPendingRequest(active.rows[0]);
+            if (req.deviceTokenHash === deviceTokenHash) {
+              await client.query('COMMIT');
+              committed = true;
+              return { kind: 'pending' as const, session, request: req, duplicate: true };
+            }
+            throw codedError('PENDING_EXISTS',
+              'Is table ke liye ek order pehle se staff confirmation ka wait kar raha hai — thodi der me phir try karo ya staff ko bulao');
+          }
+          const rejects = await client.query(
+            `SELECT decided_at FROM pending_order_requests
+             WHERE table_id = $1 AND device_token_hash = $2 AND status = 'rejected'
+               AND decided_at > now() - interval '30 minutes'
+             ORDER BY decided_at DESC`,
+            [table.id, deviceTokenHash],
+          );
+          if (rejects.rows.length) {
+            const sinceMs = Date.now() - new Date(rejects.rows[0].decided_at).getTime();
+            const cooldownMs = rejects.rows.length >= 3 ? 15 * 60_000 : 2 * 60_000;
+            if (sinceMs < cooldownMs) {
+              throw codedError('REJECT_COOLDOWN',
+                'Staff ne abhi is table ke liye order confirm nahi kiya — kuchh der ruk kar ya staff se baat karke phir try karo');
+            }
+          }
+          const snapshot = items.map((i) => ({
+            menuItemId: i.menuItemId, name: i.name, pricePaise: i.pricePaise,
+            quantity: i.quantity, note: i.note,
+            variantName: i.variantName ?? null, addons: i.addons ?? [],
+          }));
+          const inserted = await client.query(
+            `INSERT INTO pending_order_requests
+               (restaurant_id, table_id, table_label, session_id, device_token_hash,
+                items, total_paise, status, reason, client_order_id, decided_at)
+             VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10,
+                     CASE WHEN $8 = 'approved' THEN now() ELSE NULL END)
+             RETURNING *`,
+            [
+              table.restaurantId, table.id, table.label, session.id, deviceTokenHash,
+              JSON.stringify(snapshot),
+              items.reduce((sum, i) => sum + i.pricePaise * i.quantity, 0),
+              mode === 'open' ? 'approved' : 'pending',
+              session.status === 'billed' ? 'bill_pending' : 'occupied',
+              context.clientOrderId ?? null,
+            ],
+          );
+          await client.query(
+            `UPDATE table_sessions
+             SET pending_device_token_hashes = (
+               SELECT ARRAY(SELECT DISTINCT unnest(pending_device_token_hashes || $2::text[]))
+             )
+             WHERE id = $1`,
+            [session.id, [deviceTokenHash]],
+          );
+          await client.query('COMMIT');
+          committed = true;
+          return {
+            kind: 'pending' as const, session,
+            request: toPendingRequest(inserted.rows[0]), duplicate: false,
+          };
+        }
         case 'create': {
           const inserted = await client.query(
             'INSERT INTO table_sessions (restaurant_id, table_id, pin) VALUES ($1, $2, $3) RETURNING *',
@@ -741,7 +1000,6 @@ export class PgStore implements Store {
       }
       if (!session) throw codedError('TABLE_NOT_OPEN', 'No open session');
 
-      // Idempotent retry / double-tap: same clientOrderId, same order.
       if (context.clientOrderId) {
         const dup = await client.query(
           'SELECT id FROM orders WHERE session_id = $1 AND client_order_id = $2',
@@ -751,11 +1009,10 @@ export class PgStore implements Store {
           await client.query('COMMIT');
           committed = true;
           const order = await this.getOrder(dup.rows[0].id);
-          return { session, order: order!, duplicate: true };
+          return { kind: 'order' as const, session, order: order!, duplicate: true };
         }
       }
 
-      // Bind this device to the session (first device / PIN join / window).
       if (deviceTokenHash && !session.deviceTokenHashes.includes(deviceTokenHash)) {
         const updated = await client.query(
           `UPDATE table_sessions
@@ -767,35 +1024,272 @@ export class PgStore implements Store {
         session = toSession(updated.rows[0]);
       }
 
-      const prior = await client.query(
-        'SELECT count(*)::int AS n FROM orders WHERE session_id = $1',
-        [session.id],
+      const orderId = await this.insertOrderPg(
+        client, table, session, items, deviceTokenHash, context.clientOrderId ?? null,
       );
-      const orderRow = await client.query(
-        `INSERT INTO orders
-           (restaurant_id, session_id, table_id, is_first_in_session, client_order_id, device_token_hash)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-        [
-          table.restaurantId,
-          session.id,
-          table.id,
-          prior.rows[0].n === 0,
-          context.clientOrderId ?? null,
-          deviceTokenHash,
-        ],
-      );
-      const orderId = orderRow.rows[0].id;
-      for (const item of items) {
-        await client.query(
-          `INSERT INTO order_items (order_id, menu_item_id, name, price_paise, quantity, note)
-           VALUES ($1, $2, $3, $4, $5, $6)`,
-          [orderId, item.menuItemId, item.name, item.pricePaise, item.quantity, item.note],
-        );
-      }
       await client.query('COMMIT');
       committed = true;
       const order = await this.getOrder(orderId);
-      return { session, order: order!, duplicate: false };
+      return { kind: 'order' as const, session, order: order!, duplicate: false };
+    } catch (err) {
+      if (!committed) await client.query('ROLLBACK').catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async listPendingOrderRequests(restaurantId: string): Promise<PendingOrderRequest[]> {
+    await this.expireStaleRequestsPg();
+    const { rows } = await this.pool.query(
+      `SELECT * FROM pending_order_requests
+       WHERE restaurant_id = $1
+         AND (status = 'pending' OR (status = 'approved' AND order_id IS NULL))
+       ORDER BY created_at`,
+      [restaurantId],
+    );
+    return rows.map(toPendingRequest);
+  }
+
+  async getPendingOrderRequest(id: string): Promise<PendingOrderRequest | null> {
+    await this.expireStaleRequestsPg();
+    const { rows } = await this.pool.query(
+      'SELECT * FROM pending_order_requests WHERE id = $1', [id],
+    );
+    return rows.length ? toPendingRequest(rows[0]) : null;
+  }
+
+  async decidePendingOrderRequest(
+    id: string,
+    action: 'allow' | 'reject',
+    staffId: string,
+  ): Promise<{ request: PendingOrderRequest; order: Order | null; session: TableSession | null }> {
+    const client: PoolClient = await this.pool.connect();
+    let committed = false;
+    try {
+      await client.query('BEGIN');
+      const known = await client.query(
+        'SELECT table_id FROM pending_order_requests WHERE id = $1', [id],
+      );
+      if (!known.rows.length) throw codedError('REQUEST_NOT_FOUND', 'Order request nahi mili');
+      const tableId = known.rows[0].table_id as string;
+      await client.query('SELECT id FROM dining_tables WHERE id = $1 FOR UPDATE', [tableId]);
+      await this.expireStaleRequestsPg(client);
+      const reqRows = await client.query(
+        'SELECT * FROM pending_order_requests WHERE id = $1 FOR UPDATE', [id],
+      );
+      const request = toPendingRequest(reqRows.rows[0]);
+      if (request.status !== 'pending') {
+        throw codedError('REQUEST_DECIDED', 'Is request par pehle hi faisla ho chuka hai');
+      }
+      const tableRows = await client.query('SELECT * FROM dining_tables WHERE id = $1', [tableId]);
+      const table = toTable(tableRows.rows[0]);
+      let session: TableSession | null = null;
+      if (request.sessionId) {
+        const sRows = await client.query(
+          'SELECT * FROM table_sessions WHERE id = $1', [request.sessionId],
+        );
+        session = sRows.rows.length ? toSession(sRows.rows[0]) : null;
+      }
+      if (session) {
+        await client.query(
+          `UPDATE table_sessions
+           SET pending_device_token_hashes = array_remove(pending_device_token_hashes, $2)
+           WHERE id = $1`,
+          [session.id, request.deviceTokenHash],
+        );
+      }
+      if (action === 'reject') {
+        const updated = await client.query(
+          `UPDATE pending_order_requests
+           SET status = 'rejected', decided_by_staff_id = $2, decided_at = now(), updated_at = now()
+           WHERE id = $1 RETURNING *`,
+          [id, staffId],
+        );
+        await client.query('COMMIT');
+        committed = true;
+        return { request: toPendingRequest(updated.rows[0]), order: null, session };
+      }
+      await this.assertItemsAvailablePg(client, request.items);
+      if (session && session.status === 'billed') {
+        const updated = await client.query(
+          `UPDATE pending_order_requests
+           SET status = 'approved', decided_by_staff_id = $2, decided_at = now(),
+               expires_at = now() + interval '30 minutes', updated_at = now()
+           WHERE id = $1 RETURNING *`,
+          [id, staffId],
+        );
+        await client.query('COMMIT');
+        committed = true;
+        return { request: toPendingRequest(updated.rows[0]), order: null, session };
+      }
+      let target = session && session.status === 'open' ? session : null;
+      if (!target) {
+        const openRows = await client.query(
+          "SELECT * FROM table_sessions WHERE table_id = $1 AND status <> 'closed'",
+          [tableId],
+        );
+        if (openRows.rows.length) {
+          await client.query(
+            `UPDATE pending_order_requests
+             SET session_id = $2, reason = 'occupied', updated_at = now()
+             WHERE id = $1`,
+            [id, openRows.rows[0].id],
+          );
+          await client.query('COMMIT');
+          committed = true;
+          throw codedError('REQUEST_STALE',
+            'Table par ab naya session chal raha hai — guest se confirm karke phir Allow karo');
+        }
+        const inserted = await client.query(
+          'INSERT INTO table_sessions (restaurant_id, table_id, pin) VALUES ($1, $2, $3) RETURNING *',
+          [table.restaurantId, table.id, generatePin()],
+        );
+        target = toSession(inserted.rows[0]);
+      }
+      if (!target.deviceTokenHashes.includes(request.deviceTokenHash)) {
+        const updated = await client.query(
+          `UPDATE table_sessions
+           SET device_token_hashes = device_token_hashes || $2::text[]
+           WHERE id = $1 RETURNING *`,
+          [target.id, [request.deviceTokenHash]],
+        );
+        target = toSession(updated.rows[0]);
+      }
+      const orderId = await this.insertOrderPg(
+        client, table, target, request.items, request.deviceTokenHash, request.clientOrderId,
+      );
+      const updatedReq = await client.query(
+        `UPDATE pending_order_requests
+         SET status = 'approved', order_id = $2, session_id = $3,
+             decided_by_staff_id = $4, decided_at = now(), updated_at = now()
+         WHERE id = $1 RETURNING *`,
+        [id, orderId, target.id, staffId],
+      );
+      await client.query('COMMIT');
+      committed = true;
+      const order = await this.getOrder(orderId);
+      return { request: toPendingRequest(updatedReq.rows[0]), order, session: target };
+    } catch (err) {
+      if (!committed) await client.query('ROLLBACK').catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async remindPendingOrderRequest(
+    id: string,
+    deviceTokenHash: string,
+  ): Promise<{ request: PendingOrderRequest; reminded: boolean } | null> {
+    await this.expireStaleRequestsPg();
+    const { rows } = await this.pool.query(
+      'SELECT * FROM pending_order_requests WHERE id = $1', [id],
+    );
+    if (!rows.length) return null;
+    const request = toPendingRequest(rows[0]);
+    if (request.deviceTokenHash !== deviceTokenHash) return null;
+    if (request.status !== 'pending') return { request, reminded: false };
+    const last = request.lastRemindedAt ?? request.createdAt;
+    if (Date.now() - last.getTime() < 2 * 60_000) return { request, reminded: false };
+    const updated = await this.pool.query(
+      `UPDATE pending_order_requests
+       SET reminder_count = reminder_count + 1, last_reminded_at = now(),
+           expires_at = now() + interval '10 minutes', updated_at = now()
+       WHERE id = $1 AND status = 'pending' RETURNING *`,
+      [id],
+    );
+    return updated.rows.length
+      ? { request: toPendingRequest(updated.rows[0]), reminded: true }
+      : { request, reminded: false };
+  }
+
+  async finalizePendingOrderRequest(
+    id: string,
+    deviceTokenHash: string,
+  ): Promise<{ request: PendingOrderRequest; order: Order | null; session: TableSession | null } | null> {
+    const client: PoolClient = await this.pool.connect();
+    let committed = false;
+    try {
+      await client.query('BEGIN');
+      const known = await client.query(
+        'SELECT table_id, device_token_hash FROM pending_order_requests WHERE id = $1', [id],
+      );
+      if (!known.rows.length || known.rows[0].device_token_hash !== deviceTokenHash) {
+        await client.query('ROLLBACK');
+        return null;
+      }
+      const tableId = known.rows[0].table_id as string;
+      await client.query('SELECT id FROM dining_tables WHERE id = $1 FOR UPDATE', [tableId]);
+      await this.expireStaleRequestsPg(client);
+      const reqRows = await client.query(
+        'SELECT * FROM pending_order_requests WHERE id = $1 FOR UPDATE', [id],
+      );
+      const request = toPendingRequest(reqRows.rows[0]);
+      if (request.status === 'approved' && request.orderId) {
+        await client.query('COMMIT');
+        committed = true;
+        const order = await this.getOrder(request.orderId);
+        const session = order ? await this.getSession(order.sessionId) : null;
+        return { request, order, session };
+      }
+      if (request.status !== 'approved') {
+        await client.query('COMMIT');
+        committed = true;
+        return { request, order: null, session: null };
+      }
+      let oldSession: TableSession | null = null;
+      if (request.sessionId) {
+        const sRows = await client.query(
+          'SELECT * FROM table_sessions WHERE id = $1', [request.sessionId],
+        );
+        oldSession = sRows.rows.length ? toSession(sRows.rows[0]) : null;
+      }
+      if (oldSession && oldSession.status !== 'closed') {
+        await client.query('COMMIT');
+        committed = true;
+        return { request, order: null, session: oldSession };
+      }
+      const tableRows = await client.query('SELECT * FROM dining_tables WHERE id = $1', [tableId]);
+      const table = toTable(tableRows.rows[0]);
+      const openRows = await client.query(
+        "SELECT * FROM table_sessions WHERE table_id = $1 AND status <> 'closed'",
+        [tableId],
+      );
+      if (openRows.rows.length) {
+        const open = toSession(openRows.rows[0]);
+        const updated = await client.query(
+          `UPDATE pending_order_requests
+           SET status = 'pending', session_id = $2, reason = 'occupied',
+               decided_by_staff_id = NULL, decided_at = NULL,
+               expires_at = now() + interval '10 minutes', updated_at = now()
+           WHERE id = $1 RETURNING *`,
+          [id, open.id],
+        );
+        await client.query('COMMIT');
+        committed = true;
+        return { request: toPendingRequest(updated.rows[0]), order: null, session: open };
+      }
+      await this.assertItemsAvailablePg(client, request.items);
+      const inserted = await client.query(
+        `INSERT INTO table_sessions (restaurant_id, table_id, pin, device_token_hashes)
+         VALUES ($1, $2, $3, $4) RETURNING *`,
+        [table.restaurantId, table.id, generatePin(), [request.deviceTokenHash]],
+      );
+      const session = toSession(inserted.rows[0]);
+      const orderId = await this.insertOrderPg(
+        client, table, session, request.items, request.deviceTokenHash, request.clientOrderId,
+      );
+      const updatedReq = await client.query(
+        `UPDATE pending_order_requests
+         SET order_id = $2, session_id = $3, updated_at = now()
+         WHERE id = $1 RETURNING *`,
+        [id, orderId, session.id],
+      );
+      await client.query('COMMIT');
+      committed = true;
+      const order = await this.getOrder(orderId);
+      return { request: toPendingRequest(updatedReq.rows[0]), order, session };
     } catch (err) {
       if (!committed) await client.query('ROLLBACK').catch(() => undefined);
       throw err;
@@ -857,14 +1351,29 @@ export class PgStore implements Store {
     const lines = orders
       .filter((o) => o.status !== 'cancelled')
       .flatMap((o) => o.items.map((i) => ({ pricePaise: i.pricePaise, quantity: i.quantity })));
-    const totals = computeBill(lines, gstRateBps);
-
+    const base = computeBill(lines, gstRateBps);
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
+      // Gap-free bill number: restaurant row lock + counter increment ek
+      // transaction me — do bill ek saath banein to bhi number nahi takrayega.
+      const rest = await client.query(
+        `UPDATE restaurants SET next_bill_seq = next_bill_seq + 1
+         WHERE id = $1
+         RETURNING next_bill_seq - 1 AS seq, packaging_charge_paise, round_off_enabled`,
+        [session.restaurantId],
+      );
+      const seq = rest.rows[0]?.seq ?? 1;
+      const packagingPaise = session.orderType !== 'dinein'
+        ? (rest.rows[0]?.packaging_charge_paise ?? 0) : 0;
+      const totals = computeAdjustedBill(base.subtotalPaise, gstRateBps, {
+        packagingPaise,
+        roundOffEnabled: rest.rows[0]?.round_off_enabled ?? false,
+      });
       const { rows } = await client.query(
-        `INSERT INTO bills (restaurant_id, session_id, subtotal_paise, cgst_paise, sgst_paise, total_paise)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+        `INSERT INTO bills (restaurant_id, session_id, subtotal_paise, cgst_paise, sgst_paise, total_paise,
+           bill_number, packaging_paise, round_off_paise)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
         [
           session.restaurantId,
           session.id,
@@ -872,6 +1381,9 @@ export class PgStore implements Store {
           totals.cgstPaise,
           totals.sgstPaise,
           totals.totalPaise,
+          `B-${String(seq).padStart(6, '0')}`,
+          totals.packagingPaise,
+          totals.roundOffPaise,
         ],
       );
       await client.query(
@@ -977,9 +1489,9 @@ export class PgStore implements Store {
 
   async listPendingPaymentClaims(restaurantId: string) {
     const { rows } = await this.pool.query(
-      `SELECT b.*, t.label AS table_label FROM bills b
+      `SELECT b.*, COALESCE(t.label, 'Token ' || s.token_number::text, '') AS table_label FROM bills b
        JOIN table_sessions s ON s.id = b.session_id
-       JOIN dining_tables t ON t.id = s.table_id
+       LEFT JOIN dining_tables t ON t.id = s.table_id
        WHERE b.restaurant_id = $1 AND b.status = 'unpaid'
          AND b.payment_claim_status = 'pending'
        ORDER BY b.claimed_at ASC NULLS LAST`,
@@ -1111,9 +1623,9 @@ export class PgStore implements Store {
 
   async listUnpaidBills(restaurantId: string) {
     const { rows } = await this.pool.query(
-      `SELECT b.*, t.label AS table_label FROM bills b
+      `SELECT b.*, COALESCE(t.label, 'Token ' || s.token_number::text, '') AS table_label FROM bills b
        JOIN table_sessions s ON s.id = b.session_id
-       JOIN dining_tables t ON t.id = s.table_id
+       LEFT JOIN dining_tables t ON t.id = s.table_id
        WHERE b.restaurant_id = $1 AND b.status = 'unpaid'
        ORDER BY b.created_at ASC`,
       [restaurantId],
@@ -1164,6 +1676,14 @@ export class PgStore implements Store {
     try {
       await client.query('BEGIN');
       await client.query('DELETE FROM print_logs WHERE restaurant_id = $1', [restaurantId]);
+      await client.query('DELETE FROM bill_payments WHERE restaurant_id = $1', [restaurantId]);
+      await client.query('DELETE FROM guest_calls WHERE restaurant_id = $1', [restaurantId]);
+      await client.query('DELETE FROM audit_logs WHERE restaurant_id = $1', [restaurantId]);
+      await client.query('DELETE FROM day_closes WHERE restaurant_id = $1', [restaurantId]);
+      await client.query('DELETE FROM pending_order_requests WHERE restaurant_id = $1', [restaurantId]);
+      await client.query(
+        'UPDATE restaurants SET next_bill_seq = 1, token_seq = 0, token_seq_date = NULL WHERE id = $1',
+        [restaurantId]);
       const sms = await client.query(
         'DELETE FROM payment_sms_evidence WHERE restaurant_id = $1', [restaurantId]);
       const bills = await client.query(
@@ -1191,7 +1711,7 @@ export class PgStore implements Store {
     return (rowCount ?? 0) > 0;
   }
 
-  async createBillSplits(billId: string, amountsPaise: [number, number]): Promise<BillSplit[]> {
+  async createBillSplits(billId: string, amountsPaise: number[]): Promise<BillSplit[]> {
     const existing = await this.listBillSplits(billId);
     if (existing.length) return existing;
     const bill = await this.getBill(billId);
@@ -1271,5 +1791,227 @@ export class PgStore implements Store {
     const session = await this.getSession(bill.sessionId);
     if (!session) return null;
     return { bill, session, orders: await this.listOrdersBySession(session.id) };
+  }
+  /* ---- P0 (29 Dec 2026) ---- */
+
+  async updateBillAdjustments(billId: string, patch: BillPatch): Promise<Bill | null> {
+    const bill = await this.getBill(billId);
+    if (!bill) return null;
+    const next = { ...bill, ...patch };
+    const restaurant = await this.getRestaurant(bill.restaurantId);
+    const totals = computeAdjustedBill(bill.subtotalPaise, restaurant?.gstRateBps ?? 500, {
+      discountPaise: next.discountPaise,
+      serviceChargePaise: next.serviceChargePaise,
+      packagingPaise: bill.packagingPaise,
+      roundOffEnabled: restaurant?.roundOffEnabled ?? false,
+      isNc: next.isNc,
+    });
+    return this.one(
+      `UPDATE bills SET cgst_paise = $2, sgst_paise = $3, total_paise = $4,
+         discount_paise = $5, discount_reason = $6, discount_by_staff_id = $7,
+         discount_approved_by_staff_id = $8, service_charge_paise = $9,
+         round_off_paise = $10, is_nc = $11, status = $12, void_reason = $13,
+         void_by_staff_id = $14, void_at = $15, refund_method = $16
+       WHERE id = $1 RETURNING *`,
+      [billId, totals.cgstPaise, totals.sgstPaise, totals.totalPaise,
+       totals.discountPaise, next.discountReason, next.discountByStaffId,
+       next.discountApprovedByStaffId, next.serviceChargePaise,
+       totals.roundOffPaise, next.isNc, next.status, next.voidReason,
+       next.voidByStaffId, next.voidAt, next.refundMethod],
+      toBill);
+  }
+
+  async listBillPayments(billId: string): Promise<BillPayment[]> {
+    return this.many(
+      'SELECT * FROM bill_payments WHERE bill_id = $1 ORDER BY created_at',
+      [billId], toBillPayment);
+  }
+
+  async addBillPayment(input: {
+    billId: string; amountPaise: number;
+    method: PaymentMethod; staffId: string | null;
+  }) {
+    const bill = await this.getBill(input.billId);
+    if (!bill) return null;
+    const payment = await this.one(
+      `INSERT INTO bill_payments (bill_id, restaurant_id, amount_paise, method, collected_by_staff_id)
+       VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+      [bill.id, bill.restaurantId, input.amountPaise, input.method, input.staffId],
+      toBillPayment);
+    const all = await this.listBillPayments(bill.id);
+    const paidPaise = all.reduce((sum, x) => sum + x.amountPaise, 0);
+    const remainingPaise = Math.max(0, bill.totalPaise - paidPaise);
+    let billPaid = bill.status === 'paid';
+    let current = bill;
+    if (!billPaid && remainingPaise === 0) {
+      const done = await this.markBillPaid(bill.id, input.method, null, { verifiedByStaffId: input.staffId });
+      current = done.bill; billPaid = true;
+    }
+    return { payment: payment!, bill: current, paidPaise, remainingPaise, billPaid };
+  }
+
+  async transferSession(sessionId: string, toTableId: string): Promise<TableSession | null> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('UPDATE orders SET table_id = $2 WHERE session_id = $1', [sessionId, toTableId]);
+      const { rows } = await client.query(
+        "UPDATE table_sessions SET table_id = $2 WHERE id = $1 AND status <> 'closed' RETURNING *",
+        [sessionId, toTableId]);
+      await client.query('COMMIT');
+      return rows.length ? toSession(rows[0]) : null;
+    } catch (err) { await client.query('ROLLBACK'); throw err; }
+    finally { client.release(); }
+  }
+
+  async createTakeawayOrder(input: {
+    restaurantId: string; orderType: 'dinein' | 'takeaway' | 'counter';
+    items: NewOrderItem[]; guestName: string | null; guestPhone: string | null;
+  }) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const today = istDateString(new Date());
+      const rest = await client.query(
+        `UPDATE restaurants
+         SET token_seq = CASE WHEN token_seq_date = $2 THEN token_seq + 1 ELSE 1 END,
+             token_seq_date = $2
+         WHERE id = $1 RETURNING token_seq`,
+        [input.restaurantId, today]);
+      const tokenNumber = rest.rows[0]?.token_seq ?? 1;
+      const sess = await client.query(
+        `INSERT INTO table_sessions (restaurant_id, table_id, order_type, token_number, guest_name, guest_phone)
+         VALUES ($1, NULL, $2, $3, $4, $5) RETURNING *`,
+        [input.restaurantId, input.orderType, tokenNumber, input.guestName, input.guestPhone]);
+      const session = toSession(sess.rows[0]);
+      const ord = await client.query(
+        `INSERT INTO orders (restaurant_id, session_id, table_id, order_type, token_number, is_first_in_session)
+         VALUES ($1, $2, NULL, $3, $4, true) RETURNING *`,
+        [input.restaurantId, session.id, input.orderType, tokenNumber]);
+      const orderId = ord.rows[0].id;
+      for (const item of input.items) {
+        await client.query(
+          `INSERT INTO order_items (order_id, menu_item_id, name, price_paise, quantity, note, variant_name, addons)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)`,
+          [orderId, item.menuItemId, item.name, item.pricePaise, item.quantity, item.note,
+           item.variantName ?? null, JSON.stringify(item.addons ?? [])]);
+      }
+      await client.query('COMMIT');
+      const order = await this.getOrder(orderId);
+      return { session, order: order! };
+    } catch (err) { await client.query('ROLLBACK'); throw err; }
+    finally { client.release(); }
+  }
+
+  async listOpenTakeawaySessions(restaurantId: string): Promise<TableSession[]> {
+    return this.many(
+      `SELECT * FROM table_sessions
+       WHERE restaurant_id = $1 AND status <> 'closed' AND order_type <> 'dinein'
+       ORDER BY opened_at`,
+      [restaurantId], toSession);
+  }
+
+  async createGuestCall(input: {
+    restaurantId: string; tableId: string; tableLabel: string;
+    sessionId: string | null; type: GuestCall['type'];
+  }): Promise<GuestCall> {
+    const existing = await this.one(
+      `SELECT * FROM guest_calls
+       WHERE table_id = $1 AND type = $2 AND status = 'open' ORDER BY created_at LIMIT 1`,
+      [input.tableId, input.type], toGuestCall);
+    if (existing) return existing;
+    const row = await this.one(
+      `INSERT INTO guest_calls (restaurant_id, table_id, table_label, session_id, type)
+       VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+      [input.restaurantId, input.tableId, input.tableLabel, input.sessionId, input.type],
+      toGuestCall);
+    return row!;
+  }
+
+  async listOpenGuestCalls(restaurantId: string): Promise<GuestCall[]> {
+    return this.many(
+      `SELECT * FROM guest_calls WHERE restaurant_id = $1 AND status = 'open'
+       ORDER BY created_at`,
+      [restaurantId], toGuestCall);
+  }
+
+  async completeGuestCall(id: string, staffId: string | null): Promise<GuestCall | null> {
+    return this.one(
+      `UPDATE guest_calls SET status = 'done', done_at = now(), done_by_staff_id = $2
+       WHERE id = $1 RETURNING *`,
+      [id, staffId], toGuestCall);
+  }
+
+  async addAuditLog(input: Omit<AuditLogEntry, 'id' | 'createdAt'>): Promise<AuditLogEntry> {
+    const row = await this.one(
+      `INSERT INTO audit_logs
+         (restaurant_id, actor_staff_id, actor_email, actor_role, action,
+          entity_type, entity_id, details, reason)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+      [input.restaurantId, input.actorStaffId, input.actorEmail, input.actorRole,
+       input.action, input.entityType, input.entityId, input.details, input.reason],
+      toAuditLog);
+    return row!;
+  }
+
+  async listAuditLog(restaurantId: string, limit: number): Promise<AuditLogEntry[]> {
+    return this.many(
+      `SELECT * FROM audit_logs WHERE restaurant_id = $1
+       ORDER BY created_at DESC LIMIT $2`,
+      [restaurantId, limit], toAuditLog);
+  }
+
+  async createDayClose(input: Omit<DayClose, 'id' | 'createdAt'>): Promise<DayClose> {
+    const row = await this.one(
+      `INSERT INTO day_closes
+         (restaurant_id, date, expected_cash_paise, counted_cash_paise, variance_paise,
+          summary, exceptions, closed_by_staff_id, closed_by_email)
+       VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9) RETURNING *`,
+      [input.restaurantId, input.date, input.expectedCashPaise, input.countedCashPaise,
+       input.variancePaise, JSON.stringify(input.summary), JSON.stringify(input.exceptions),
+       input.closedByStaffId, input.closedByEmail],
+      toDayClose);
+    return row!;
+  }
+
+  async getDayClose(restaurantId: string, date: string): Promise<DayClose | null> {
+    return this.one(
+      'SELECT * FROM day_closes WHERE restaurant_id = $1 AND date = $2',
+      [restaurantId, date], toDayClose);
+  }
+
+  async listDayCloses(restaurantId: string, limit: number): Promise<DayClose[]> {
+    return this.many(
+      'SELECT * FROM day_closes WHERE restaurant_id = $1 ORDER BY date DESC LIMIT $2',
+      [restaurantId, limit], toDayClose);
+  }
+
+  async listBillsInRange(restaurantId: string, fromDate: string, toDate: string): Promise<Bill[]> {
+    const { start } = istDayRange(fromDate);
+    const { end } = istDayRange(toDate);
+    return this.many(
+      `SELECT * FROM bills WHERE restaurant_id = $1
+         AND ((paid_at >= $2 AND paid_at < $3) OR (created_at >= $2 AND created_at < $3))
+       ORDER BY created_at`,
+      [restaurantId, start.toISOString(), end.toISOString()], toBill);
+  }
+
+  async listOrdersInRange(restaurantId: string, fromDate: string, toDate: string): Promise<Order[]> {
+    const { start } = istDayRange(fromDate);
+    const { end } = istDayRange(toDate);
+    const { rows } = await this.pool.query(
+      `SELECT * FROM orders WHERE restaurant_id = $1
+         AND created_at >= $2 AND created_at < $3 ORDER BY created_at`,
+      [restaurantId, start.toISOString(), end.toISOString()]);
+    return this.hydrateOrders(rows);
+  }
+
+  async listPrintLogsInRange(restaurantId: string, fromDate: string, toDate: string): Promise<PrintLog[]> {
+    const { start } = istDayRange(fromDate);
+    const { end } = istDayRange(toDate);
+    return this.many(
+      `SELECT * FROM print_logs WHERE restaurant_id = $1
+         AND created_at >= $2 AND created_at < $3 ORDER BY created_at`,
+      [restaurantId, start.toISOString(), end.toISOString()], toPrintLog);
   }
 }

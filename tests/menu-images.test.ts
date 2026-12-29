@@ -8,8 +8,8 @@ describe('demo menu HD photos', () => {
   const seed = readFileSync(join(root, 'src', 'seed.ts'), 'utf8');
   const urls = [...seed.matchAll(/imageUrl: '(https:\/\/commons\.wikimedia\.org\/wiki\/Special:FilePath\/[^']+\?width=1280)'/g)].map((m) => m[1]);
 
-  it('all 14 demo items use HD photos, not SVG illustrations', () => {
-    expect(urls).toHaveLength(14);
+  it('all 15 demo items use HD photos, not SVG illustrations', () => {
+    expect(urls).toHaveLength(15);
     expect(seed).not.toMatch(/imageUrl: '\/img\/[a-z-]+\.svg'/);
   });
 

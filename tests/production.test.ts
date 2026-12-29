@@ -183,12 +183,14 @@ describe('full order to receipt', () => {
     const sessionId = order.body.session.id;
     expect(order.body.order.isFirstInSession).toBe(true);
 
-    // Second phone cannot order on the occupied table.
+    // Second phone ka order block nahi hota — staff confirmation pending
+    // hota hai (dubara-order algorithm, confirm mode default).
     const intruder = await request(app)
       .post(`/guest/${qrToken}/orders`)
       .send({ items: [{ menuItemId, quantity: 1 }], deviceToken: OTHER_DEVICE });
-    expect(intruder.status).toBe(403);
-    expect(intruder.body.error.code).toBe('TABLE_OCCUPIED');
+    expect(intruder.status).toBe(202);
+    expect(intruder.body.status).toBe('pending_confirmation');
+    expect(intruder.body.order).toBeUndefined();
 
     for (const status of ['accepted', 'preparing', 'ready', 'served']) {
       const res = await request(app)

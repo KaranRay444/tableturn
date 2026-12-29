@@ -11,7 +11,26 @@ export type OrderStatus =
   | 'cancelled';
 
 export type SessionStatus = 'open' | 'billed' | 'closed';
-export type BillStatus = 'unpaid' | 'paid';
+export type BillStatus = 'unpaid' | 'paid' | 'void';
+export type DietType = 'veg' | 'nonveg' | 'egg';
+export type OrderType = 'dinein' | 'takeaway' | 'counter';
+export type GuestCallType = 'waiter' | 'water' | 'bill';
+/**
+ * Dubara-order algorithm (Karan, 29 Dec 2026): table par pehle se order
+ * chal raha ho aur dusra device order kare to table completely block
+ * nahi hoti. Malik mode chunta hai:
+ *  - 'confirm' (default): customer waiting screen par rehta hai, staff
+ *    ko live request jaati hai — Allow par order session me judta hai,
+ *    Reject par order banta hi nahi.
+ *  - 'strict': purana block (dusra device order nahi kar sakta).
+ *  - 'open': koi bhi device seedha order kar sakta hai.
+ * Table PIN iske upar optional hai — sahi PIN = seedha join.
+ */
+export type SessionConfirmMode = 'confirm' | 'strict' | 'open';
+export type PendingOrderStatus = 'pending' | 'approved' | 'rejected' | 'expired';
+
+export interface MenuVariant { id: string; name: string; pricePaise: number; }
+export interface MenuAddon { id: string; name: string; pricePaise: number; required?: boolean; }
 /** How a bill was settled. 'online' = Razorpay webhook; others staff-confirmed. */
 export type PaymentMethod = 'upi' | 'cash' | 'card' | 'online';
 export type SubscriptionStatus = 'trial' | 'active' | 'expired' | 'paused';
@@ -34,6 +53,8 @@ export interface Restaurant {
    * enters it once to bind their phone to the session.
    */
   pinModeEnabled: boolean;
+  /** Dubara-order mode: confirm (default) / strict block / open. */
+  sessionConfirmMode: SessionConfirmMode;
   /** Owner switch: disabled restaurants cannot take guest orders or staff logins. */
   isActive: boolean;
   /** Manual plan label set by the owner (trial/active/paused…), no gateway. */
@@ -106,6 +127,24 @@ export interface Restaurant {
   lastSmsAt: Date | null;
   /** Human status of the last forwarded SMS, e.g. auto-matched/evidence. */
   lastSmsStatus: string | null;
+  /** P0 (29 Dec 2026): FSSAI licence printed on GST bill. */
+  fssai: string | null;
+  /** Takeaway/counter packaging charge per order (paise), malik setting. */
+  packagingChargePaise: number;
+  /** Round bill total to nearest rupee (line shown on bill). Default off. */
+  roundOffEnabled: boolean;
+  /** Staff discount limit % bina malik PIN ke. Usse upar malik PIN. */
+  discountStaffLimitPercent: number;
+  /**
+   * Service charge (CCPA rule): default OFF. Malik enable kare to bhi
+   * charge sirf tab lagta hai jab guest khud choose kare — auto kabhi nahi.
+   */
+  serviceChargeEnabled: boolean;
+  /** Gap-free bill number counter (internal, kabhi reuse nahi). */
+  nextBillSeq: number;
+  /** Takeaway token counter per IST date (internal). */
+  tokenSeqDate: string | null;
+  tokenSeq: number;
   createdAt: Date;
 }
 
@@ -183,6 +222,12 @@ export interface MenuItem {
   prepMinutes: number | null;
   /** Photo URL (https) or small data:image URL uploaded by staff. Null = illustration. */
   imageUrl: string | null;
+  /** Veg / non-veg / egg mark (isVeg purana field sync rehta hai). */
+  dietType: DietType;
+  /** Half/full jaise variants — khali = sirf base price. */
+  variants: MenuVariant[];
+  /** Extra cheese/butter jaise add-ons. */
+  addons: MenuAddon[];
   createdAt: Date;
 }
 
@@ -192,13 +237,23 @@ export interface StaffUser {
   email: string;
   passwordHash: string;
   role: StaffRole;
+  /** Display name (PIN login screen par). Null = email se banta hai. */
+  displayName: string | null;
+  /** 4-digit staff PIN ka scrypt hash (fast switch + malik approval). */
+  pinHash: string | null;
   createdAt: Date;
 }
 
 export interface TableSession {
   id: string;
   restaurantId: string;
-  tableId: string;
+  /** Null = takeaway/counter session (koi table nahi, token number hai). */
+  tableId: string | null;
+  orderType: OrderType;
+  /** Takeaway/counter token number (din ka sequence). */
+  tokenNumber: number | null;
+  guestName: string | null;
+  guestPhone: string | null;
   status: SessionStatus;
   openedAt: Date;
   closedAt: Date | null;
@@ -227,13 +282,19 @@ export interface OrderItem {
   pricePaise: number;
   quantity: number;
   note: string | null;
+  /** Chuna hua variant naam snapshot (Half/Full). */
+  variantName: string | null;
+  /** Chune hue add-ons snapshot — pricePaise me inka paisa shamil hai. */
+  addons: Array<{ name: string; pricePaise: number }>;
 }
 
 export interface Order {
   id: string;
   restaurantId: string;
   sessionId: string;
-  tableId: string;
+  tableId: string | null;
+  orderType: OrderType;
+  tokenNumber: number | null;
   status: OrderStatus;
   items: OrderItem[];
   /** First order of a table session — kitchen verifies the table before Accept. */
@@ -274,8 +335,83 @@ export interface Bill {
   verifiedByStaffId: string | null;
   paymentRejectedCount: number;
   lastPaymentRejectReason: PaymentRejectReason | null;
+  /** Gap-free bill number, jaise "B-000123". Cancel/void par bhi rehta hai. */
+  billNumber: string | null;
+  /** Discount (GST se pehle kata). Reason + kisne + approve kisne. */
+  discountPaise: number;
+  discountReason: string | null;
+  discountByStaffId: string | null;
+  discountApprovedByStaffId: string | null;
+  /** Guest ke khud choose kiya service charge/tip (auto kabhi nahi). */
+  serviceChargePaise: number;
+  /** Takeaway packaging charge line. */
+  packagingPaise: number;
+  /** Round-off line (-49..+50 paise). */
+  roundOffPaise: number;
+  /** NC (no-charge / complimentary) bill — malik PIN se. */
+  isNc: boolean;
+  /** Void/cancel bill: delete kabhi nahi, sirf void status + reason. */
+  voidReason: string | null;
+  voidByStaffId: string | null;
+  voidAt: Date | null;
+  refundMethod: PaymentMethod | null;
   createdAt: Date;
   paidAt: Date | null;
+}
+
+/** Partial payment entry: aadha cash, baaki UPI — har entry alag record. */
+export interface BillPayment {
+  id: string;
+  billId: string;
+  restaurantId: string;
+  amountPaise: number;
+  method: PaymentMethod;
+  collectedByStaffId: string | null;
+  createdAt: Date;
+}
+
+/** Guest quick-call: waiter / paani / bill. Staff board par open list. */
+export interface GuestCall {
+  id: string;
+  restaurantId: string;
+  tableId: string;
+  tableLabel: string;
+  sessionId: string | null;
+  type: GuestCallType;
+  status: 'open' | 'done';
+  createdAt: Date;
+  doneAt: Date | null;
+  doneByStaffId: string | null;
+}
+
+/** Append-only audit log — kisne kya kiya, edit/delete API hai hi nahi. */
+export interface AuditLogEntry {
+  id: string;
+  restaurantId: string;
+  actorStaffId: string | null;
+  actorEmail: string | null;
+  actorRole: string | null;
+  action: string;
+  entityType: string;
+  entityId: string | null;
+  details: string | null;
+  reason: string | null;
+  createdAt: Date;
+}
+
+/** Day-close Z report snapshot + din lock. */
+export interface DayClose {
+  id: string;
+  restaurantId: string;
+  date: string;
+  expectedCashPaise: number;
+  countedCashPaise: number;
+  variancePaise: number;
+  summary: Record<string, unknown>;
+  exceptions: Array<Record<string, unknown>>;
+  closedByStaffId: string | null;
+  closedByEmail: string | null;
+  createdAt: Date;
 }
 
 export interface DaySummary {
@@ -307,7 +443,7 @@ export interface DaySummary {
   /** Cancelled orders that day with reason (Karan, 29 Dec 2026). */
   cancelledOrders: Array<{
     id: string;
-    tableId: string;
+    tableId: string | null;
     reason: string | null;
     cancelledBy: string | null;
     cancelledAt: Date | null;
@@ -321,4 +457,46 @@ export interface DaySummary {
     kotCount: number;
     reasons: Array<{ reason: string; count: number }>;
   };
+}
+
+/** Pending order ke item snapshot (price request time par server menu se). */
+export interface PendingOrderItem {
+  menuItemId: string;
+  name: string;
+  pricePaise: number;
+  quantity: number;
+  note: string | null;
+  variantName: string | null;
+  addons: Array<{ name: string; pricePaise: number }>;
+}
+
+/**
+ * Staff-confirmation pending order (dubara-order algorithm).
+ * Ek table par ek hi active request (pending ya approved-hold).
+ * reason 'occupied' = dusra device; 'bill_pending' = bill ban chuka hai,
+ * order purana bill clear hone tak hold rahega.
+ * status 'approved' + orderId null = staff ne allow kar diya, bill clear
+ * hote hi order banega (approved-hold).
+ */
+export interface PendingOrderRequest {
+  id: string;
+  restaurantId: string;
+  tableId: string;
+  tableLabel: string;
+  sessionId: string | null;
+  /** Internal device hash — clients ko kabhi nahi jaata. */
+  deviceTokenHash: string;
+  items: PendingOrderItem[];
+  totalPaise: number;
+  status: PendingOrderStatus;
+  reason: 'occupied' | 'bill_pending';
+  clientOrderId: string | null;
+  orderId: string | null;
+  decidedByStaffId: string | null;
+  decidedAt: Date | null;
+  reminderCount: number;
+  lastRemindedAt: Date | null;
+  expiresAt: Date;
+  createdAt: Date;
+  updatedAt: Date;
 }

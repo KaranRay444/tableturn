@@ -15,15 +15,18 @@ const DEMO_MENU: Array<{
   pricePaise: number;
   category: string;
   isVeg: boolean;
+  dietType?: 'veg' | 'nonveg' | 'egg';
+  variants?: Array<{ id: string; name: string; pricePaise: number }>;
+  addons?: Array<{ id: string; name: string; pricePaise: number }>;
   spiceLevel: number | null;
   prepMinutes: number | null;
   imageUrl: string;
 }> = [
   { name: 'Masala Dosa', description: 'Crisp dosa, spiced potato filling, sambar and coconut chutney.', pricePaise: 12900, category: 'South Indian', isVeg: true, spiceLevel: 1, prepMinutes: 10, imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Masala_dosa_01.jpg?width=1280' },
   { name: 'Idli Sambar (4 pc)', description: 'Steamed rice cakes with hot sambar and chutney.', pricePaise: 8900, category: 'South Indian', isVeg: true, spiceLevel: 0, prepMinutes: 5, imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Idli_Sambar-Noida-UP-SP004.jpg?width=1280' },
-  { name: 'Paneer Butter Masala', description: 'Cottage cheese simmered in a creamy tomato-butter gravy.', pricePaise: 24900, category: 'Main', isVeg: true, spiceLevel: 1, prepMinutes: 15, imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Paneer_Butter_Masala_%282026%29.jpg?width=1280' },
+  { name: 'Paneer Butter Masala', description: 'Cottage cheese simmered in a creamy tomato-butter gravy.', pricePaise: 24900, variants: [{ id: 'half', name: 'Half', pricePaise: 14900 }, { id: 'full', name: 'Full', pricePaise: 24900 }], addons: [{ id: 'extra-paneer', name: 'Extra paneer', pricePaise: 6000 }, { id: 'extra-butter', name: 'Extra butter', pricePaise: 2000 }], category: 'Main', isVeg: true, spiceLevel: 1, prepMinutes: 15, imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Paneer_Butter_Masala_%282026%29.jpg?width=1280' },
   { name: 'Dal Tadka', description: 'Yellow dal finished with ghee, garlic and red chilli tadka.', pricePaise: 17900, category: 'Main', isVeg: true, spiceLevel: 1, prepMinutes: 12, imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Dal_Tadka-Delhi.jpg?width=1280' },
-  { name: 'Butter Naan', description: 'Tandoor-baked leavened bread brushed with butter.', pricePaise: 4900, category: 'Breads', isVeg: true, spiceLevel: 0, prepMinutes: 4, imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Butter_Naan_2.jpg?width=1280' },
+  { name: 'Butter Naan', description: 'Tandoor-baked leavened bread brushed with butter.', pricePaise: 4900, addons: [{ id: 'extra-butter', name: 'Extra butter', pricePaise: 1500 }], category: 'Breads', isVeg: true, spiceLevel: 0, prepMinutes: 4, imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Butter_Naan_2.jpg?width=1280' },
   { name: 'Jeera Rice', description: 'Basmati rice tossed with cumin and ghee.', pricePaise: 14900, category: 'Main', isVeg: true, spiceLevel: 0, prepMinutes: 10, imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Jeera_rice.jpg?width=1280' },
   { name: 'Veg Biryani', description: 'Layered basmati with vegetables, saffron and whole spices, served with raita.', pricePaise: 19900, category: 'Main', isVeg: true, spiceLevel: 2, prepMinutes: 18, imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Hyderabadi_Vegetable_Biryani.jpg?width=1280' },
   { name: 'Chicken Biryani', description: 'Dum-cooked basmati layered with spiced chicken, served with raita.', pricePaise: 27900, category: 'Main', isVeg: false, spiceLevel: 2, prepMinutes: 20, imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/ChickenBiryani.jpg?width=1280' },
@@ -32,6 +35,7 @@ const DEMO_MENU: Array<{
   { name: 'Cold Coffee', description: 'Blended chilled coffee with vanilla ice cream.', pricePaise: 9900, category: 'Beverages', isVeg: true, spiceLevel: null, prepMinutes: 5, imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/A_cold_coffee_of_Salem.jpg?width=1280' },
   { name: 'Masala Chai', description: 'Strong tea brewed with ginger and spices.', pricePaise: 4000, category: 'Beverages', isVeg: true, spiceLevel: null, prepMinutes: 4, imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Masala_Chai.JPG?width=1280' },
   { name: 'Sweet Lassi', description: 'Thick Punjabi-style sweet curd drink.', pricePaise: 8900, category: 'Beverages', isVeg: true, spiceLevel: null, prepMinutes: 4, imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Lassi_%28Sweet%29.JPG?width=1280' },
+  { name: 'Egg Curry', description: 'Home-style egg curry with onion-tomato gravy.', pricePaise: 19900, category: 'Main', isVeg: false, dietType: 'egg', spiceLevel: 2, prepMinutes: 14, imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Egg_Curry.jpg?width=1280' },
   { name: 'Gulab Jamun (2 pc)', description: 'Warm milk dumplings in rose-cardamom syrup.', pricePaise: 7900, category: 'Desserts', isVeg: true, spiceLevel: null, prepMinutes: 3, imageUrl: 'https://commons.wikimedia.org/wiki/Special:FilePath/Two_Gulab_Jamun_in_a_plate_01.jpg?width=1280' },
 ];
 
@@ -58,12 +62,15 @@ export async function seedDemo(store: Store): Promise<SeedResult | null> {
     await store.createMenuItem(restaurant.id, item);
   }
   for (const staff of DEMO_STAFF) {
-    await store.createStaff(
+    const created = await store.createStaff(
       restaurant.id,
       staff.email,
       await hashPassword(staff.password),
       staff.role,
     );
+    // Demo PIN 1234 (sirf demo restaurant) — PIN login/approval try karne ke liye.
+    await store.updateStaffPin(created.id, await hashPassword('1234'),
+      staff.role === 'admin' ? 'Malik (Demo)' : staff.role);
   }
   return { restaurantId: restaurant.id, tables };
 }
@@ -91,7 +98,16 @@ async function backfillDemoMenu(store: Store, restaurantId: string): Promise<voi
     if (item.prepMinutes === null && demo.prepMinutes !== null) patch.prepMinutes = demo.prepMinutes;
     // is_veg defaulted to true for old rows; correct the non-veg demo items.
     if (!demo.isVeg && item.isVeg) patch.isVeg = false;
+    if (demo.dietType && item.dietType !== demo.dietType) patch.dietType = demo.dietType;
+    if (demo.variants?.length && !(item.variants ?? []).length) patch.variants = demo.variants;
+    if (demo.addons?.length && !(item.addons ?? []).length) patch.addons = demo.addons;
     if (Object.keys(patch).length) await store.updateMenuItem(item.id, patch);
+  }
+  for (const member of await store.listStaff(restaurantId)) {
+    if (!member.pinHash && DEMO_STAFF.some((d) => d.email === member.email)) {
+      await store.updateStaffPin(member.id, await hashPassword('1234'),
+        member.displayName ?? (member.role === 'admin' ? 'Malik (Demo)' : member.role));
+    }
   }
 }
 
@@ -162,6 +178,8 @@ export async function resetDemoData(store: Store): Promise<DemoResetResult | nul
       );
     } else {
       await store.updateStaffPassword(member.id, await hashPassword(demo.password));
+      await store.updateStaffPin(member.id, await hashPassword('1234'),
+        demo.role === 'admin' ? 'Malik (Demo)' : demo.role);
     }
   }
 
@@ -190,6 +208,11 @@ export async function resetDemoData(store: Store): Promise<DemoResetResult | nul
     subscriptionRenewalDate: null,
     subscriptionLastPaidDate: null,
     subscriptionLastPaidMethod: null,
+    fssai: null,
+    packagingChargePaise: 0,
+    roundOffEnabled: false,
+    discountStaffLimitPercent: 10,
+    serviceChargeEnabled: false,
   });
   await store.setPinModeEnabled(restaurantId, false);
 

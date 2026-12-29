@@ -16,7 +16,7 @@ import type { Store } from '../store/store';
 export interface Realtime {
   io: Server;
   emitToRestaurant(restaurantId: string, event: string, payload: unknown): void;
-  emitToTable(tableId: string, event: string, payload: unknown): void;
+  emitToTable(tableId: string | null, event: string, payload: unknown): void;
 }
 
 export function attachRealtime(server: HttpServer, config: Config, store: Store): Realtime {
@@ -61,6 +61,7 @@ export function attachRealtime(server: HttpServer, config: Config, store: Store)
       io.to(`restaurant:${restaurantId}`).emit(event, payload);
     },
     emitToTable(tableId, event, payload) {
+      if (!tableId) return; // takeaway/counter — koi table room nahi
       io.to(`table:${tableId}`).emit(event, payload);
     },
   };

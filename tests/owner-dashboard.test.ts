@@ -45,9 +45,11 @@ async function paidOrder(
     pricePaise,
     category: 'Main',
   });
-  const { session } = await store.placeGuestOrder(table, [
+  const placedOrder = await store.placeGuestOrder(table, [
     { menuItemId: item.id, name: item.name, pricePaise, quantity, note: null },
   ]);
+  if (placedOrder.kind !== 'order') throw new Error('expected direct order');
+  const { session, order } = placedOrder;
   const bill = await store.createBill(session, 500);
   await store.markBillPaid(bill.id, method, null);
   return bill;
@@ -114,9 +116,11 @@ beforeAll(async () => {
   await paidOrder(betaId, 30000, 1, 'cash');
   const alphaTable = (await store.listTables(alphaId))[1];
   const alphaItem = (await store.listMenu(alphaId))[0];
-  const { order } = await store.placeGuestOrder(alphaTable, [
+  const placedOrder = await store.placeGuestOrder(alphaTable, [
     { menuItemId: alphaItem.id, name: alphaItem.name, pricePaise: 10000, quantity: 1, note: null },
   ]);
+  if (placedOrder.kind !== 'order') throw new Error('expected direct order');
+  const { order } = placedOrder;
   await store.updateOrderStatus(order.id, 'cancelled', {
     reason: 'Customer ne mana kiya',
     by: 'admin@alpha.example',
