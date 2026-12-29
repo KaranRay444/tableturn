@@ -2502,7 +2502,7 @@
               <label for="sms-test-body">Parser test — sample SMS chipkao (kuchh confirm nahi hoga)</label>
               <textarea id="sms-test-body" rows="3" placeholder="Rs.261.46 credited to your A/c via UPI. UTR 512345678901 -HDFC Bank"></textarea>
             </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <div style="display:flex;gap:12px;flex-wrap:wrap">
               <button type="button" class="btn secondary small" id="sms-parse-test">Parser test karo</button>
               <button type="button" class="btn secondary small danger" id="sms-regenerate">Token regenerate</button>
             </div>
@@ -2561,7 +2561,7 @@
             <h4 style="margin:18px 0 6px">Printer test</h4>
             <p class="muted small">Asli bill chhune bina test receipt print karo — uspar saaf <strong>TEST</strong> likha aayega.
               Pehle paper size chuno, phir print dabao aur printer select karo.</p>
-            <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <div style="display:flex;gap:12px;flex-wrap:wrap">
               <button type="button" class="btn secondary small" data-printer-test="58">Printer test 58mm</button>
               <button type="button" class="btn secondary small" data-printer-test="80">Printer test 80mm</button>
             </div>
@@ -2628,7 +2628,7 @@
                   <div class="muted small">${table.capacity ? `${table.capacity} log` : 'Capacity set nahi'}${table.section ? ` · ${TT.esc(table.section)}` : ''}${table.session ? ' · Occupied' : ''}</div>
                   <img alt="QR code for table ${TT.esc(table.label)}" data-qr="${table.id}" />
                   <div class="url">${TT.esc(location.origin)}/t/${TT.esc(table.qrToken)}</div>
-                  <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
+                  <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap">
                     <a class="btn secondary small" href="/t/${TT.esc(table.qrToken)}" target="_blank" rel="noopener">Open guest page</a>
                     <button type="button" class="btn secondary small" data-copy="${TT.esc(location.origin)}/t/${TT.esc(table.qrToken)}">Copy link</button>
                     <button type="button" class="btn secondary small" data-print-qr="${table.id}" data-label="${TT.esc(table.label)}">Print QR</button>
@@ -2709,13 +2709,13 @@
             <p class="muted small">Excel/CSV se poora menu ek saath — onboarding fast hoga.
               Pehle template download karo, phir file chuno ya CSV chipkao, preview dekho, phir import karo.
               Same naam wala item update ho jayega, naya ban jayega.</p>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+            <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:10px">
               <button type="button" class="btn secondary small" id="csv-template">Template CSV download karo</button>
               <input type="file" id="csv-file" accept=".csv,text/csv" />
             </div>
             <div class="field"><label for="csv-text">Ya CSV yahan chipkao</label>
               <textarea id="csv-text" rows="5" placeholder="name,category,price,diet,description"></textarea></div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <div style="display:flex;gap:12px;flex-wrap:wrap">
               <button type="button" class="btn secondary" id="csv-preview">Preview dekho</button>
               <button type="button" class="btn" id="csv-import" disabled>Import karo</button>
             </div>

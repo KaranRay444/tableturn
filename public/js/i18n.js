@@ -1290,15 +1290,15 @@ const TableTurnI18n = (() => {
   function injectStyle() {
     const style = document.createElement('style');
     style.textContent = `
-      .tt-lang-switch{display:inline-flex;gap:2px;background:#fff;border:1px solid #eadfce;
+      .tt-lang-switch{display:inline-flex;gap:4px;background:#fff;border:1px solid #eadfce;
         border-radius:999px;padding:3px;box-shadow:0 2px 10px rgba(43,22,8,.08);flex:none}
-      .tt-lang-btn{border:0;background:transparent;color:#6b5a48;font:700 12.5px/1 inherit;
-        padding:10px 13px;border-radius:999px;cursor:pointer;min-height:44px;min-width:44px;
+      .tt-lang-btn{border:0;background:transparent;color:#6b5a48;font:700 13px/1.2 inherit;
+        padding:8px 12px;border-radius:999px;cursor:pointer;min-height:44px;min-width:44px;
         touch-action:manipulation}
       .tt-lang-btn.active{background:#141210;color:#fff}
       .tt-lang-btn:focus-visible{outline:3px solid rgba(20,18,16,.35);outline-offset:2px}
       .tt-lang-row{display:flex;justify-content:flex-end;padding:2px 0 10px;max-width:520px;margin:0 auto}
-      @media (max-width:420px){.tt-lang-btn{padding:10px 11px}}`;
+      @media (max-width:420px){.tt-lang-btn{padding:8px 10px}}`;
     document.head.appendChild(style);
   }
 

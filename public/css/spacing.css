@@ -1,0 +1,312 @@
+/* TableTurn spacing + size system (Karan, 29 Dec 2026: "ui buttons sab
+   touched up h ek dusre se proper kr" + "size bhi sahi rakh sabki").
+   Loaded LAST on landing / guest / staff / owner so one token set wins
+   over app.css, guest.css, owner.css, settings.css, receipt.css.
+   Rules: buttons never touch (min 10-12px between), one job = one size
+   everywhere, nothing under 12px text, touch targets >= 44px. */
+
+:root {
+  --sp-page: 16px;          /* page side padding */
+  --sp-card: 18px;          /* card inner padding */
+  --sp-gap: 12px;           /* between buttons / cards */
+  --sp-gap-sm: 10px;        /* between chips / small buttons */
+  --sp-section: 24px;       /* between sections */
+  --sp-field: 16px;         /* between form fields */
+  --btn-h: 48px;            /* secondary button */
+  --btn-h-primary: 52px;    /* primary / block button */
+  --btn-h-small: 44px;      /* small button (still a full tap target) */
+  --chip-h: 44px;           /* tappable chip */
+  --input-h: 52px;
+  --radius-card: 20px;
+  --radius-btn: 999px;
+  --fs-title: 23px;
+  --fs-heading: 17px;
+  --fs-body: 15px;
+  --fs-small: 13px;
+  --fs-caption: 12px;
+}
+
+/* ---------- type scale: nothing tiny, nothing random ---------- */
+body { font-size: var(--fs-body); line-height: 1.5; }
+.small, .g-muted, .o-muted { font-size: var(--fs-small); }
+.chip, .o-chip, .role-chip, .badge, .dish-badge, .g-inbag, .g-soldout,
+.o-owner-tag, .hero-pill, .small-pill, .meta-chip {
+  font-size: var(--fs-caption); padding: 5px 11px; line-height: 1.35;
+}
+.progress-labels, .g-progress-labels, .hour-label,
+.o-bar-val, .o-bar-label, .qr-card .url, .g-conn, .g-pay-method small {
+  font-size: var(--fs-caption);
+}
+.section-title { font-size: var(--fs-caption); margin: 0 0 var(--sp-gap); }
+h2, .o-card h2, .modal h2, .sheet h2 { font-size: 20px; line-height: 1.25; }
+
+/* ---------- buttons: one job, one size, never touching ---------- */
+.btn, .o-btn, .g-btn {
+  min-height: var(--btn-h); padding: 12px 20px; font-size: 15px;
+  border-radius: var(--radius-btn); gap: 8px; line-height: 1.25;
+  display: inline-flex; align-items: center; justify-content: center;
+  text-align: center; white-space: normal; overflow-wrap: anywhere;
+}
+.btn.block, .o-btn.block, .g-btn.block, .btn.big, .g-add-btn {
+  min-height: var(--btn-h-primary); font-size: 16px; padding: 14px 24px;
+}
+.btn.small, .o-btn.small {
+  min-height: var(--btn-h-small); padding: 10px 16px; font-size: 14px;
+}
+.btn + .btn, .o-btn + .o-btn, .g-btn + .g-btn { margin-left: var(--sp-gap-sm); }
+.actions, .modal .actions, .kot-card .actions, .security-box .actions,
+.claim-card .actions, .o-actions, .o-form-actions, .demo-logins .row,
+.hero-cta, .tt-logo-actions {
+  display: flex; gap: var(--sp-gap); flex-wrap: wrap;
+}
+.actions > .btn + .btn, .o-actions > .o-btn + .o-btn,
+.modal .actions > .btn + .btn, .hero-cta > .btn + .btn { margin-left: 0; }
+.icon-btn, .o-icon-btn, .g-icon-btn, .tt-settings-close, .g-sheet-close {
+  width: 44px; height: 44px; min-width: 44px; min-height: 44px; flex: none;
+}
+.icon-btn svg, .g-icon-btn svg, .g-nav-btn svg, .g-search svg { width: 22px; height: 22px; }
+
+/* ---------- inputs / forms ---------- */
+.field { margin-bottom: var(--sp-field); }
+.field label, label { font-size: 14px; margin-bottom: 8px; }
+.field input, .field select, .field textarea,
+input, select, textarea,
+.g-note-input, .g-utr-input, .tt-settings-field input[type="text"] {
+  min-height: var(--input-h); padding: 13px 16px; font-size: 16px;
+  border-radius: 14px;
+}
+textarea { min-height: 84px; }
+.price-edit input { min-height: 44px; padding: 10px 12px; }
+.form-error, .g-form-error, .o-error, .o-form-error {
+  padding: 13px 16px; font-size: 14px; line-height: 1.5; margin: var(--sp-gap) 0;
+}
+
+/* ---------- header: brand never truncated, language compact ---------- */
+.topbar-inner, .o-top {
+  padding: 10px var(--sp-page); gap: var(--sp-gap-sm); row-gap: var(--sp-gap-sm);
+  min-height: 60px; align-items: center;
+}
+.brand, .o-brand { flex: none; white-space: nowrap; font-size: 19px; }
+.brand-mark, .o-mark { width: 32px; height: 32px; border-radius: 10px; flex: none; }
+.tt-lang-switch { gap: 4px !important; padding: 4px !important; }
+.tt-lang-btn {
+  min-height: 44px !important; min-width: 44px !important;
+  padding: 8px 12px !important; font-size: 13px !important; line-height: 1.2;
+}
+.tt-lang-row { padding: 2px 0 12px; }
+.tabs, #tabs { gap: var(--sp-gap-sm); padding: 2px; }
+.tab {
+  min-height: 44px; padding: 10px 16px; font-size: 14px; gap: 8px;
+  display: inline-flex; align-items: center; white-space: nowrap;
+}
+.topbar-inner #logout { margin-left: var(--sp-gap-sm); }
+#who { font-size: var(--fs-small); }
+
+/* ---------- page + cards + sections ---------- */
+.staff-wrap, .o-wrap { padding: var(--sp-page) var(--sp-page) 110px; }
+.g-app { padding-left: var(--sp-page); padding-right: var(--sp-page); }
+.landing { padding-left: var(--sp-page); padding-right: var(--sp-page); }
+.card, .o-card, .o-rest, .g-panel, .bill-card, .order-card,
+.kot-card, .table-card, .stat-card, .o-stat, .entry-card,
+.landing .entry, .flow-step, .feature, .qr-card, .claim-card,
+.security-box, .setup-checklist, .g-upi-box, .g-empty {
+  border-radius: var(--radius-card); padding: var(--sp-card);
+}
+.g-card { border-radius: var(--radius-card); padding: 14px; }
+.stat-grid, .floor-grid, .admin-grid, .kot-board, .entry-grid,
+.landing .cards, .flow-steps, .feature-grid, .preview-grid,
+.o-stats, .g-grid, .two-col, .o-kv, .o-split {
+  gap: var(--sp-gap);
+}
+.stat-grid, .o-stats { margin-bottom: var(--sp-section); }
+.menu-item, .menu-admin-row, .order-card { margin-bottom: var(--sp-gap); }
+.kot-card { margin-bottom: var(--sp-gap); }
+.kot-col { padding: 14px; border-radius: var(--radius-card); }
+.o-card, .o-rest { margin-top: var(--sp-gap); }
+.banner, .app-banner, .g-banner { padding: 15px 17px; margin-bottom: var(--sp-gap); border-radius: 16px; }
+.setup-checklist { margin-bottom: var(--sp-section); }
+.setup-checklist ol { line-height: 1.65; }
+.setup-checklist li { margin-bottom: 10px; }
+.dash-hero, .guest-hero, .hero { margin-bottom: var(--sp-section); border-radius: 24px; }
+.landing-section, .cta-band { margin: 48px 0; }
+
+/* ---------- lists / rows / tables ---------- */
+.member-row, .o-row, .menu-admin-row, .g-bag-line, .cart-line {
+  padding-top: 14px; padding-bottom: 14px; gap: var(--sp-gap);
+}
+.g-row, .totals .row, .claim-card .stats, .security-box .stats,
+.table-card .stats, .g-waiting-line { padding: 6px 0; gap: var(--sp-gap); }
+table.data th, table.data td, .o-table th, .o-table td { padding: 12px 12px; }
+table.data, .o-table { font-size: 14px; }
+.o-table th { font-size: var(--fs-caption); }
+.kot-card ul { margin-bottom: var(--sp-gap); }
+.kot-card li { padding: 4px 0; }
+
+/* ---------- chips / filters / segmented ---------- */
+.cat-bar, .admin-chips, .g-cat-tiles, .g-pair-chips, .special-row {
+  gap: var(--sp-gap-sm); padding-top: 10px; padding-bottom: 12px;
+}
+.cat-chip, .admin-chip, .o-filter, .g-choice-chip {
+  min-height: var(--chip-h); padding: 11px 17px; font-size: 14px;
+  display: inline-flex; align-items: center; gap: 8px; white-space: nowrap;
+}
+.g-choice-chip.small { min-height: 40px; padding: 9px 14px; font-size: 13px; }
+.g-choice-chips, .o-filter-row, .o-mini-row, .badges, .guest-hero-meta {
+  gap: var(--sp-gap-sm); flex-wrap: wrap;
+}
+.tt-seg { gap: 6px; padding: 4px; }
+.tt-seg button { min-height: 44px; padding: 0 16px; font-size: 14px; }
+.floor-legend { gap: 10px 16px; margin: 8px 0 var(--sp-gap); font-size: var(--fs-small); }
+.cancel-reasons { gap: var(--sp-gap); }
+.cancel-reason { min-height: 56px; padding: 14px 16px; gap: var(--sp-gap); }
+
+/* ---------- guest ---------- */
+.g-header { gap: var(--sp-gap); }
+.g-header-actions { gap: var(--sp-gap-sm); }
+.g-avatar { width: 50px; height: 50px; flex-basis: 50px; }
+.g-restaurant { font-size: 19px; }
+.g-call-bar { gap: var(--sp-gap-sm); padding: 12px var(--sp-page) 4px; }
+.g-call-btn {
+  min-height: 52px; padding: 10px 8px; font-size: 13.5px; line-height: 1.3;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  text-align: center; overflow-wrap: anywhere;
+}
+.g-headline { margin: var(--sp-section) 0 18px; }
+.g-search-row, .menu-tools { gap: var(--sp-gap); }
+.g-search, .search-box { height: var(--input-h); min-height: var(--input-h); padding: 0 18px; }
+.g-filter-btn { width: 52px; height: 52px; min-height: 52px; }
+.g-cat-tiles { margin-top: 20px; }
+.g-cat-tile { width: 78px; gap: 9px; font-size: var(--fs-small); }
+.g-cat-visual { width: 64px; height: 64px; border-radius: 20px; }
+.g-cat-heading, .menu-cat { margin: var(--sp-section) 0 var(--sp-gap); font-size: 18px; }
+.dish-thumb { aspect-ratio: 1 / .82; margin-bottom: var(--sp-gap); border-radius: 16px; }
+.g-card-name, .g-bag-name, .menu-item .name { font-size: 16px; line-height: 1.3; }
+.g-card-sub, .menu-item .desc { font-size: var(--fs-small); line-height: 1.45; margin-top: 5px; }
+.g-card-foot, .menu-foot { gap: var(--sp-gap-sm); padding-top: var(--sp-gap); }
+.g-price, .menu-item .price { font-size: 16px; }
+.g-heart { margin: 0; }
+.g-view-title { font-size: 28px; margin: var(--sp-section) 0 18px; }
+.g-panel { margin-bottom: var(--sp-gap); }
+.g-bag-thumb { width: 62px; height: 62px; border-radius: 16px; }
+.g-stepper, .stepper { gap: 6px; padding: 4px; }
+.g-stepper button, .stepper button { width: 44px; height: 44px; min-height: 44px; }
+.g-pay-methods { gap: var(--sp-gap); margin-bottom: 16px; }
+.g-pay-method { min-height: 64px; padding: 13px 8px; gap: 3px; border-radius: 16px; }
+.g-pay-method strong { font-size: 15px; }
+.g-bottom-nav, .bottom-nav { gap: 8px; padding: 8px; }
+.g-nav-btn, .bnav { min-height: 52px; height: 52px; }
+.g-nav-btn { width: 52px; }
+.g-nav-btn.active { padding: 0 20px 0 16px; }
+.bnav { gap: 3px; font-size: var(--fs-caption); }
+.cart-bar { min-height: 56px; padding: 15px 20px; }
+.g-sheet, .sheet { padding: 14px 20px calc(22px + env(safe-area-inset-bottom)); }
+.g-sheet-name { font-size: 24px; margin: 18px 0 8px; }
+.g-sheet-section { font-size: var(--fs-heading); margin: var(--sp-section) 0 var(--sp-gap); }
+.g-pair-chips { gap: var(--sp-gap); }
+.g-pair-chip { width: 122px; padding: 12px; border-radius: 18px; }
+.g-pair-chip .g-pair-add { min-height: 32px; padding: 7px 12px; font-size: var(--fs-caption); }
+.g-sheet-sticky { padding: 16px 20px calc(18px + env(safe-area-inset-bottom)); }
+
+/* ---------- staff / malik ---------- */
+.dash-hero-copy, .guest-hero-copy { padding: 20px; }
+.dash-hero-copy h2 { font-size: 26px; }
+.stat-card .value, .o-stat .v { font-size: 26px; line-height: 1.15; }
+.stat-card .label, .o-stat .l { font-size: var(--fs-small); margin-top: 4px; }
+.table-card .label { font-size: 21px; }
+.table-card .head, .kot-card .head, .order-card .head,
+.claim-card .head, .modal .head { gap: var(--sp-gap); margin-bottom: var(--sp-gap); }
+.admin-chips { top: 60px; }
+.login-wrap { padding: 0 var(--sp-page); }
+.login-card form, .login-card .demo-logins, .login-card .form-error {
+  margin-left: 22px; margin-right: 22px;
+}
+.demo-logins { margin-top: 22px; padding-top: 18px; }
+.demo-logins .row { gap: var(--sp-gap); margin-top: var(--sp-gap); }
+.switch-row, .tt-settings-row { gap: var(--sp-gap); min-height: 56px; padding: 6px 0; }
+.hourly-chart { gap: 4px; }
+.qr-card img { margin: 4px auto; }
+.qr-card .url { margin: var(--sp-gap) 0; }
+
+/* ---------- owner ---------- */
+.o-wrap { padding-top: 10px; }
+.o-view h1, .o-login h1, .o-head h1 { font-size: 26px; }
+.o-tabs { gap: 8px; padding: 8px; margin: 16px 0 6px; }
+.o-tab { min-height: 52px; padding: 10px 8px; font-size: 14px; gap: 8px; }
+.o-tab-ico { font-size: 19px; }
+.o-head { gap: var(--sp-gap); margin-top: var(--sp-gap); }
+.o-rest-top { gap: var(--sp-gap-sm); }
+.o-rest-name { font-size: 18px; }
+.o-rest-meta { font-size: 14px; margin-top: 8px; line-height: 1.6; }
+.o-grid { gap: 0 var(--sp-gap); }
+.o-form-actions { gap: var(--sp-gap); margin-top: 22px; }
+.o-search { margin-top: 16px; }
+.o-filter-row { margin-top: var(--sp-gap); }
+.o-bars { gap: var(--sp-gap-sm); margin-top: 16px; }
+.o-bar-col { gap: 8px; }
+.o-split { gap: var(--sp-gap); }
+.o-row { min-height: 56px; }
+label.o-check { min-height: 52px; gap: var(--sp-gap); }
+label.o-check input { width: 24px; height: 24px; min-height: 24px; }
+
+/* ---------- modals / sheets / settings / toasts ---------- */
+.modal-backdrop, .o-modal-backdrop { padding: var(--sp-page); }
+.modal, .o-modal { padding: 22px; border-radius: 22px; width: min(560px, 100%); }
+.modal .actions, .o-modal .o-form-actions { margin-top: 20px; gap: var(--sp-gap); }
+.tt-settings-panel { padding: 12px 20px calc(28px + env(safe-area-inset-bottom)); }
+.tt-settings-head { gap: var(--sp-gap); margin-bottom: 8px; }
+.tt-settings-head h2 { font-size: 21px; }
+.tt-settings-sec { padding: 18px 0 6px; margin-top: var(--sp-gap); }
+.tt-settings-sec > h3 { font-size: var(--fs-caption); margin-bottom: var(--sp-gap); }
+.tt-swatches { gap: var(--sp-gap); }
+.tt-swatch { min-width: 56px; gap: 7px; font-size: var(--fs-caption); padding: 4px; }
+.tt-settings-btn { min-height: var(--btn-h-primary); margin-top: var(--sp-gap); font-size: 15px; }
+.tt-settings-btn + .tt-settings-btn { margin-top: var(--sp-gap); }
+.tt-settings-panel summary { min-height: 54px; padding: 6px 0; }
+.tt-settings-field { margin-top: 14px; }
+#toasts, #o-toasts { gap: var(--sp-gap-sm); }
+.toast, .o-toast { padding: 14px 18px; font-size: 14.5px; line-height: 1.45; }
+.tt-settings-fab { width: 50px; height: 50px; right: var(--sp-page); }
+body.guest-page .tt-settings-fab { width: 48px; height: 48px; }
+
+/* ---------- receipt actions (paper itself untouched) ---------- */
+.ttr-actions, .receipt-actions { gap: var(--sp-gap) !important; }
+
+/* ---------- phones ---------- */
+@media (max-width: 640px) {
+  .staff-wrap { padding: var(--sp-page) var(--sp-page) 110px; }
+  .floor-grid, .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-gap); }
+  .table-card, .stat-card { padding: 16px; }
+  .o-stats { gap: var(--sp-gap-sm); }
+  .o-stat { padding: 14px; }
+  .o-tabs { left: 10px; right: 10px; padding: 8px; border-radius: 24px; }
+  .o-tab { flex-direction: column; gap: 3px; min-height: 58px; font-size: var(--fs-caption); padding: 8px 2px; }
+  .modal-backdrop, .o-modal-backdrop { padding: 12px; }
+  .modal, .o-modal { padding: 20px 18px calc(20px + env(safe-area-inset-bottom)); }
+  .landing .entry, .entry-card { padding: 22px; }
+  .hero { padding: 28px 22px 32px; gap: var(--sp-section); }
+  .hero-stats { gap: 16px 22px; }
+}
+@media (max-width: 430px) {
+  .o-wrap, .o-top { padding-left: var(--sp-page); padding-right: var(--sp-page); }
+  .o-view h1 { font-size: 24px; }
+  .brand, .o-brand { font-size: 18px; }
+  .tt-lang-btn { padding: 8px 10px !important; }
+}
+@media (max-width: 380px) {
+  .g-app { padding-left: 14px; padding-right: 14px; }
+  .g-call-bar { padding-left: 14px; padding-right: 14px; gap: 8px; }
+  .g-grid { gap: var(--sp-gap-sm); }
+  .g-card { padding: 12px; }
+  .tt-settings-panel { padding-left: 16px; padding-right: 16px; }
+  .tt-seg button { padding: 0 12px; }
+  .floor-grid, .stat-grid { gap: var(--sp-gap-sm); }
+}
+
+/* fixes from after-screenshot review */
+.topbar .brand .dot { color: #f06428 !important; }
+.tt-lang-switch, .tt-seg { gap: 8px !important; }
+@media (max-width: 640px) {
+  .o-tab { font-size: 11px; letter-spacing: -.02em; }
+  .o-tab > span:last-child { white-space: normal; line-height: 1.15; overflow: visible; }
+  .topbar-inner #tabs { flex: 1 1 calc(100% - 124px); }
+}
