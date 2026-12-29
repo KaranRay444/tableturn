@@ -91,8 +91,8 @@ class _MenuScreenState extends State<MenuScreen> {
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) {
-          final pricePaise = ((double.tryParse(price.text.trim()) ?? 0) * 100)
-              .round();
+          final pricePaise =
+              ((double.tryParse(price.text.trim()) ?? 0) * 100).round();
           return Padding(
             padding: EdgeInsets.fromLTRB(
               22,
@@ -131,24 +131,24 @@ class _MenuScreenState extends State<MenuScreen> {
                       ),
                     ),
                   ),
-                  SizedBox(height: 16),
+                  const SizedBox(height: 16),
                   TwoToneHeadline(
                     black: item == null ? L.t('pickPlate') : L.t('editItem'),
                     grey: item == null ? L.t('newItem') : L.t('changeDetails'),
                     size: 22,
                   ),
-                  SizedBox(height: 18),
+                  const SizedBox(height: 18),
                   TextField(
                     controller: name,
                     onChanged: (_) => setSheet(() {}),
                     decoration: InputDecoration(hintText: L.t('itemName')),
                   ),
-                  SizedBox(height: 12),
+                  const SizedBox(height: 12),
                   TextField(
                     controller: desc,
                     decoration: InputDecoration(hintText: L.t('descOptional')),
                   ),
-                  SizedBox(height: 12),
+                  const SizedBox(height: 12),
                   TextField(
                     controller: photoUrl.text.startsWith('data:image')
                         ? TextEditingController(text: L.t('photoUploaded'))
@@ -168,7 +168,7 @@ class _MenuScreenState extends State<MenuScreen> {
                         setSheet(() => photoUrl.text = dataUrl);
                       }
                     },
-                    icon: Icon(Icons.photo_library_outlined),
+                    icon: const Icon(Icons.photo_library_outlined),
                     label: Text(
                       photoUrl.text.startsWith('data:image')
                           ? L.t('photoUploaded')
@@ -189,7 +189,7 @@ class _MenuScreenState extends State<MenuScreen> {
                           ),
                         ),
                       ),
-                      SizedBox(width: 12),
+                      const SizedBox(width: 12),
                       Expanded(
                         child: TextField(
                           controller: category,
@@ -201,10 +201,10 @@ class _MenuScreenState extends State<MenuScreen> {
                     ],
                   ),
                   if (categories.isNotEmpty) ...[
-                    SizedBox(height: 14),
+                    const SizedBox(height: 14),
                     Text(
                       L.t('chooseCategory'),
-                      style: TextStyle(
+                      style: const TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 13,
                       ),
@@ -225,13 +225,13 @@ class _MenuScreenState extends State<MenuScreen> {
                               vertical: 9,
                             ),
                             decoration: BoxDecoration(
-                              color: selected ? kInk : kCream,
+                              color: selected ? kAccent : kSoft,
                               borderRadius: BorderRadius.circular(999),
                             ),
                             child: Text(
                               c,
                               style: TextStyle(
-                                color: selected ? Colors.white : kInk,
+                                color: selected ? kOnAccent : kInk,
                                 fontWeight: FontWeight.w700,
                                 fontSize: 13,
                               ),
@@ -241,7 +241,7 @@ class _MenuScreenState extends State<MenuScreen> {
                       }).toList(),
                     ),
                   ],
-                  SizedBox(height: 16),
+                  const SizedBox(height: 16),
                   Row(
                     children: [
                       Expanded(
@@ -252,7 +252,7 @@ class _MenuScreenState extends State<MenuScreen> {
                           onTap: () => setSheet(() => isVeg = true),
                         ),
                       ),
-                      SizedBox(width: 10),
+                      const SizedBox(width: 10),
                       Expanded(
                         child: _vegChip(
                           label: L.t('nonVeg'),
@@ -263,7 +263,7 @@ class _MenuScreenState extends State<MenuScreen> {
                       ),
                     ],
                   ),
-                  SizedBox(height: 20),
+                  const SizedBox(height: 20),
                   PressScale(
                     child: FilledButton(
                       onPressed: () => Navigator.pop(ctx, true),
@@ -296,8 +296,8 @@ class _MenuScreenState extends State<MenuScreen> {
       ),
     );
     if (saved != true) return;
-    final pricePaise = ((double.tryParse(price.text.trim()) ?? 0) * 100)
-        .round();
+    final pricePaise =
+        ((double.tryParse(price.text.trim()) ?? 0) * 100).round();
     if (name.text.trim().isEmpty || pricePaise <= 0) {
       if (mounted) {
         showSnack(context, L.t('namePriceError'), error: true);
@@ -336,33 +336,34 @@ class _MenuScreenState extends State<MenuScreen> {
     required bool isVeg,
     required bool selected,
     required VoidCallback onTap,
-  }) => PressScale(
-    onTap: onTap,
-    child: AnimatedContainer(
-      duration: const Duration(milliseconds: 280),
-      curve: Curves.easeOutCubic,
-      padding: const EdgeInsets.symmetric(vertical: 13),
-      decoration: BoxDecoration(
-        color: selected ? kInk : kCream,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          VegDot(isVeg: isVeg),
-          const SizedBox(width: 8),
-          Text(
-            label,
-            style: TextStyle(
-              color: selected ? Colors.white : kInk,
-              fontWeight: FontWeight.w800,
-              fontSize: 13.5,
-            ),
+  }) =>
+      PressScale(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 280),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(vertical: 13),
+          decoration: BoxDecoration(
+            color: selected ? kAccent : kSoft,
+            borderRadius: BorderRadius.circular(999),
           ),
-        ],
-      ),
-    ),
-  );
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              VegDot(isVeg: isVeg),
+              const SizedBox(width: 8),
+              Text(
+                label,
+                style: TextStyle(
+                  color: selected ? kOnAccent : kInk,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 13.5,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -395,12 +396,12 @@ class _MenuScreenState extends State<MenuScreen> {
           : null,
       body: RefreshIndicator(
         color: kInk,
-        backgroundColor: Colors.white,
+        backgroundColor: kCard,
         onRefresh: _load,
         child: CustomScrollView(
           slivers: [
             SliverPadding(
-              padding: EdgeInsets.fromLTRB(18, 14, 18, 0),
+              padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
               sliver: SliverList.list(
                 children: [
                   FadeSlideIn(
@@ -419,7 +420,7 @@ class _MenuScreenState extends State<MenuScreen> {
                       ],
                     ),
                   ),
-                  SizedBox(height: 20),
+                  const SizedBox(height: 20),
                   FadeSlideIn(
                     index: 1,
                     child: TwoToneHeadline(
@@ -435,7 +436,7 @@ class _MenuScreenState extends State<MenuScreen> {
                         Expanded(
                           child: Container(
                             decoration: BoxDecoration(
-                              color: Colors.white,
+                              color: kCard,
                               borderRadius: BorderRadius.circular(999),
                               border: Border.all(color: kCardBorder),
                             ),
@@ -447,7 +448,7 @@ class _MenuScreenState extends State<MenuScreen> {
                                   Icons.search_rounded,
                                   color: kGreyText,
                                 ),
-                                fillColor: Colors.white,
+                                fillColor: kCard,
                               ),
                             ),
                           ),
@@ -465,14 +466,14 @@ class _MenuScreenState extends State<MenuScreen> {
                             decoration: BoxDecoration(
                               color: _onlyAvailable
                                   ? const Color(0xFF16A34A)
-                                  : kInk,
+                                  : kAccent,
                               shape: BoxShape.circle,
                             ),
                             child: Icon(
                               _onlyAvailable
                                   ? Icons.check_rounded
                                   : Icons.tune_rounded,
-                              color: Colors.white,
+                              color: kOnAccent,
                               size: 23,
                             ),
                           ),
@@ -482,10 +483,10 @@ class _MenuScreenState extends State<MenuScreen> {
                   ),
                   if (_onlyAvailable)
                     Padding(
-                      padding: EdgeInsets.only(top: 9, left: 6),
+                      padding: const EdgeInsets.only(top: 9, left: 6),
                       child: Text(
                         L.t('onlyAvailable'),
-                        style: TextStyle(
+                        style: const TextStyle(
                           color: Color(0xFF16A34A),
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
@@ -525,7 +526,7 @@ class _MenuScreenState extends State<MenuScreen> {
             if (filtered.isEmpty)
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: EdgeInsets.only(top: 50),
+                  padding: const EdgeInsets.only(top: 50),
                   child: EmptyState(
                     icon: Icons.restaurant_menu_rounded,
                     title: L.t('noItemFound'),
@@ -561,47 +562,48 @@ class _MenuScreenState extends State<MenuScreen> {
     required IconData icon,
     required bool selected,
     required VoidCallback onTap,
-  }) => Padding(
-    padding: const EdgeInsets.only(right: 14),
-    child: PressScale(
-      onTap: onTap,
-      child: SizedBox(
-        width: 64,
-        child: Column(
-          children: [
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 320),
-              curve: Curves.easeOutCubic,
-              width: 62,
-              height: 62,
-              decoration: BoxDecoration(
-                color: selected ? kInk : Colors.white,
-                borderRadius: BorderRadius.circular(20),
-                border: selected ? null : Border.all(color: kCardBorder),
-              ),
-              child: Icon(
-                icon,
-                size: 27,
-                color: selected ? Colors.white : kInk,
-              ),
+  }) =>
+      Padding(
+        padding: const EdgeInsets.only(right: 14),
+        child: PressScale(
+          onTap: onTap,
+          child: SizedBox(
+            width: 64,
+            child: Column(
+              children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 320),
+                  curve: Curves.easeOutCubic,
+                  width: 62,
+                  height: 62,
+                  decoration: BoxDecoration(
+                    color: selected ? kAccent : kCard,
+                    borderRadius: BorderRadius.circular(20),
+                    border: selected ? null : Border.all(color: kCardBorder),
+                  ),
+                  child: Icon(
+                    icon,
+                    size: 27,
+                    color: selected ? kOnAccent : kInk,
+                  ),
+                ),
+                const SizedBox(height: 7),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
+                    color: selected ? kInk : kGreyText,
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 7),
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
-                color: selected ? kInk : kGreyText,
-              ),
-            ),
-          ],
+          ),
         ),
-      ),
-    ),
-  );
+      );
 
   Widget _itemCard(MenuItem item, bool isAdmin) {
     final fav = _favourites.contains(item.id);
@@ -634,15 +636,14 @@ class _MenuScreenState extends State<MenuScreen> {
                   fontSize: 15,
                   letterSpacing: -0.2,
                   color: item.isAvailable ? kInk : kGreyText,
-                  decoration: item.isAvailable
-                      ? null
-                      : TextDecoration.lineThrough,
+                  decoration:
+                      item.isAvailable ? null : TextDecoration.lineThrough,
                 ),
               ),
               const SizedBox(height: 4),
               Row(
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.local_fire_department_outlined,
                     size: 13,
                     color: kGreyText,
@@ -653,7 +654,7 @@ class _MenuScreenState extends State<MenuScreen> {
                       '${item.category}${item.prepMinutes != null ? '  •  ${item.prepMinutes} min' : ''}${(item.spiceLevel ?? 0) > 0 ? '  •  ${'🌶' * item.spiceLevel!}' : ''}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: kGreyText, fontSize: 11.5),
+                      style: TextStyle(color: kGreyText, fontSize: 11.5),
                     ),
                   ),
                 ],
@@ -700,7 +701,7 @@ class _MenuScreenState extends State<MenuScreen> {
                 Row(
                   children: [
                     Icon(Icons.edit_outlined, size: 15, color: kGreyText),
-                    SizedBox(width: 4),
+                    const SizedBox(width: 4),
                     Text(
                       item.isAvailable ? L.t('available') : L.t('unavailable'),
                       style: TextStyle(
@@ -728,7 +729,9 @@ class _MenuScreenState extends State<MenuScreen> {
                     vertical: 5,
                   ),
                   decoration: BoxDecoration(
-                    color: (item.isAvailable ? Color(0xFF16A34A) : Colors.grey)
+                    color: (item.isAvailable
+                            ? const Color(0xFF16A34A)
+                            : Colors.grey)
                         .withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(999),
                   ),

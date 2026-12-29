@@ -77,20 +77,20 @@ class _KitchenScreenState extends State<KitchenScreen> {
   }
 
   String? _nextStatus(Order o) => switch (o.status) {
-    'placed' => 'accepted',
-    'accepted' => 'preparing',
-    'preparing' => 'ready',
-    'ready' => 'served',
-    _ => null,
-  };
+        'placed' => 'accepted',
+        'accepted' => 'preparing',
+        'preparing' => 'ready',
+        'ready' => 'served',
+        _ => null,
+      };
 
   String _nextLabel(String s) => switch (s) {
-    'accepted' => L.t('acceptBtn'),
-    'preparing' => L.t('startCooking'),
-    'ready' => L.t('readyBtn'),
-    'served' => L.t('servedBtn'),
-    _ => s,
-  };
+        'accepted' => L.t('acceptBtn'),
+        'preparing' => L.t('startCooking'),
+        'ready' => L.t('readyBtn'),
+        'served' => L.t('servedBtn'),
+        _ => s,
+      };
 
   bool _canAdvance(Order o, String next) {
     final role = Api.instance.staff?.role;
@@ -144,14 +144,13 @@ class _KitchenScreenState extends State<KitchenScreen> {
   }
 
   List<Order> get _visible => switch (_filter) {
-    'new' => _orders.where((o) => o.status == 'placed').toList(),
-    'cooking' =>
-      _orders
-          .where((o) => o.status == 'accepted' || o.status == 'preparing')
-          .toList(),
-    'ready' => _orders.where((o) => o.status == 'ready').toList(),
-    _ => _orders,
-  };
+        'new' => _orders.where((o) => o.status == 'placed').toList(),
+        'cooking' => _orders
+            .where((o) => o.status == 'accepted' || o.status == 'preparing')
+            .toList(),
+        'ready' => _orders.where((o) => o.status == 'ready').toList(),
+        _ => _orders,
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -162,10 +161,10 @@ class _KitchenScreenState extends State<KitchenScreen> {
     final visible = _visible;
     return RefreshIndicator(
       color: kInk,
-      backgroundColor: Colors.white,
+      backgroundColor: kCard,
       onRefresh: _load,
       child: ListView(
-        padding: EdgeInsets.fromLTRB(18, 14, 18, 28),
+        padding: const EdgeInsets.fromLTRB(18, 14, 18, 28),
         children: [
           FadeSlideIn(
             child: GreetingHeader(
@@ -180,7 +179,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
               ],
             ),
           ),
-          SizedBox(height: 20),
+          const SizedBox(height: 20),
           FadeSlideIn(
             index: 1,
             child: TwoToneHeadline(
@@ -228,10 +227,10 @@ class _KitchenScreenState extends State<KitchenScreen> {
               ),
             ),
           ),
-          SizedBox(height: 18),
+          const SizedBox(height: 18),
           if (visible.isEmpty)
             Padding(
-              padding: EdgeInsets.only(top: 60),
+              padding: const EdgeInsets.only(top: 60),
               child: EmptyState(
                 icon: Icons.soup_kitchen_outlined,
                 title: L.t('kitchenEmpty'),
@@ -243,7 +242,10 @@ class _KitchenScreenState extends State<KitchenScreen> {
               final o = e.value;
               return Padding(
                 padding: const EdgeInsets.only(bottom: 14),
-                child: FadeSlideIn(index: e.key, child: _orderCard(o)),
+                child: FadeSlideIn(
+                  index: e.key,
+                  child: _orderCard(o, queuePos: _orders.indexOf(o) + 1),
+                ),
               );
             }),
         ],
@@ -266,14 +268,14 @@ class _KitchenScreenState extends State<KitchenScreen> {
               width: 62,
               height: 62,
               decoration: BoxDecoration(
-                color: selected ? kInk : Colors.white,
+                color: selected ? kAccent : kCard,
                 borderRadius: BorderRadius.circular(20),
                 border: selected ? null : Border.all(color: kCardBorder),
               ),
               child: Stack(
                 alignment: Alignment.center,
                 children: [
-                  Icon(icon, size: 26, color: selected ? Colors.white : kInk),
+                  Icon(icon, size: 26, color: selected ? kOnAccent : kInk),
                   if (count > 0)
                     Positioned(
                       top: 6,
@@ -284,13 +286,13 @@ class _KitchenScreenState extends State<KitchenScreen> {
                           vertical: 1,
                         ),
                         decoration: BoxDecoration(
-                          color: selected ? Colors.white : kInk,
+                          color: selected ? kOnAccent : kAccent,
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(
                           '$count',
                           style: TextStyle(
-                            color: selected ? kInk : Colors.white,
+                            color: selected ? kAccent : kCard,
                             fontSize: 10,
                             fontWeight: FontWeight.w900,
                           ),
@@ -315,7 +317,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
     );
   }
 
-  Widget _orderCard(Order o) {
+  Widget _orderCard(Order o, {int queuePos = 0}) {
     final next = _nextStatus(o);
     final isNew = o.status == 'placed';
     return Card(
@@ -323,7 +325,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
         borderRadius: BorderRadius.circular(24),
         side: isNew
             ? const BorderSide(color: Color(0xFFDC2626), width: 1.6)
-            : const BorderSide(color: kCardBorder),
+            : BorderSide(color: kCardBorder),
       ),
       child: Padding(
         padding: const EdgeInsets.all(17),
@@ -338,13 +340,13 @@ class _KitchenScreenState extends State<KitchenScreen> {
                     vertical: 8,
                   ),
                   decoration: BoxDecoration(
-                    color: kInk,
+                    color: kAccent,
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Text(
                     '${L.t('table')} ${_labels[o.tableId] ?? '?'}',
-                    style: const TextStyle(
-                      color: Colors.white,
+                    style: TextStyle(
+                      color: kOnAccent,
                       fontWeight: FontWeight.w800,
                       fontSize: 13,
                     ),
@@ -353,8 +355,16 @@ class _KitchenScreenState extends State<KitchenScreen> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    '#${o.shortId}  •  ${timeAgo(o.createdAt)}',
-                    style: const TextStyle(color: kGreyText, fontSize: 12.5),
+                    '${queuePos > 0 ? '${L.f('queuePos', {
+                            'n': queuePos
+                          })}  •  ' : ''}'
+                    '#${o.shortId}  •  ${timeAgo(o.createdAt)}'
+                    '${_orders.where((x) => x.tableId == o.tableId).length > 1 ? '\n${L.f('sameTableOrders', {
+                            'n': _orders
+                                .where((x) => x.tableId == o.tableId)
+                                .length
+                          })}' : ''}',
+                    style: TextStyle(color: kGreyText, fontSize: 12.5),
                   ),
                 ),
                 StatusChip(status: o.status),
@@ -375,7 +385,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
                         vertical: 4,
                       ),
                       decoration: BoxDecoration(
-                        color: kCream,
+                        color: kSoft,
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
@@ -393,7 +403,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
                         children: [
                           Text(
                             item.name,
-                            style: TextStyle(
+                            style: const TextStyle(
                               fontSize: 15.5,
                               fontWeight: FontWeight.w700,
                             ),
@@ -418,7 +428,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
                 ),
               ),
             ),
-            Divider(height: 22),
+            const Divider(height: 22),
             Row(
               children: [
                 Column(
@@ -437,7 +447,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
                     ),
                   ],
                 ),
-                Spacer(),
+                const Spacer(),
                 if ((o.status == 'placed' || o.status == 'accepted') &&
                     [
                       'waiter',
@@ -448,24 +458,23 @@ class _KitchenScreenState extends State<KitchenScreen> {
                     onPressed: _busy.contains(o.id) ? null : () => _cancel(o),
                     child: Text(
                       L.t('cancel'),
-                      style: TextStyle(color: Color(0xFFDC2626)),
+                      style: const TextStyle(color: Color(0xFFDC2626)),
                     ),
                   ),
                 if (next != null && _canAdvance(o, next))
                   PressScale(
                     child: FilledButton.icon(
-                      onPressed: _busy.contains(o.id)
-                          ? null
-                          : () => _advance(o),
+                      onPressed:
+                          _busy.contains(o.id) ? null : () => _advance(o),
                       icon: AnimatedSwitcher(
                         duration: const Duration(milliseconds: 220),
                         child: _busy.contains(o.id)
-                            ? const SizedBox(
-                                key: ValueKey('busy'),
+                            ? SizedBox(
+                                key: const ValueKey('busy'),
                                 width: 16,
                                 height: 16,
                                 child: CircularProgressIndicator(
-                                  color: Colors.white,
+                                  color: kOnAccent,
                                   strokeWidth: 2,
                                 ),
                               )
@@ -484,7 +493,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
                 else if (next != null)
                   Text(
                     L.f('otherRole', {'action': _nextLabel(next)}),
-                    style: const TextStyle(color: kGreyText, fontSize: 12),
+                    style: TextStyle(color: kGreyText, fontSize: 12),
                   ),
               ],
             ),

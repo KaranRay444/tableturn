@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../i18n.dart';
 import '../models.dart';
+import '../prefs.dart';
+import '../sounds.dart';
 import '../theme.dart';
 
 /// Staggered fade + slide-up entrance, like the reel's card reveals.
@@ -45,15 +47,15 @@ class _FadeSlideInState extends State<FadeSlideIn>
 
   @override
   Widget build(BuildContext context) => FadeTransition(
-    opacity: _a,
-    child: SlideTransition(
-      position: Tween<Offset>(
-        begin: const Offset(0, 0.06),
-        end: Offset.zero,
-      ).animate(_a),
-      child: widget.child,
-    ),
-  );
+        opacity: _a,
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(0, 0.06),
+            end: Offset.zero,
+          ).animate(_a),
+          child: widget.child,
+        ),
+      );
 }
 
 /// Press-down scale feedback for buttons / cards.
@@ -69,17 +71,17 @@ class _PressScaleState extends State<PressScale> {
   bool _down = false;
   @override
   Widget build(BuildContext context) => GestureDetector(
-    onTap: widget.onTap,
-    onTapDown: (_) => setState(() => _down = true),
-    onTapUp: (_) => setState(() => _down = false),
-    onTapCancel: () => setState(() => _down = false),
-    child: AnimatedScale(
-      scale: _down ? 0.96 : 1,
-      duration: const Duration(milliseconds: 140),
-      curve: Curves.easeOutCubic,
-      child: widget.child,
-    ),
-  );
+        onTap: widget.onTap,
+        onTapDown: (_) => setState(() => _down = true),
+        onTapUp: (_) => setState(() => _down = false),
+        onTapCancel: () => setState(() => _down = false),
+        child: AnimatedScale(
+          scale: _down ? 0.96 : 1,
+          duration: const Duration(milliseconds: 140),
+          curve: Curves.easeOutCubic,
+          child: widget.child,
+        ),
+      );
 }
 
 /// "Good food, made fresh" — black bold + light grey, one line.
@@ -95,23 +97,23 @@ class TwoToneHeadline extends StatelessWidget {
   });
   @override
   Widget build(BuildContext context) => RichText(
-    text: TextSpan(
-      style: TextStyle(
-        fontSize: size,
-        fontWeight: FontWeight.w800,
-        letterSpacing: -0.6,
-        height: 1.12,
-        color: kInk,
-      ),
-      children: [
-        TextSpan(text: black),
-        TextSpan(
-          text: grey,
-          style: const TextStyle(color: Color(0xFFB9B2A4)),
+        text: TextSpan(
+          style: TextStyle(
+            fontSize: size,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.6,
+            height: 1.12,
+            color: kInk,
+          ),
+          children: [
+            TextSpan(text: black),
+            TextSpan(
+              text: grey,
+              style: const TextStyle(color: Color(0xFFB9B2A4)),
+            ),
+          ],
         ),
-      ],
-    ),
-  );
+      );
 }
 
 /// Greeting header like the reel: avatar, name + subtitle, icon actions.
@@ -127,35 +129,35 @@ class GreetingHeader extends StatelessWidget {
   });
   @override
   Widget build(BuildContext context) => Row(
-    children: [
-      const LogoMark(size: 46),
-      const SizedBox(width: 12),
-      Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.3,
-              ),
+        children: [
+          const LogoMark(size: 46),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: kGreyText, fontSize: 12.5),
+                ),
+              ],
             ),
-            Text(
-              subtitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: kGreyText, fontSize: 12.5),
-            ),
-          ],
-        ),
-      ),
-      ...actions,
-    ],
-  );
+          ),
+          ...actions,
+        ],
+      );
 }
 
 /// White circular icon button with optional black badge (reel style).
@@ -173,44 +175,45 @@ class CircleIconButton extends StatelessWidget {
   });
   @override
   Widget build(BuildContext context) => PressScale(
-    onTap: onTap,
-    child: Stack(
-      clipBehavior: Clip.none,
-      children: [
-        Container(
-          width: 44,
-          height: 44,
-          decoration: BoxDecoration(
-            color: dark ? kInk : Colors.white,
-            shape: BoxShape.circle,
-            border: dark ? null : Border.all(color: kCardBorder),
-          ),
-          child: Icon(icon, size: 20, color: dark ? Colors.white : kInk),
-        ),
-        if (badge > 0)
-          Positioned(
-            top: -3,
-            right: -3,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+        onTap: onTap,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Container(
+              width: 44,
+              height: 44,
               decoration: BoxDecoration(
-                color: kInk,
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: kCream, width: 1.5),
+                color: dark ? kAccent : kCard,
+                shape: BoxShape.circle,
+                border: dark ? null : Border.all(color: kCardBorder),
               ),
-              child: Text(
-                '$badge',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w800,
+              child: Icon(icon, size: 20, color: dark ? kOnAccent : kInk),
+            ),
+            if (badge > 0)
+              Positioned(
+                top: -3,
+                right: -3,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: kAccent,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: kCream, width: 1.5),
+                  ),
+                  child: Text(
+                    '$badge',
+                    style: TextStyle(
+                      color: kOnAccent,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ),
-      ],
-    ),
-  );
+          ],
+        ),
+      );
 }
 
 /// Animated number counter (dashboard stats / money).
@@ -226,11 +229,11 @@ class AnimatedCount extends StatelessWidget {
   });
   @override
   Widget build(BuildContext context) => TweenAnimationBuilder<double>(
-    tween: Tween<double>(begin: 0, end: value.toDouble()),
-    duration: const Duration(milliseconds: 700),
-    curve: Curves.easeOutCubic,
-    builder: (_, v, __) => Text(format(v.round()), style: style),
-  );
+        tween: Tween<double>(begin: 0, end: value.toDouble()),
+        duration: const Duration(milliseconds: 700),
+        curve: Curves.easeOutCubic,
+        builder: (_, v, __) => Text(format(v.round()), style: style),
+      );
 }
 
 class AnimatedMoney extends StatelessWidget {
@@ -264,13 +267,14 @@ class _PulseDotState extends State<PulseDot>
 
   @override
   Widget build(BuildContext context) => FadeTransition(
-    opacity: Tween<double>(begin: 0.35, end: 1).animate(_c),
-    child: Container(
-      width: 9,
-      height: 9,
-      decoration: BoxDecoration(color: widget.color, shape: BoxShape.circle),
-    ),
-  );
+        opacity: Tween<double>(begin: 0.35, end: 1).animate(_c),
+        child: Container(
+          width: 9,
+          height: 9,
+          decoration:
+              BoxDecoration(color: widget.color, shape: BoxShape.circle),
+        ),
+      );
 }
 
 /// Skeleton loading cards (soft pulse) instead of a plain spinner.
@@ -294,24 +298,24 @@ class _LoadingCardsState extends State<LoadingCards>
 
   @override
   Widget build(BuildContext context) => FadeTransition(
-    opacity: Tween<double>(begin: 0.45, end: 1).animate(_c),
-    child: ListView(
-      padding: const EdgeInsets.fromLTRB(18, 18, 18, 24),
-      children: [
-        for (var i = 0; i < 4; i++) ...[
-          Container(
-            height: i == 0 ? 120 : 92,
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: kCardBorder),
-            ),
-          ),
-          const SizedBox(height: 14),
-        ],
-      ],
-    ),
-  );
+        opacity: Tween<double>(begin: 0.45, end: 1).animate(_c),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(18, 18, 18, 24),
+          children: [
+            for (var i = 0; i < 4; i++) ...[
+              Container(
+                height: i == 0 ? 120 : 92,
+                decoration: BoxDecoration(
+                  color: kCard,
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(color: kCardBorder),
+                ),
+              ),
+              const SizedBox(height: 14),
+            ],
+          ],
+        ),
+      );
 }
 
 /// Reel-style success moment: food packs into a box, check pops,
@@ -322,6 +326,8 @@ Future<void> showSuccessBox(
   String subtitle = '',
 }) async {
   var popped = false;
+  Sounds.play(AppSound.ding);
+  Sounds.buzz();
   final future = showDialog<void>(
     context: context,
     barrierColor: Colors.black.withValues(alpha: 0.35),
@@ -348,10 +354,10 @@ Future<void> showSuccessBox(
                       width: 82,
                       height: 82,
                       decoration: BoxDecoration(
-                        color: kCream,
+                        color: kSoft,
                         borderRadius: BorderRadius.circular(26),
                       ),
-                      child: const Icon(
+                      child: Icon(
                         Icons.shopping_bag_rounded,
                         size: 44,
                         color: kInk,
@@ -396,7 +402,7 @@ Future<void> showSuccessBox(
               Text(
                 subtitle,
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: kGreyText, fontSize: 13),
+                style: TextStyle(color: kGreyText, fontSize: 13),
               ),
             ],
           ],
@@ -451,8 +457,9 @@ IconData foodIconFor(String name, String category) {
   final s = '${name.toLowerCase()} ${category.toLowerCase()}';
   if (s.contains('pizza')) return Icons.local_pizza_rounded;
   if (s.contains('burger')) return Icons.lunch_dining_rounded;
-  if (s.contains('biryani') || s.contains('rice'))
+  if (s.contains('biryani') || s.contains('rice')) {
     return Icons.rice_bowl_rounded;
+  }
   if (s.contains('noodle') || s.contains('chow') || s.contains('ramen')) {
     return Icons.ramen_dining_rounded;
   }
@@ -505,11 +512,12 @@ class FoodVisual extends StatelessWidget {
   });
   @override
   Widget build(BuildContext context) => Container(
-    width: size,
-    height: size,
-    decoration: const BoxDecoration(color: kCream, shape: BoxShape.circle),
-    child: Icon(foodIconFor(name, category), size: size * 0.52, color: kInk),
-  );
+        width: size,
+        height: size,
+        decoration: BoxDecoration(color: kSoft, shape: BoxShape.circle),
+        child:
+            Icon(foodIconFor(name, category), size: size * 0.52, color: kInk),
+      );
 }
 
 /// Menu photo (https URL or small data:image URL from backend imageUrl),
@@ -577,7 +585,7 @@ class VegDot extends StatelessWidget {
       decoration: BoxDecoration(
         border: Border.all(color: c, width: 1.6),
         borderRadius: BorderRadius.circular(4),
-        color: Colors.white,
+        color: kCard,
       ),
       child: Center(
         child: Container(
@@ -641,38 +649,39 @@ class EmptyState extends StatelessWidget {
   });
   @override
   Widget build(BuildContext context) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(32),
-      child: FadeSlideIn(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 92,
-              height: 92,
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                shape: BoxShape.circle,
-              ),
-              child: Icon(icon, size: 42, color: kInk),
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: FadeSlideIn(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 92,
+                  height: 92,
+                  decoration: BoxDecoration(
+                    color: kCard,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(icon, size: 42, color: kInk),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  title,
+                  style: const TextStyle(
+                      fontSize: 18, fontWeight: FontWeight.w800),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  subtitle,
+                  style: TextStyle(color: kGreyText),
+                  textAlign: TextAlign.center,
+                ),
+              ],
             ),
-            const SizedBox(height: 16),
-            Text(
-              title,
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 6),
-            Text(
-              subtitle,
-              style: const TextStyle(color: kGreyText),
-              textAlign: TextAlign.center,
-            ),
-          ],
+          ),
         ),
-      ),
-    ),
-  );
+      );
 }
 
 class ErrorState extends StatelessWidget {
@@ -681,77 +690,81 @@ class ErrorState extends StatelessWidget {
   const ErrorState({super.key, required this.message, required this.onRetry});
   @override
   Widget build(BuildContext context) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(32),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 92,
-            height: 92,
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(Icons.cloud_off_rounded, size: 42, color: kInk),
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 92,
+                height: 92,
+                decoration: BoxDecoration(
+                  color: kCard,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(Icons.cloud_off_rounded, size: 42, color: kInk),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Color(0xFF55524B)),
+              ),
+              const SizedBox(height: 16),
+              PressScale(
+                child: FilledButton.icon(
+                  onPressed: onRetry,
+                  icon: const Icon(Icons.refresh),
+                  label: Text(L.t('retry')),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 14),
-          Text(
-            message,
-            textAlign: TextAlign.center,
-            style: TextStyle(color: Color(0xFF55524B)),
-          ),
-          SizedBox(height: 16),
-          PressScale(
-            child: FilledButton.icon(
-              onPressed: onRetry,
-              icon: Icon(Icons.refresh),
-              label: Text(L.t('retry')),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
+        ),
+      );
 }
 
 class OfflineBanner extends StatelessWidget {
   const OfflineBanner({super.key});
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<bool>(
-    valueListenable: Api.instance.online,
-    builder: (_, online, __) => AnimatedSize(
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeOutCubic,
-      child: online
-          ? const SizedBox.shrink()
-          : Container(
-              width: double.infinity,
-              margin: EdgeInsets.fromLTRB(18, 8, 18, 0),
-              padding: EdgeInsets.symmetric(vertical: 9, horizontal: 16),
-              decoration: BoxDecoration(
-                color: Color(0xFFDC2626),
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Text(
-                L.t('offline'),
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
+        valueListenable: Api.instance.online,
+        builder: (_, online, __) => AnimatedSize(
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOutCubic,
+          child: online
+              ? const SizedBox.shrink()
+              : Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.fromLTRB(18, 8, 18, 0),
+                  padding:
+                      const EdgeInsets.symmetric(vertical: 9, horizontal: 16),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFDC2626),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    L.t('offline'),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
                 ),
-                textAlign: TextAlign.center,
-              ),
-            ),
-    ),
-  );
+        ),
+      );
 }
 
 void showSnack(BuildContext context, String msg, {bool error = false}) {
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
-      content: Text(msg),
-      backgroundColor: error ? const Color(0xFFDC2626) : kInk,
+      content: Text(msg,
+          style: TextStyle(
+              color: error ? Colors.white : kOnAccent,
+              fontWeight: FontWeight.w600)),
+      backgroundColor: error ? const Color(0xFFDC2626) : kAccent,
       behavior: SnackBarBehavior.floating,
       margin: const EdgeInsets.fromLTRB(18, 0, 18, 96),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
@@ -765,37 +778,37 @@ class LogoMark extends StatelessWidget {
   const LogoMark({super.key, this.size = 84});
   @override
   Widget build(BuildContext context) => Container(
-    width: size,
-    height: size,
-    decoration: BoxDecoration(
-      color: kInk,
-      borderRadius: BorderRadius.circular(size * 0.32),
-    ),
-    child: Stack(
-      alignment: Alignment.center,
-      children: [
-        Container(
-          width: size * 0.68,
-          height: size * 0.68,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.9),
-              width: size * 0.045,
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: kAccent,
+          borderRadius: BorderRadius.circular(size * 0.32),
+        ),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Container(
+              width: size * 0.68,
+              height: size * 0.68,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: kOnAccent.withValues(alpha: 0.9),
+                  width: size * 0.045,
+                ),
+              ),
             ),
-          ),
+            Text(
+              'T',
+              style: TextStyle(
+                color: kOnAccent,
+                fontSize: size * 0.42,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+          ],
         ),
-        Text(
-          'T',
-          style: TextStyle(
-            color: Colors.white,
-            fontSize: size * 0.42,
-            fontWeight: FontWeight.w900,
-          ),
-        ),
-      ],
-    ),
-  );
+      );
 }
 
 /// Cancel-order reason sheet: same 5 reasons as web, Other needs text.
@@ -836,20 +849,21 @@ Future<String?> showCancelReasonSheet(BuildContext context) {
                   width: 44,
                   height: 5,
                   decoration: BoxDecoration(
-                    color: Color(0xFFE4DCCB),
+                    color: kCardBorder,
                     borderRadius: BorderRadius.circular(999),
                   ),
                 ),
               ),
-              SizedBox(height: 16),
+              const SizedBox(height: 16),
               Text(
                 L.t('cancelOrderTitle'),
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
+                style:
+                    const TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
               ),
-              SizedBox(height: 6),
+              const SizedBox(height: 6),
               Text(
                 L.t('cancelReasonAsk'),
-                style: const TextStyle(color: kGreyText, fontSize: 13),
+                style: TextStyle(color: kGreyText, fontSize: 13),
               ),
               const SizedBox(height: 14),
               for (var i = 0; i < keys.length; i++)
@@ -864,7 +878,7 @@ Future<String?> showCancelReasonSheet(BuildContext context) {
                         vertical: 14,
                       ),
                       decoration: BoxDecoration(
-                        color: picked == i ? kInk : kCream,
+                        color: picked == i ? kAccent : kSoft,
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Row(
@@ -874,14 +888,14 @@ Future<String?> showCancelReasonSheet(BuildContext context) {
                                 ? Icons.radio_button_checked_rounded
                                 : Icons.radio_button_unchecked_rounded,
                             size: 19,
-                            color: picked == i ? Colors.white : kGreyText,
+                            color: picked == i ? kOnAccent : kGreyText,
                           ),
-                          SizedBox(width: 10),
+                          const SizedBox(width: 10),
                           Expanded(
                             child: Text(
                               L.t(keys[i]),
                               style: TextStyle(
-                                color: picked == i ? Colors.white : kInk,
+                                color: picked == i ? kOnAccent : kInk,
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
@@ -891,7 +905,7 @@ Future<String?> showCancelReasonSheet(BuildContext context) {
                     ),
                   ),
                 ),
-              SizedBox(height: 4),
+              const SizedBox(height: 4),
               TextField(
                 controller: other,
                 maxLength: 160,
@@ -902,7 +916,7 @@ Future<String?> showCancelReasonSheet(BuildContext context) {
                       : L.t('cancelOtherLabel'),
                 ),
               ),
-              SizedBox(height: 12),
+              const SizedBox(height: 12),
               Row(
                 children: [
                   Expanded(
@@ -924,8 +938,8 @@ Future<String?> showCancelReasonSheet(BuildContext context) {
                               final reason = picked == 4
                                   ? extra
                                   : (extra.isEmpty
-                                        ? canonical[picked!]
-                                        : '${canonical[picked!]} — $extra');
+                                      ? canonical[picked!]
+                                      : '${canonical[picked!]} — $extra');
                               Navigator.pop(ctx, reason);
                             }
                           : null,
@@ -947,40 +961,40 @@ class LanguageSelector extends StatelessWidget {
   const LanguageSelector({super.key});
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<AppLang>(
-    valueListenable: L.lang,
-    builder: (_, current, __) => Row(
-      children: [
-        for (final (lang, label) in [
-          (AppLang.en, 'English'),
-          (AppLang.hi, 'हिंदी'),
-          (AppLang.hinglish, 'Hinglish'),
-        ]) ...[
-          Expanded(
-            child: PressScale(
-              onTap: () => L.set(lang),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 260),
-                padding: const EdgeInsets.symmetric(vertical: 13),
-                decoration: BoxDecoration(
-                  color: current == lang ? kInk : kCream,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  label,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: current == lang ? Colors.white : kInk,
-                    fontWeight: FontWeight.w800,
+        valueListenable: L.lang,
+        builder: (_, current, __) => Row(
+          children: [
+            for (final (lang, label) in [
+              (AppLang.en, 'English'),
+              (AppLang.hi, 'हिंदी'),
+              (AppLang.hinglish, 'Hinglish'),
+            ]) ...[
+              Expanded(
+                child: PressScale(
+                  onTap: () => L.set(lang),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 260),
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    decoration: BoxDecoration(
+                      color: current == lang ? kAccent : kSoft,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      label,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: current == lang ? kOnAccent : kInk,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
-          if (lang != AppLang.hinglish) const SizedBox(width: 10),
-        ],
-      ],
-    ),
-  );
+              if (lang != AppLang.hinglish) const SizedBox(width: 10),
+            ],
+          ],
+        ),
+      );
 }
 
 /// Restaurant open/closed strip; admin gets the toggle inline.
@@ -995,10 +1009,22 @@ class OpenStatusBanner extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
       decoration: BoxDecoration(
-        color: open ? const Color(0xFFE7F6EC) : const Color(0xFFFDECEC),
+        color: open
+            ? (AppPrefs.instance.dark
+                ? const Color(0xFF17301F)
+                : const Color(0xFFE7F6EC))
+            : (AppPrefs.instance.dark
+                ? const Color(0xFF3A1D1D)
+                : const Color(0xFFFDECEC)),
         borderRadius: BorderRadius.circular(24),
         border: Border.all(
-          color: open ? const Color(0xFFBFE6CC) : const Color(0xFFF5C6C6),
+          color: open
+              ? (AppPrefs.instance.dark
+                  ? const Color(0xFF265C38)
+                  : const Color(0xFFBFE6CC))
+              : (AppPrefs.instance.dark
+                  ? const Color(0xFF6E2B2B)
+                  : const Color(0xFFF5C6C6)),
         ),
       ),
       child: Row(
@@ -1007,20 +1033,20 @@ class OpenStatusBanner extends StatelessWidget {
             open ? Icons.storefront_rounded : Icons.storefront_outlined,
             color: open ? const Color(0xFF16A34A) : const Color(0xFFDC2626),
           ),
-          SizedBox(width: 11),
+          const SizedBox(width: 11),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   open ? L.t('restOpen') : L.t('restClosed'),
-                  style: TextStyle(fontWeight: FontWeight.w900),
+                  style: const TextStyle(fontWeight: FontWeight.w900),
                 ),
                 Text(
                   !open
                       ? L.t('restClosedSub')
                       : (api.openingHoursNote ?? L.t('openCloseToggleSub')),
-                  style: const TextStyle(color: kGreyText, fontSize: 12),
+                  style: TextStyle(color: kGreyText, fontSize: 12),
                 ),
               ],
             ),
@@ -1058,14 +1084,20 @@ class SubscriptionBanner extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
       decoration: BoxDecoration(
-        color: const Color(0xFFFFF4E0),
+        color: AppPrefs.instance.dark
+            ? const Color(0xFF3A2E14)
+            : const Color(0xFFFFF4E0),
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: const Color(0xFFF3D9A4)),
+        border: Border.all(
+          color: AppPrefs.instance.dark
+              ? const Color(0xFF6E5518)
+              : const Color(0xFFF3D9A4),
+        ),
       ),
       child: Row(
         children: [
-          Icon(Icons.schedule_rounded, color: Color(0xFFB45309)),
-          SizedBox(width: 11),
+          const Icon(Icons.schedule_rounded, color: Color(0xFFB45309)),
+          const SizedBox(width: 11),
           Expanded(
             child: Text(
               '${L.t('subscription')}: $text',

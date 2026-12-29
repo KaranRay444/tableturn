@@ -62,8 +62,9 @@ class _QrScreenState extends State<QrScreen> {
       }
       await Platform.printQrSheet(Api.instance.restaurantName, cards);
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         showSnack(context, L.f('printFailed', {'e': e}), error: true);
+      }
     }
   }
 
@@ -77,18 +78,18 @@ class _QrScreenState extends State<QrScreen> {
       backgroundColor: Colors.transparent,
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _tables.isEmpty ? null : _printAll,
-        icon: Icon(Icons.print_rounded),
+        icon: const Icon(Icons.print_rounded),
         label: Text(
           L.t('printAllQr'),
-          style: TextStyle(fontWeight: FontWeight.w800),
+          style: const TextStyle(fontWeight: FontWeight.w800),
         ),
       ),
       body: RefreshIndicator(
-        color: kInk,
-        backgroundColor: Colors.white,
+        color: kAccent,
+        backgroundColor: kCard,
         onRefresh: _load,
         child: ListView(
-          padding: EdgeInsets.fromLTRB(18, 14, 18, 100),
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 100),
           children: [
             FadeSlideIn(
               child: GreetingHeader(
@@ -103,7 +104,7 @@ class _QrScreenState extends State<QrScreen> {
                 ],
               ),
             ),
-            SizedBox(height: 20),
+            const SizedBox(height: 20),
             FadeSlideIn(
               index: 1,
               child: TwoToneHeadline(black: L.t('scanOrder'), grey: ''),
@@ -119,21 +120,21 @@ class _QrScreenState extends State<QrScreen> {
                       Container(
                         width: 50,
                         height: 50,
-                        decoration: const BoxDecoration(
-                          color: kInk,
+                        decoration: BoxDecoration(
+                          color: kAccent,
                           shape: BoxShape.circle,
                         ),
-                        child: const Icon(
+                        child: Icon(
                           Icons.qr_code_2_rounded,
-                          color: Colors.white,
+                          color: kOnAccent,
                           size: 25,
                         ),
                       ),
-                      SizedBox(width: 14),
+                      const SizedBox(width: 14),
                       Expanded(
                         child: Text(
                           L.t('qrInfo'),
-                          style: TextStyle(
+                          style: const TextStyle(
                             fontWeight: FontWeight.w600,
                             fontSize: 13,
                             height: 1.35,
@@ -147,14 +148,14 @@ class _QrScreenState extends State<QrScreen> {
             ),
             const SizedBox(height: 16),
             ..._tables.asMap().entries.map(
-              (e) => Padding(
-                padding: const EdgeInsets.only(bottom: 14),
-                child: FadeSlideIn(
-                  index: e.key % 8,
-                  child: _QrCard(table: e.value, onChanged: _load),
+                  (e) => Padding(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: FadeSlideIn(
+                      index: e.key % 8,
+                      child: _QrCard(table: e.value, onChanged: _load),
+                    ),
+                  ),
                 ),
-              ),
-            ),
           ],
         ),
       ),
@@ -186,8 +187,9 @@ class _QrCardState extends State<_QrCard> {
         '${Api.instance.restaurantName} — Table ${widget.table.label} QR. Scan karke order karo: ${Api.instance.guestUrl(widget.table)}',
       );
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         showSnack(context, L.f('shareFailed', {'e': e}), error: true);
+      }
     }
   }
 
@@ -230,7 +232,7 @@ class _QrCardState extends State<_QrCard> {
     return Card(
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(28),
-        side: const BorderSide(color: kCardBorder),
+        side: BorderSide(color: kCardBorder),
       ),
       child: Padding(
         padding: const EdgeInsets.all(17),
@@ -254,6 +256,7 @@ class _QrCardState extends State<_QrCard> {
                       style: const TextStyle(
                         fontWeight: FontWeight.w900,
                         fontSize: 15,
+                        color: Color(0xFF111111),
                       ),
                     ),
                     const SizedBox(height: 7),
@@ -262,20 +265,20 @@ class _QrCardState extends State<_QrCard> {
                       size: 118,
                       backgroundColor: Colors.white,
                     ),
-                    SizedBox(height: 7),
+                    const SizedBox(height: 7),
                     Text(
                       L.t('scanOrder'),
-                      style: TextStyle(
+                      style: const TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w800,
-                        color: kInk,
+                        color: Color(0xFF111111),
                       ),
                     ),
                   ],
                 ),
               ),
             ),
-            SizedBox(width: 16),
+            const SizedBox(width: 16),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -291,7 +294,7 @@ class _QrCardState extends State<_QrCard> {
                   const SizedBox(height: 4),
                   Text(
                     Api.instance.guestUrl(t),
-                    style: const TextStyle(color: kGreyText, fontSize: 11),
+                    style: TextStyle(color: kGreyText, fontSize: 11),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -303,21 +306,21 @@ class _QrCardState extends State<_QrCard> {
                       PressScale(
                         child: FilledButton.icon(
                           onPressed: _share,
-                          icon: Icon(Icons.share_rounded, size: 17),
+                          icon: const Icon(Icons.share_rounded, size: 17),
                           label: Text(L.t('sharePrint')),
                         ),
                       ),
                       if (Api.instance.staff?.isAdmin ?? false)
                         OutlinedButton.icon(
                           onPressed: _busy ? null : _rotate,
-                          icon: Icon(
+                          icon: const Icon(
                             Icons.autorenew_rounded,
                             size: 17,
                             color: Color(0xFFDC2626),
                           ),
                           label: Text(
                             L.t('qrChange'),
-                            style: TextStyle(color: Color(0xFFDC2626)),
+                            style: const TextStyle(color: Color(0xFFDC2626)),
                           ),
                         ),
                     ],

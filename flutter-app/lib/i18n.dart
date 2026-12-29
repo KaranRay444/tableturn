@@ -44,16 +44,16 @@ class L {
   }
 
   static String status(String status) => switch (status) {
-    'placed' => t('stPlaced'),
-    'accepted' => t('stAccepted'),
-    'preparing' => t('stPreparing'),
-    'ready' => t('stReady'),
-    'served' => t('stServed'),
-    'billed' => t('stBilled'),
-    'paid' => t('stPaid'),
-    'cancelled' => t('stCancelled'),
-    _ => status,
-  };
+        'placed' => t('stPlaced'),
+        'accepted' => t('stAccepted'),
+        'preparing' => t('stPreparing'),
+        'ready' => t('stReady'),
+        'served' => t('stServed'),
+        'billed' => t('stBilled'),
+        'paid' => t('stPaid'),
+        'cancelled' => t('stCancelled'),
+        _ => status,
+      };
 
   /// Test hook: every key must have all three languages filled.
   static Iterable<String> get allKeys => _strings.keys;
@@ -598,6 +598,282 @@ const Map<String, (String, String, String)> _strings = {
     '58/80mm थर्मल प्रिंटर से सीधे प्रिंट के लिए प्रिंटर सेटअप चाहिए — अभी बिल इमेज शेयर करके प्रिंटर ऐप से प्रिंट करें।',
     'Thermal printer (58/80mm) se direct print ke liye printer package/setup chahiye — abhi bill image share karke printer app se print kar sakte ho.',
   ),
+
+  // Malik dashboard + reports (v1.3.0)
+  'malikDash': ('Owner dashboard, ', 'मालिक डैशबोर्ड, ', 'Malik dashboard, '),
+  'monthSale': ('This month', 'इस महीने', 'Is mahine'),
+  'monthSaleSub': (
+    '{b} bills  •  {o} orders',
+    '{b} बिल  •  {o} ऑर्डर',
+    '{b} bills  •  {o} orders'
+  ),
+  'pendingOrders': ('Pending orders', 'बचे हुए ऑर्डर', 'Pending orders'),
+  'claimsWaiting': (
+    'Payment claims waiting',
+    'भुगतान दावे इंतज़ार में',
+    'Payment claims waiting'
+  ),
+  'last7Days': ('Last 7 days, ', 'पिछले 7 दिन, ', 'Pichhle 7 din, '),
+  'salesWord': ('sales', 'बिक्री', 'sale'),
+  'setupChecklist': (
+    'Setup checklist, ',
+    'सेटअप चेकलिस्ट, ',
+    'Setup checklist, '
+  ),
+  'setupLeft': ('{n} left', '{n} बचे हैं', '{n} bache hain'),
+  'setupDone': ('all done', 'सब हो गया', 'sab ho gaya'),
+  'chkTables': ('Tables added', 'टेबल जुड़ी हैं', 'Tables added'),
+  'chkMenu': ('Menu items added', 'मेन्यू आइटम जुड़े हैं', 'Menu items added'),
+  'chkUpi': (
+    'UPI ID set for payments',
+    'भुगतान के लिए UPI ID सेट है',
+    'Payment ke liye UPI ID set hai'
+  ),
+  'chkBranding': (
+    'Logo / footer / GSTIN on receipt',
+    'रसीद पर लोगो / फुटर / GSTIN',
+    'Receipt par logo / footer / GSTIN'
+  ),
+  'chkStaff': (
+    'Staff logins added',
+    'स्टाफ़ लॉगिन जुड़े हैं',
+    'Staff logins added'
+  ),
+  'chkOpen': (
+    'Restaurant marked open',
+    'रेस्टोरेंट खुला मार्क है',
+    'Restaurant open mark hai'
+  ),
+  'reports': ('Reports', 'रिपोर्ट', 'Reports'),
+  'reportsSub': (
+    'Sales by date range + CSV',
+    'तारीख़ के हिसाब से बिक्री + CSV',
+    'Date range se sale + CSV'
+  ),
+  'rangeToday': ('Today', 'आज', 'Aaj'),
+  'range7': ('7 days', '7 दिन', '7 din'),
+  'range30': ('30 days', '30 दिन', '30 din'),
+  'rangeCustom': ('Custom', 'अपनी तारीख़', 'Custom'),
+  'pickFrom': ('From date', 'शुरू तारीख़', 'From date'),
+  'pickTo': ('To date', 'आख़िरी तारीख़', 'To date'),
+  'totalSale': ('Total sale', 'कुल बिक्री', 'Total sale'),
+  'ordersWord': ('orders', 'ऑर्डर', 'orders'),
+  'gstWord': ('GST', 'GST', 'GST'),
+  'dailySale': ('Day by day', 'दिन-ब-दिन', 'Din-ba-din'),
+  'cancelledWord': ('Cancelled orders', 'रद्द ऑर्डर', 'Cancelled orders'),
+  'shareCsv': ('Share CSV', 'CSV शेयर करें', 'CSV share karo'),
+  'noSaleRange': (
+    'No sales in this range yet.',
+    'इस अवधि में अभी बिक्री नहीं।',
+    'Is range me abhi sale nahi.'
+  ),
+  'subStatus': ('Plan status', 'प्लान स्टेटस', 'Plan status'),
+  'subRenewal': ('Renewal {date}', 'रिन्यूअल {date}', 'Renewal {date}'),
+  'subAmount': ('{amt}/month', '{amt}/महीना', '{amt}/mahina'),
+  'subFree': (
+    'No amount set (free/trial)',
+    'रकम सेट नहीं (free/trial)',
+    'Amount set nahi (free/trial)'
+  ),
+  // Settings v1.3.0
+  'appearance': ('Appearance', 'दिखावट', 'Appearance'),
+  'appearanceSub': (
+    'Theme and accent colour — applies instantly',
+    'थीम और रंग — तुरंत लगेगा',
+    'Theme aur accent colour — turant lagega'
+  ),
+  'themeLight': ('Light (cream)', 'हल्का (क्रीम)', 'Light (cream)'),
+  'themeDark': ('Dark', 'गहरा', 'Dark'),
+  'accentWord': ('Accent colour', 'मुख्य रंग', 'Accent colour'),
+  'accentBlack': ('Black', 'काला', 'Black'),
+  'accentOrange': ('Orange', 'नारंगी', 'Orange'),
+  'accentGreen': ('Green', 'हरा', 'Green'),
+  'accentBlue': ('Blue', 'नीला', 'Blue'),
+  'soundWord': ('Sounds', 'आवाज़', 'Sound'),
+  'soundSub': (
+    'Printer, tear and success sounds',
+    'प्रिंटर, फाड़ने और सफलता की आवाज़',
+    'Printer, tear aur success ki sound'
+  ),
+  'vibrationWord': ('Vibration', 'वाइब्रेशन', 'Vibration'),
+  'vibrationSub': (
+    'Small buzz on tear / success',
+    'फाड़ने / सफलता पर हल्का buzz',
+    'Tear / success par halka buzz'
+  ),
+  'textSize': ('Text size', 'अक्षर आकार', 'Text size'),
+  'textSmall': ('Small', 'छोटा', 'Chhota'),
+  'textNormal': ('Normal', 'सामान्य', 'Normal'),
+  'textLarge': ('Large', 'बड़ा', 'Bada'),
+  'profileWord': ('Profile', 'प्रोफ़ाइल', 'Profile'),
+  'upiSettings': ('UPI & payments', 'UPI और भुगतान', 'UPI & payments'),
+  'upiSettingsSub': (
+    'Customer UPI money goes to this ID',
+    'ग्राहक का UPI पैसा इस ID पर जाएगा',
+    'Customer ka UPI paisa is ID par jayega'
+  ),
+  'upiIdHint': (
+    'UPI ID (e.g. name@okhdfcbank)',
+    'UPI ID (जैसे name@okhdfcbank)',
+    'UPI ID (jaise name@okhdfcbank)'
+  ),
+  'acceptUpi': ('Accept UPI', 'UPI लें', 'UPI accept karo'),
+  'acceptCash': ('Accept cash', 'कैश लें', 'Cash accept karo'),
+  'acceptCard': ('Accept card', 'कार्ड लें', 'Card accept karo'),
+  'upiNotSet': (
+    'UPI not set — customers cannot pay by UPI yet',
+    'UPI सेट नहीं — ग्राहक अभी UPI से नहीं दे सकता',
+    'UPI set nahi — customer abhi UPI se nahi de sakta'
+  ),
+  'upiSaved': (
+    'Payment settings saved',
+    'भुगतान सेटिंग सेव हुई',
+    'Payment settings save ho gayi'
+  ),
+  'brandingWord': ('Receipt branding', 'रसीद ब्रांडिंग', 'Receipt branding'),
+  'brandingSub': (
+    'Logo, footer line and GSTIN printed on the bill',
+    'बिल पर छपने वाला लोगो, फुटर और GSTIN',
+    'Bill par chhapne wala logo, footer aur GSTIN'
+  ),
+  'logoWord': ('Logo', 'लोगो', 'Logo'),
+  'changeLogo': ('Change logo', 'लोगो बदलें', 'Logo change karo'),
+  'removeLogo': ('Remove logo', 'लोगो हटाएँ', 'Logo hatao'),
+  'footerHint': (
+    'Receipt footer (e.g. Thank you, visit again!)',
+    'रसीद फुटर (जैसे Thank you, visit again!)',
+    'Receipt footer (jaise Thank you, visit again!)'
+  ),
+  'gstinHint': (
+    'GSTIN (15 characters)',
+    'GSTIN (15 अक्षर)',
+    'GSTIN (15 character)'
+  ),
+  'brandingSaved': (
+    'Branding saved',
+    'ब्रांडिंग सेव हुई',
+    'Branding save ho gayi'
+  ),
+  'restaurantWord': ('Restaurant', 'रेस्टोरेंट', 'Restaurant'),
+  'restNameHint': (
+    'Restaurant name',
+    'रेस्टोरेंट का नाम',
+    'Restaurant ka naam'
+  ),
+  'gstRateHint': ('GST % (e.g. 5)', 'GST % (जैसे 5)', 'GST % (jaise 5)'),
+  'restSaved': (
+    'Restaurant settings saved',
+    'रेस्टोरेंट सेटिंग सेव हुई',
+    'Restaurant settings save ho gayi'
+  ),
+  'adminOnlyNote': (
+    'Only the owner (admin) can change this.',
+    'यह सिर्फ़ मालिक (admin) बदल सकता है।',
+    'Ye sirf malik (admin) change kar sakta hai.'
+  ),
+  'helpWord': ('Help', 'मदद', 'Help'),
+  'privacyWord': ('Privacy', 'प्राइवेसी', 'Privacy'),
+  'termsWord': ('Terms', 'शर्तें', 'Terms'),
+  'aboutWord': ('About', 'ऐप के बारे में', 'About'),
+  'versionWord': ('Version {v}', 'वर्ज़न {v}', 'Version {v}'),
+  'logoutTitle': ('Logout?', 'लॉगआउट करें?', 'Logout karein?'),
+  'logoutBody': (
+    'You will need email and password to login again.',
+    'फिर लॉगिन के लिए ईमेल और पासवर्ड चाहिए होगा।',
+    'Dobara login ke liye email aur password chahiye hoga.'
+  ),
+  // Receipt v1.3.0
+  'reprint': ('Re-print receipt', 'रसीद फिर प्रिंट करें', 'Re-print receipt'),
+  'tearReceipt': ('Tear receipt', 'रसीद फाड़ें', 'Tear receipt'),
+  'receiptReady': ('Receipt ready, ', 'रसीद तैयार, ', 'Receipt ready, '),
+  'tearItOff': ('tear it off', 'फाड़ लो', 'tear kar lo'),
+  'paidStamp': ('PAID', 'PAID', 'PAID'),
+  'printCount': ('Print {n}', 'प्रिंट {n}', 'Print {n}'),
+  'reprintReasonTitle': (
+    'Re-print reason',
+    'फिर प्रिंट का कारण',
+    'Re-print reason'
+  ),
+  'reprintReasonSub': (
+    'Why is this bill being printed again?',
+    'यह बिल फिर क्यों प्रिंट हो रहा है?',
+    'Ye bill dobara kyun print ho raha hai?'
+  ),
+  'rrCustomer': ('Customer asked', 'ग्राहक ने माँगा', 'Customer ne manga'),
+  'rrLost': (
+    'First copy lost / torn',
+    'पहली कॉपी खो गई / फट गई',
+    'Pehli copy kho gayi / phat gayi'
+  ),
+  'rrPrinter': ('Printer problem', 'प्रिंटर की दिक्कत', 'Printer problem'),
+  'rrRecords': ('For records', 'रिकॉर्ड के लिए', 'Records ke liye'),
+  'rrOther': ('Other', 'अन्य', 'Other'),
+  // Kitchen multi-order
+  'queuePos': ('#{n} in queue', 'कतार में #{n}', 'Queue me #{n}'),
+  'sameTableOrders': (
+    '{n} orders from this table',
+    'इस टेबल के {n} ऑर्डर',
+    'Is table ke {n} orders'
+  ),
+  'pendingCount': ('{n} pending', '{n} बचे', '{n} pending'),
+  'servedCount': ('{n} served', '{n} परोसे', '{n} served'),
+
+  'printingWord': ('Printing', 'प्रिंटिंग', 'Printing'),
+  'printShowLogo': ('Logo on receipt', 'रसीद पर लोगो', 'Receipt par logo'),
+  'printShowGstin': ('GSTIN on receipt', 'रसीद पर GSTIN', 'Receipt par GSTIN'),
+  'printShowTable': (
+    'Table / order no.',
+    'टेबल / ऑर्डर नंबर',
+    'Table / order no.'
+  ),
+  'printWatermark': (
+    'DUPLICATE watermark on reprint',
+    'Reprint पर DUPLICATE वॉटरमार्क',
+    'Reprint par DUPLICATE watermark'
+  ),
+  'printAutoBill': ('Auto-print bill', 'बिल auto-print', 'Auto-print bill'),
+  'printAutoKot': ('Auto-print KOT', 'KOT auto-print', 'Auto-print KOT'),
+  'printHeaderHint': (
+    'Receipt header (optional)',
+    'रसीद हेडर (वैकल्पिक)',
+    'Receipt header (optional)'
+  ),
+  'maxPrints': ('Max bill prints', 'अधिकतम बिल प्रिंट', 'Max bill prints'),
+  'copiesWord': ('Copies', 'कॉपी', 'Copies'),
+  'maxQtyItem': (
+    'Max qty / item',
+    'प्रति आइटम अधिकतम मात्रा',
+    'Max qty / item'
+  ),
+  'maxQtyOrder': (
+    'Max qty / order',
+    'प्रति ऑर्डर अधिकतम मात्रा',
+    'Max qty / order'
+  ),
+  'printingSaved': (
+    'Printing settings saved',
+    'प्रिंटिंग सेटिंग सेव हुई',
+    'Printing settings save ho gayi'
+  ),
+  'duplicateWord': ('DUPLICATE', 'DUPLICATE', 'DUPLICATE'),
+  'bulkTables': ('Add many tables', 'कई टेबल जोड़ें', 'Bulk tables add karo'),
+  'bulkPrefixHint': ('Prefix (e.g. T)', 'Prefix (जैसे T)', 'Prefix (jaise T)'),
+  'bulkCountHint': (
+    'How many? (e.g. 10)',
+    'कितनी? (जैसे 10)',
+    'Kitni? (jaise 10)'
+  ),
+  'bulkDone': (
+    '{n} tables added',
+    '{n} टेबल जुड़ गईं',
+    '{n} tables add ho gayi'
+  ),
+  'bulkPartial': (
+    '{n} added, {f} failed (already exist?)',
+    '{n} जुड़ीं, {f} नहीं हुईं (पहले से हैं?)',
+    '{n} add hui, {f} fail (pehle se hain?)'
+  ),
+
   // API errors
   'errSlow': (
     'Server is slow — it may be waking up, try again in 30 seconds.',

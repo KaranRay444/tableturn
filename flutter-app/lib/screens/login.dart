@@ -49,8 +49,8 @@ class _LoginScreenState extends State<LoginScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                FadeSlideIn(child: LogoMark(size: 72)),
-                SizedBox(height: 22),
+                const FadeSlideIn(child: LogoMark(size: 72)),
+                const SizedBox(height: 22),
                 FadeSlideIn(
                   index: 1,
                   child: TwoToneHeadline(
@@ -59,7 +59,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     size: 32,
                   ),
                 ),
-                SizedBox(height: 8),
+                const SizedBox(height: 8),
                 FadeSlideIn(
                   index: 2,
                   child: Text(
@@ -73,36 +73,37 @@ class _LoginScreenState extends State<LoginScreen> {
                   child: Card(
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(28),
-                      side: const BorderSide(color: kCardBorder),
+                      side: BorderSide(color: kCardBorder),
                     ),
                     child: Padding(
-                      padding: EdgeInsets.all(22),
+                      padding: const EdgeInsets.all(22),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           Text(
                             L.t('staffLogin'),
-                            style: TextStyle(
+                            style: const TextStyle(
                               fontSize: 20,
                               fontWeight: FontWeight.w800,
                               letterSpacing: -0.3,
                             ),
                           ),
-                          SizedBox(height: 4),
+                          const SizedBox(height: 4),
                           Text(
                             L.t('loginSub'),
                             style: TextStyle(color: kGreyText, fontSize: 13),
                           ),
-                          SizedBox(height: 20),
+                          const SizedBox(height: 20),
                           TextField(
                             controller: _email,
                             keyboardType: TextInputType.emailAddress,
                             decoration: InputDecoration(
                               hintText: L.t('email'),
-                              prefixIcon: Icon(Icons.mail_outline_rounded),
+                              prefixIcon:
+                                  const Icon(Icons.mail_outline_rounded),
                             ),
                           ),
-                          SizedBox(height: 12),
+                          const SizedBox(height: 12),
                           TextField(
                             controller: _password,
                             obscureText: !_showPass,
@@ -156,18 +157,18 @@ class _LoginScreenState extends State<LoginScreen> {
                               child: AnimatedSwitcher(
                                 duration: const Duration(milliseconds: 250),
                                 child: _busy
-                                    ? const SizedBox(
-                                        key: ValueKey('busy'),
+                                    ? SizedBox(
+                                        key: const ValueKey('busy'),
                                         width: 22,
                                         height: 22,
                                         child: CircularProgressIndicator(
-                                          color: Colors.white,
+                                          color: kOnAccent,
                                           strokeWidth: 2.5,
                                         ),
                                       )
                                     : Text(
                                         L.t('loginBtn'),
-                                        key: ValueKey('login'),
+                                        key: const ValueKey('login'),
                                       ),
                               ),
                             ),
@@ -183,7 +184,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 Center(
                   child: Text(
                     Api.instance.baseUrl,
-                    style: const TextStyle(color: kGreyText, fontSize: 12),
+                    style: TextStyle(color: kGreyText, fontSize: 12),
                   ),
                 ),
               ],

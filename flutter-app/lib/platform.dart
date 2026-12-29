@@ -1,5 +1,3 @@
-import 'dart:typed_data';
-
 import 'package:flutter/services.dart';
 
 /// Own platform channels (no third-party native plugins, so the APK can be
@@ -32,8 +30,9 @@ class Platform {
   static Future<void> printQrSheet(
     String restaurant,
     List<Map<String, Object>> cards,
-  ) => _ch.invokeMethod('printQrSheet', {
-    'restaurant': restaurant,
-    'cards': cards,
-  });
+  ) =>
+      _ch.invokeMethod('printQrSheet', {
+        'restaurant': restaurant,
+        'cards': cards,
+      });
 }

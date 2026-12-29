@@ -14,7 +14,8 @@ import 'models.dart';
 class ApiException implements Exception {
   final String message;
   final int? status;
-  ApiException(this.message, [this.status]);
+  final String? code;
+  ApiException(this.message, [this.status, this.code]);
   @override
   String toString() => message;
 }
@@ -71,18 +72,15 @@ class Api {
     try {
       final payload = body == null ? null : jsonEncode(body);
       res = switch (method) {
-        'GET' =>
-          await http
-              .get(uri, headers: headers)
-              .timeout(const Duration(seconds: 45)),
-        'POST' =>
-          await http
-              .post(uri, headers: headers, body: payload)
-              .timeout(const Duration(seconds: 45)),
-        'PATCH' =>
-          await http
-              .patch(uri, headers: headers, body: payload)
-              .timeout(Duration(seconds: 45)),
+        'GET' => await http
+            .get(uri, headers: headers)
+            .timeout(const Duration(seconds: 45)),
+        'POST' => await http
+            .post(uri, headers: headers, body: payload)
+            .timeout(const Duration(seconds: 45)),
+        'PATCH' => await http
+            .patch(uri, headers: headers, body: payload)
+            .timeout(const Duration(seconds: 45)),
         _ => throw ApiException('Bad method'),
       };
       online.value = true;
@@ -102,14 +100,16 @@ class Api {
     }
     if (res.statusCode >= 200 && res.statusCode < 300) return data;
     String msg = 'Request failed (${res.statusCode})';
+    String? code;
     if (data is Map && data['error'] is Map) {
       msg = (data['error']['message'] as String?) ?? msg;
+      code = data['error']['code'] as String?;
     }
     if (res.statusCode == 401 && auth) {
       await logout(notify: false);
       throw ApiException(L.t('errSession'), 401);
     }
-    throw ApiException(msg, res.statusCode);
+    throw ApiException(msg, res.statusCode, code);
   }
 
   Future<Staff> login(String email, String password) async {
@@ -389,5 +389,199 @@ class Api {
   Future<DaySummary> daySummary() async {
     final data = await _req('GET', '/staff/reports/day-summary');
     return DaySummary.fromJson(data['summary'] as Map<String, dynamic>);
+  }
+
+  // --- v1.3.0 malik dashboard / reports / settings -------------------------
+  Future<SalesReport> salesReport(String from, String to) async {
+    final data = await _req('GET', '/staff/reports/sales?from=$from&to=$to');
+    return SalesReport.fromJson(data as Map<String, dynamic>);
+  }
+
+  /// Branding for receipts. Preferred source: GET /settings/printing
+  /// (any staff role, includes logo/footer/GSTIN). Falls back to the
+  /// admin-only branding endpoint, then to the last cached copy, so a
+  /// cashier device still prints branded receipts on an older server.
+  Branding branding = const Branding();
+  Map<String, dynamic>? printing;
+
+  Future<Branding> fetchBranding() async {
+    try {
+      final data = await _req('GET', '/staff/settings/printing');
+      printing = Map<String, dynamic>.from(data['printing'] as Map);
+      branding = Branding.fromJson(printing!);
+      await Platform.storageSet('branding', jsonEncode(branding.toJson()));
+      return branding;
+    } catch (_) {
+      // Older server without printing settings: try admin branding.
+      if (staff?.isAdmin ?? false) {
+        try {
+          final data = await _req('GET', '/staff/settings/branding');
+          branding = Branding.fromJson(
+            Map<String, dynamic>.from(data['branding'] as Map),
+          );
+          await Platform.storageSet('branding', jsonEncode(branding.toJson()));
+          return branding;
+        } catch (_) {}
+      }
+      final cached = await Platform.storageGet('branding');
+      if (cached != null) {
+        try {
+          branding = Branding.fromJson(
+            jsonDecode(cached) as Map<String, dynamic>,
+          );
+        } catch (_) {}
+      }
+      return branding;
+    }
+  }
+
+  Future<Branding> saveBranding({
+    String? logoUrl,
+    String? receiptFooter,
+    String? gstin,
+    bool clearLogo = false,
+  }) async {
+    final data = await _req(
+      'PATCH',
+      '/staff/settings/branding',
+      body: {
+        if (clearLogo) 'logoUrl': '',
+        if (logoUrl != null) 'logoUrl': logoUrl,
+        if (receiptFooter != null) 'receiptFooter': receiptFooter,
+        if (gstin != null) 'gstin': gstin,
+      },
+    );
+    branding = Branding.fromJson(
+      Map<String, dynamic>.from(data['branding'] as Map),
+    );
+    await Platform.storageSet('branding', jsonEncode(branding.toJson()));
+    liveTick.value++;
+    return branding;
+  }
+
+  Future<Map<String, dynamic>?> fetchPrinting() async {
+    try {
+      final data = await _req('GET', '/staff/settings/printing');
+      printing = Map<String, dynamic>.from(data['printing'] as Map);
+      branding = Branding.fromJson(printing!);
+      return printing;
+    } catch (_) {
+      return null; // older server
+    }
+  }
+
+  Future<Map<String, dynamic>> savePrinting(Map<String, dynamic> patch) async {
+    final data = await _req('PATCH', '/staff/settings/printing', body: patch);
+    printing = Map<String, dynamic>.from(data['printing'] as Map);
+    branding = Branding.fromJson(printing!);
+    liveTick.value++;
+    return printing!;
+  }
+
+  Future<PaymentSettings> fetchPaymentSettings() async {
+    final data = await _req('GET', '/staff/settings/payment');
+    return PaymentSettings.fromJson(
+      Map<String, dynamic>.from(data['payment'] as Map),
+    );
+  }
+
+  Future<PaymentSettings> savePaymentSettings({
+    String? upiId,
+    bool? acceptUpi,
+    bool? acceptCash,
+    bool? acceptCard,
+  }) async {
+    final data = await _req(
+      'PATCH',
+      '/staff/settings/payment',
+      body: {
+        if (upiId != null) 'upiId': upiId,
+        if (acceptUpi != null) 'acceptUpi': acceptUpi,
+        if (acceptCash != null) 'acceptCash': acceptCash,
+        if (acceptCard != null) 'acceptCard': acceptCard,
+      },
+    );
+    liveTick.value++;
+    return PaymentSettings.fromJson(
+      Map<String, dynamic>.from(data['payment'] as Map),
+    );
+  }
+
+  Future<({String name, int gstRateBps})> fetchRestaurantSettings() async {
+    final data = await _req('GET', '/staff/settings/restaurant');
+    final r = Map<String, dynamic>.from(data['restaurant'] as Map);
+    return (
+      name: r['name'] as String? ?? restaurantName,
+      gstRateBps: ((r['gstRateBps'] as num?) ?? 0).toInt(),
+    );
+  }
+
+  Future<void> saveRestaurantSettings({String? name, int? gstRateBps}) async {
+    final data = await _req(
+      'PATCH',
+      '/staff/settings/restaurant',
+      body: {
+        if (name != null) 'name': name,
+        if (gstRateBps != null) 'gstRateBps': gstRateBps,
+      },
+    );
+    final r = Map<String, dynamic>.from(data['restaurant'] as Map);
+    restaurantName = r['name'] as String? ?? restaurantName;
+    await Platform.storageSet('restaurantName', restaurantName);
+    liveTick.value++;
+  }
+
+  /// Staff count for the setup checklist (admin only; 0 if unavailable).
+  Future<int> memberCount() async {
+    if (!(staff?.isAdmin ?? false)) return 0;
+    try {
+      final data = await _req('GET', '/staff/members');
+      return ((data['members'] as List?) ?? []).length;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  // --- Print register (reprint reason + limit, 29 Dec 2026) ----------------
+  /// Current print count for a bill; null when the server has no print
+  /// register yet (older deploy) — UI then hides the count.
+  Future<({int printCount, int maxPrints})?> billPrints(String billId) async {
+    try {
+      final data = await _req('GET', '/staff/bills/$billId/prints');
+      return (
+        printCount: ((data['printCount'] as num?) ?? 0).toInt(),
+        maxPrints: ((data['maxPrints'] as num?) ?? 3).toInt(),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Register one bill print/share. Throws ApiException with the server's
+  /// message on REPRINT_REASON_REQUIRED / PRINT_LIMIT so the UI can ask
+  /// for a reason or an admin override. Returns null on older servers.
+  Future<({int printCount, int maxPrints, bool isReprint})?> registerBillPrint(
+    String billId, {
+    String? reason,
+    bool override = false,
+  }) async {
+    try {
+      final data = await _req(
+        'POST',
+        '/staff/bills/$billId/print',
+        body: {
+          if (reason != null && reason.isNotEmpty) 'reason': reason,
+          if (override) 'override': true,
+        },
+      );
+      return (
+        printCount: ((data['printCount'] as num?) ?? 0).toInt(),
+        maxPrints: ((data['maxPrints'] as num?) ?? 3).toInt(),
+        isReprint: data['isReprint'] == true,
+      );
+    } on ApiException catch (e) {
+      if (e.status == 404) return null; // older server, no print register
+      rethrow;
+    }
   }
 }

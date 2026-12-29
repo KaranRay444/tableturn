@@ -1,40 +1,78 @@
 import 'package:flutter/material.dart';
 
 import 'i18n.dart';
+import 'prefs.dart';
 
 // Design system matched to the reference reel (28 Dec 2026):
 // cream background, pure white big-radius cards, black primary,
 // two-tone headlines, pill shapes everywhere.
-const kCream = Color(0xFFFAF5EC);
-const kInk = Color(0xFF111111);
-const kInkSoft = Color(0xFF2B2B2B);
-const kGreyText = Color(0xFF9A958C);
-const kCardBorder = Color(0xFFF1E9DA);
+// v1.3.0: dark theme + accent colours. Palette names below are getters
+// reading AppPrefs, so every screen flips instantly when settings change.
+// Receipt paper stays white/black always (it is paper, not UI).
+bool get _dark => AppPrefs.instance.dark;
+
+/// Scaffold / soft-fill background (cream in light).
+Color get kCream => _dark ? const Color(0xFF171410) : const Color(0xFFFAF5EC);
+
+/// Card surface.
+Color get kCard => _dark ? const Color(0xFF23201A) : Colors.white;
+
+/// Primary foreground (text/icons). NOT a button background — use kAccent.
+Color get kInk => _dark ? const Color(0xFFF4EFE3) : const Color(0xFF111111);
+
+Color get kInkSoft => _dark ? const Color(0xFFE3DCCB) : const Color(0xFF2B2B2B);
+
+Color get kGreyText =>
+    _dark ? const Color(0xFFA79E8C) : const Color(0xFF9A958C);
+
+Color get kCardBorder =>
+    _dark ? const Color(0xFF39342A) : const Color(0xFFF1E9DA);
+
+/// Muted fill for pills / icon discs (cream in light, raised in dark).
+Color get kSoft => _dark ? const Color(0xFF2C2820) : const Color(0xFFFAF5EC);
+
+/// Accent: black (default) / orange / green / blue. In dark mode the
+/// "black" accent becomes cream so buttons stay visible.
+Color get kAccent => switch (AppPrefs.instance.accent) {
+      AccentChoice.black =>
+        _dark ? const Color(0xFFF4EFE3) : const Color(0xFF111111),
+      AccentChoice.orange => const Color(0xFFF97316),
+      AccentChoice.green => const Color(0xFF16A34A),
+      AccentChoice.blue => const Color(0xFF2563EB),
+    };
+
+/// Foreground that stays readable on kAccent.
+Color get kOnAccent => AppPrefs.instance.accent == AccentChoice.black && _dark
+    ? const Color(0xFF171410)
+    : Colors.white;
+
 const kHeartRed = Color(0xFFE5484D);
 // Warm accent kept only sparingly (status / highlights).
 const kOrange = Color(0xFFF97316);
 const kAmber = Color(0xFFF59E0B);
-const kCharcoal = kInk;
 
 ThemeData appTheme() {
+  final dark = _dark;
   final scheme = ColorScheme.fromSeed(
-    seedColor: kInk,
-    brightness: Brightness.light,
-    primary: kInk,
+    seedColor: kAccent,
+    brightness: dark ? Brightness.dark : Brightness.light,
+    primary: kAccent,
+    onPrimary: kOnAccent,
     secondary: kInkSoft,
-    surface: Colors.white,
+    surface: kCard,
     onSurface: kInk,
   );
   return ThemeData(
     useMaterial3: true,
+    brightness: dark ? Brightness.dark : Brightness.light,
     colorScheme: scheme,
     scaffoldBackgroundColor: kCream,
-    textTheme: const TextTheme(
+    textTheme: TextTheme(
       bodyMedium: TextStyle(color: kInk, fontSize: 14),
       bodyLarge: TextStyle(color: kInk, fontSize: 16),
       titleMedium: TextStyle(color: kInk, fontWeight: FontWeight.w700),
     ),
-    appBarTheme: const AppBarTheme(
+    appBarTheme: AppBarTheme(
       backgroundColor: kCream,
       foregroundColor: kInk,
       elevation: 0,
@@ -48,19 +86,19 @@ ThemeData appTheme() {
       ),
     ),
     cardTheme: CardThemeData(
-      color: Colors.white,
+      color: kCard,
       elevation: 0,
       shadowColor: Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(24),
-        side: const BorderSide(color: kCardBorder),
+        side: BorderSide(color: kCardBorder),
       ),
       margin: EdgeInsets.zero,
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        backgroundColor: kInk,
-        foregroundColor: Colors.white,
+        backgroundColor: kAccent,
+        foregroundColor: kOnAccent,
         elevation: 0,
         padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
@@ -71,7 +109,7 @@ ThemeData appTheme() {
       style: OutlinedButton.styleFrom(
         foregroundColor: kInk,
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
-        side: const BorderSide(color: Color(0xFFE4DCCB)),
+        side: BorderSide(color: kCardBorder),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
         textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
       ),
@@ -84,9 +122,9 @@ ThemeData appTheme() {
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: kCream,
-      hintStyle: const TextStyle(color: kGreyText, fontSize: 14),
-      labelStyle: const TextStyle(color: Color(0xFF6E6A61)),
+      fillColor: kSoft,
+      hintStyle: TextStyle(color: kGreyText, fontSize: 14),
+      labelStyle: TextStyle(color: kGreyText),
       contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(999),
@@ -98,65 +136,67 @@ ThemeData appTheme() {
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(999),
-        borderSide: const BorderSide(color: kInk, width: 1.6),
+        borderSide: BorderSide(color: kAccent, width: 1.6),
       ),
     ),
     chipTheme: ChipThemeData(
-      backgroundColor: Colors.white,
-      selectedColor: kInk,
-      side: const BorderSide(color: kCardBorder),
+      backgroundColor: kCard,
+      selectedColor: kAccent,
+      side: BorderSide(color: kCardBorder),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
-      labelStyle: const TextStyle(fontWeight: FontWeight.w600, color: kInk),
+      labelStyle: TextStyle(fontWeight: FontWeight.w600, color: kInk),
     ),
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.all(Colors.white),
       trackColor: WidgetStateProperty.resolveWith(
         (s) => s.contains(WidgetState.selected)
             ? const Color(0xFF16A34A)
-            : const Color(0xFFD8D2C4),
+            : (dark ? const Color(0xFF4A4436) : const Color(0xFFD8D2C4)),
       ),
       trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor: Colors.white,
+      backgroundColor: kCard,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-      titleTextStyle: const TextStyle(
+      titleTextStyle: TextStyle(
         color: kInk,
         fontSize: 19,
         fontWeight: FontWeight.w800,
       ),
-      contentTextStyle: const TextStyle(color: Color(0xFF55524B), fontSize: 14),
+      contentTextStyle: TextStyle(color: kGreyText, fontSize: 14),
     ),
-    bottomSheetTheme: const BottomSheetThemeData(
-      backgroundColor: Colors.white,
-      shape: RoundedRectangleBorder(
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: kCard,
+      shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
       ),
     ),
-    dividerTheme: const DividerThemeData(
-      color: Color(0xFFF3ECDD),
-      thickness: 1,
-    ),
-    floatingActionButtonTheme: const FloatingActionButtonThemeData(
-      backgroundColor: kInk,
-      foregroundColor: Colors.white,
+    dividerTheme: DividerThemeData(color: kCardBorder, thickness: 1),
+    floatingActionButtonTheme: FloatingActionButtonThemeData(
+      backgroundColor: kAccent,
+      foregroundColor: kOnAccent,
       elevation: 2,
-      shape: StadiumBorder(),
+      shape: const StadiumBorder(),
     ),
-    progressIndicatorTheme: const ProgressIndicatorThemeData(color: kInk),
+    progressIndicatorTheme: ProgressIndicatorThemeData(color: kAccent),
+    datePickerTheme: DatePickerThemeData(
+      backgroundColor: kCard,
+      headerBackgroundColor: kAccent,
+      headerForegroundColor: kOnAccent,
+    ),
   );
 }
 
 Color statusColor(String status) => switch (status) {
-  'placed' => const Color(0xFFDC2626),
-  'accepted' => const Color(0xFFEA580C),
-  'preparing' => kAmber,
-  'ready' => const Color(0xFF16A34A),
-  'served' => const Color(0xFF2563EB),
-  'billed' => const Color(0xFF7C3AED),
-  'paid' => const Color(0xFF16A34A),
-  'cancelled' => Colors.grey,
-  _ => Colors.grey,
-};
+      'placed' => const Color(0xFFDC2626),
+      'accepted' => const Color(0xFFEA580C),
+      'preparing' => kAmber,
+      'ready' => const Color(0xFF16A34A),
+      'served' => const Color(0xFF2563EB),
+      'billed' => const Color(0xFF7C3AED),
+      'paid' => const Color(0xFF16A34A),
+      'cancelled' => Colors.grey,
+      _ => Colors.grey,
+    };
 
 String statusLabel(String status) => L.status(status);

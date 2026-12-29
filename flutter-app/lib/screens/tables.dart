@@ -74,14 +74,50 @@ class _TablesScreenState extends State<TablesScreen> {
 
   Future<void> _addTable() async {
     final ctrl = TextEditingController();
+    final bulkPrefix = TextEditingController(text: 'T');
+    final bulkCount = TextEditingController();
     final label = await showDialog<String>(
       context: context,
       builder: (_) => AlertDialog(
         title: Text(L.t('addTableTitle')),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          decoration: InputDecoration(hintText: L.t('tableLabelHint')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              decoration: InputDecoration(hintText: L.t('tableLabelHint')),
+            ),
+            const SizedBox(height: 18),
+            Text(
+              L.t('bulkTables'),
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: bulkPrefix,
+                    decoration: InputDecoration(
+                      hintText: L.t('bulkPrefixHint'),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: bulkCount,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      hintText: L.t('bulkCountHint'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
         actions: [
           TextButton(
@@ -95,8 +131,37 @@ class _TablesScreenState extends State<TablesScreen> {
         ],
       ),
     );
-    if (label == null || label.isEmpty) return;
+    if (label == null) return;
+    final count = int.tryParse(bulkCount.text.trim()) ?? 0;
     try {
+      if (label.isEmpty && count > 0) {
+        // Bulk: prefix1..prefixN via the existing create-table API
+        // (server has no capacity/section/bulk fields yet).
+        final prefix =
+            bulkPrefix.text.trim().isEmpty ? 'T' : bulkPrefix.text.trim();
+        var added = 0;
+        var failed = 0;
+        for (var i = 1; i <= count.clamp(1, 50); i++) {
+          try {
+            await Api.instance.createTable('$prefix$i');
+            added++;
+          } catch (_) {
+            failed++;
+          }
+        }
+        await _load();
+        if (mounted) {
+          showSnack(
+            context,
+            failed == 0
+                ? L.f('bulkDone', {'n': added})
+                : L.f('bulkPartial', {'n': added, 'f': failed}),
+            error: added == 0,
+          );
+        }
+        return;
+      }
+      if (label.isEmpty) return;
       await Api.instance.createTable(label);
       await _load();
       if (mounted) {
@@ -128,12 +193,12 @@ class _TablesScreenState extends State<TablesScreen> {
           : null,
       body: RefreshIndicator(
         color: kInk,
-        backgroundColor: Colors.white,
+        backgroundColor: kCard,
         onRefresh: _load,
         child: CustomScrollView(
           slivers: [
             SliverPadding(
-              padding: EdgeInsets.fromLTRB(18, 14, 18, 0),
+              padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
               sliver: SliverList.list(
                 children: [
                   FadeSlideIn(
@@ -152,7 +217,7 @@ class _TablesScreenState extends State<TablesScreen> {
                       ],
                     ),
                   ),
-                  SizedBox(height: 20),
+                  const SizedBox(height: 20),
                   FadeSlideIn(
                     index: 1,
                     child: TwoToneHeadline(
@@ -188,18 +253,26 @@ class _TablesScreenState extends State<TablesScreen> {
                   crossAxisCount: 2,
                   mainAxisSpacing: 14,
                   crossAxisSpacing: 14,
-                  childAspectRatio: 0.68,
+                  childAspectRatio: 0.60,
                 ),
                 itemCount: _tables.length,
                 itemBuilder: (_, i) {
                   final t = _tables[i];
                   final live = t.liveOrders;
-                  final readyCount = live
-                      .where((o) => o.status == 'ready')
+                  final readyCount =
+                      live.where((o) => o.status == 'ready').length;
+                  final pendingCount = live
+                      .where(
+                        (o) =>
+                            o.status == 'placed' ||
+                            o.status == 'accepted' ||
+                            o.status == 'preparing',
+                      )
                       .length;
-                  final statusColorT = t.occupied
-                      ? kOrange
-                      : const Color(0xFF16A34A);
+                  final servedCount =
+                      live.where((o) => o.status == 'served').length;
+                  final statusColorT =
+                      t.occupied ? kOrange : const Color(0xFF16A34A);
                   return FadeSlideIn(
                     index: i % 8,
                     child: PressScale(
@@ -237,7 +310,7 @@ class _TablesScreenState extends State<TablesScreen> {
                           borderRadius: BorderRadius.circular(24),
                           side: t.occupied
                               ? const BorderSide(color: kOrange, width: 1.6)
-                              : const BorderSide(color: kCardBorder),
+                              : BorderSide(color: kCardBorder),
                         ),
                         child: Padding(
                           padding: const EdgeInsets.all(15),
@@ -252,12 +325,12 @@ class _TablesScreenState extends State<TablesScreen> {
                                     width: 52,
                                     height: 52,
                                     decoration: BoxDecoration(
-                                      color: t.occupied ? kInk : kCream,
+                                      color: t.occupied ? kAccent : kSoft,
                                       shape: BoxShape.circle,
                                     ),
                                     child: Icon(
                                       Icons.table_restaurant_rounded,
-                                      color: t.occupied ? Colors.white : kInk,
+                                      color: t.occupied ? kOnAccent : kInk,
                                       size: 25,
                                     ),
                                   ),
@@ -287,7 +360,7 @@ class _TablesScreenState extends State<TablesScreen> {
                                               shape: BoxShape.circle,
                                             ),
                                           ),
-                                        SizedBox(width: 5),
+                                        const SizedBox(width: 5),
                                         Text(
                                           t.occupied
                                               ? L.t('occupied')
@@ -303,7 +376,7 @@ class _TablesScreenState extends State<TablesScreen> {
                                   ),
                                 ],
                               ),
-                              SizedBox(height: 13),
+                              const SizedBox(height: 13),
                               Text(
                                 '${L.t('table')} ${t.label}',
                                 style: const TextStyle(
@@ -312,7 +385,7 @@ class _TablesScreenState extends State<TablesScreen> {
                                   letterSpacing: -0.3,
                                 ),
                               ),
-                              SizedBox(height: 3),
+                              const SizedBox(height: 3),
                               if (t.occupied) ...[
                                 Text(
                                   L.f('liveOrdersCount', {'n': live.length}),
@@ -321,6 +394,18 @@ class _TablesScreenState extends State<TablesScreen> {
                                     fontSize: 12.5,
                                   ),
                                 ),
+                                if (live.isNotEmpty)
+                                  Text(
+                                    '${L.f('pendingCount', {
+                                          'n': pendingCount
+                                        })}  •  '
+                                    '${L.f('servedCount', {'n': servedCount})}',
+                                    style: TextStyle(
+                                      color: kGreyText,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
                                 if (readyCount > 0)
                                   Text(
                                     L.f('readyCount', {'n': readyCount}),
@@ -369,7 +454,7 @@ class _TablesScreenState extends State<TablesScreen> {
                                               TableDetailScreen(tableId: t.id),
                                         ),
                                       ).then((_) => _load(silent: true)),
-                                      icon: Icon(
+                                      icon: const Icon(
                                         Icons.payments_rounded,
                                         size: 17,
                                       ),
@@ -390,7 +475,7 @@ class _TablesScreenState extends State<TablesScreen> {
                                     ),
                                   ),
                               ] else
-                                const Icon(
+                                Icon(
                                   Icons.qr_code_2_rounded,
                                   color: kGreyText,
                                   size: 20,
@@ -483,7 +568,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
               }),
             ),
             if (method == 'upi') ...[
-              SizedBox(height: 14),
+              const SizedBox(height: 14),
               TextField(
                 controller: utrCtrl,
                 keyboardType: TextInputType.number,
@@ -588,7 +673,8 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
             child: Text(L.t('no')),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Color(0xFFDC2626)),
+            style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFDC2626)),
             onPressed: () => Navigator.pop(context, true),
             child: Text(L.t('closeKick')),
           ),
@@ -617,7 +703,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                     icon: Icons.arrow_back_rounded,
                     onTap: () => Navigator.pop(context),
                   ),
-                  SizedBox(width: 14),
+                  const SizedBox(width: 14),
                   Expanded(
                     child: TwoToneHeadline(
                       black: t == null
@@ -641,11 +727,11 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
             Expanded(
               child: t == null
                   ? (_error != null
-                        ? ErrorState(message: _error!, onRetry: _load)
-                        : const LoadingCards())
+                      ? ErrorState(message: _error!, onRetry: _load)
+                      : const LoadingCards())
                   : RefreshIndicator(
                       color: kInk,
-                      backgroundColor: Colors.white,
+                      backgroundColor: kCard,
                       onRefresh: _load,
                       child: ListView(
                         padding: const EdgeInsets.fromLTRB(18, 14, 18, 28),
@@ -653,7 +739,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                           if (!t.occupied) ...[
                             Card(
                               child: Padding(
-                                padding: EdgeInsets.all(8),
+                                padding: const EdgeInsets.all(8),
                                 child: EmptyState(
                                   icon: Icons.table_restaurant_rounded,
                                   title: L.t('tableFreeTitle'),
@@ -671,15 +757,15 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                                 onPressed: _busy
                                     ? null
                                     : () => _sessionAction(() async {
-                                        await Api.instance.openSession(t.id);
-                                      }, L.t('openTable')),
-                                icon: Icon(Icons.lock_open_rounded),
+                                          await Api.instance.openSession(t.id);
+                                        }, L.t('openTable')),
+                                icon: const Icon(Icons.lock_open_rounded),
                                 label: Text(L.t('openTable')),
                               ),
                             ],
                           ] else ...[
                             _antiMischiefCard(t),
-                            SizedBox(height: 18),
+                            const SizedBox(height: 18),
                             TwoToneHeadline(
                               black: L.t('ordersOfTable'),
                               grey: L.t('ofThisTable'),
@@ -707,7 +793,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                                                 children: [
                                                   Text(
                                                     '#${e.value.shortId}  •  ${timeAgo(e.value.createdAt)}',
-                                                    style: const TextStyle(
+                                                    style: TextStyle(
                                                       color: kGreyText,
                                                       fontSize: 12.5,
                                                     ),
@@ -723,8 +809,8 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                                                 (i) => Padding(
                                                   padding:
                                                       const EdgeInsets.only(
-                                                        bottom: 6,
-                                                      ),
+                                                    bottom: 6,
+                                                  ),
                                                   child: Row(
                                                     children: [
                                                       FoodVisual(
@@ -738,10 +824,9 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                                                           '${i.quantity}× ${i.name}${i.note != null && i.note!.isNotEmpty ? ' (${i.note})' : ''}',
                                                           style:
                                                               const TextStyle(
-                                                                fontWeight:
-                                                                    FontWeight
-                                                                        .w600,
-                                                              ),
+                                                            fontWeight:
+                                                                FontWeight.w600,
+                                                          ),
                                                         ),
                                                       ),
                                                       Text(
@@ -773,9 +858,9 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                                                     onPressed: _busy
                                                         ? null
                                                         : () => _cancelOrder(
-                                                            e.value,
-                                                          ),
-                                                    icon: Icon(
+                                                              e.value,
+                                                            ),
+                                                    icon: const Icon(
                                                       Icons.cancel_outlined,
                                                       size: 17,
                                                       color: Color(0xFFDC2626),
@@ -801,12 +886,12 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                             if (t.bill == null) ...[
                               Card(
                                 child: Padding(
-                                  padding: EdgeInsets.all(17),
+                                  padding: const EdgeInsets.all(17),
                                   child: Row(
                                     children: [
                                       Text(
                                         L.t('runningTotal'),
-                                        style: TextStyle(
+                                        style: const TextStyle(
                                           fontWeight: FontWeight.w700,
                                         ),
                                       ),
@@ -831,7 +916,8 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                                 PressScale(
                                   child: FilledButton.icon(
                                     onPressed: _busy ? null : _makeBill,
-                                    icon: Icon(Icons.receipt_long_rounded),
+                                    icon:
+                                        const Icon(Icons.receipt_long_rounded),
                                     label: Text(L.t('makeBill')),
                                   ),
                                 ),
@@ -867,11 +953,13 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
             Row(
               children: [
                 Icon(Icons.shield_outlined, color: kInk),
-                SizedBox(width: 10),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Text(
                     '${L.f('devicesJoined', {'n': devices})}'
-                    '${pending > 0 ? '  •  ${L.f('pendingDevices', {'n': pending})}' : ''}',
+                    '${pending > 0 ? '  •  ${L.f('pendingDevices', {
+                            'n': pending
+                          })}' : ''}',
                     style: const TextStyle(fontWeight: FontWeight.w800),
                   ),
                 ),
@@ -882,13 +970,13 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                       vertical: 7,
                     ),
                     decoration: BoxDecoration(
-                      color: kInk,
+                      color: kAccent,
                       borderRadius: BorderRadius.circular(999),
                     ),
                     child: Text(
                       '${L.t('tablePin')}: $pin',
-                      style: const TextStyle(
-                        color: Colors.white,
+                      style: TextStyle(
+                        color: kOnAccent,
                         fontWeight: FontWeight.w900,
                         letterSpacing: 1,
                       ),
@@ -906,10 +994,10 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                     onPressed: _busy
                         ? null
                         : () => _sessionAction(
-                            () => Api.instance.allowDevice(t.sessionId!),
-                            L.t('allowDeviceDone'),
-                          ),
-                    icon: Icon(Icons.phone_android_rounded, size: 18),
+                              () => Api.instance.allowDevice(t.sessionId!),
+                              L.t('allowDeviceDone'),
+                            ),
+                    icon: const Icon(Icons.phone_android_rounded, size: 18),
                     label: Text(L.t('allowDevice')),
                   ),
                   if (Api.instance.pinModeEnabled)
@@ -917,17 +1005,17 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                       onPressed: _busy
                           ? null
                           : () => _sessionAction(() async {
-                              await Api.instance.regeneratePin(t.sessionId!);
-                            }, L.t('regenPin')),
-                      icon: Icon(Icons.pin_rounded, size: 18),
+                                await Api.instance.regeneratePin(t.sessionId!);
+                              }, L.t('regenPin')),
+                      icon: const Icon(Icons.pin_rounded, size: 18),
                       label: Text(L.t('regenPin')),
                     ),
                   OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: Color(0xFFDC2626),
+                      foregroundColor: const Color(0xFFDC2626),
                     ),
                     onPressed: _busy ? null : _closeKick,
-                    icon: Icon(Icons.block_rounded, size: 18),
+                    icon: const Icon(Icons.block_rounded, size: 18),
                     label: Text(L.t('closeKick')),
                   ),
                 ],
@@ -941,33 +1029,33 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
 
   Widget _billCard(Bill bill) {
     Widget row(String label, int paise, {bool bold = false}) => Padding(
-      padding: const EdgeInsets.only(bottom: 7),
-      child: Row(
-        children: [
-          Text(
-            label,
-            style: TextStyle(
-              fontWeight: bold ? FontWeight.w800 : FontWeight.w500,
-              fontSize: bold ? 17 : 14,
-              color: bold ? kInk : const Color(0xFF55524B),
-            ),
+          padding: const EdgeInsets.only(bottom: 7),
+          child: Row(
+            children: [
+              Text(
+                label,
+                style: TextStyle(
+                  fontWeight: bold ? FontWeight.w800 : FontWeight.w500,
+                  fontSize: bold ? 17 : 14,
+                  color: bold ? kInk : const Color(0xFF55524B),
+                ),
+              ),
+              const Spacer(),
+              Text(
+                rupees(paise),
+                style: TextStyle(
+                  fontWeight: bold ? FontWeight.w900 : FontWeight.w700,
+                  fontSize: bold ? 20 : 14,
+                ),
+              ),
+            ],
           ),
-          const Spacer(),
-          Text(
-            rupees(paise),
-            style: TextStyle(
-              fontWeight: bold ? FontWeight.w900 : FontWeight.w700,
-              fontSize: bold ? 20 : 14,
-            ),
-          ),
-        ],
-      ),
-    );
+        );
     return FadeSlideIn(
       child: Card(
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(28),
-          side: const BorderSide(color: kCardBorder),
+          side: BorderSide(color: kCardBorder),
         ),
         child: Padding(
           padding: const EdgeInsets.all(19),
@@ -979,34 +1067,35 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                   Container(
                     width: 44,
                     height: 44,
-                    decoration: const BoxDecoration(
-                      color: kInk,
+                    decoration: BoxDecoration(
+                      color: kAccent,
                       shape: BoxShape.circle,
                     ),
-                    child: const Icon(
+                    child: Icon(
                       Icons.receipt_long_rounded,
-                      color: Colors.white,
+                      color: kOnAccent,
                       size: 21,
                     ),
                   ),
-                  SizedBox(width: 12),
+                  const SizedBox(width: 12),
                   Text(
                     L.t('gstBill'),
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                    style: const TextStyle(
+                        fontSize: 18, fontWeight: FontWeight.w800),
                   ),
-                  Spacer(),
+                  const Spacer(),
                   StatusChip(status: bill.isPaid ? 'paid' : 'billed'),
                 ],
               ),
-              Divider(height: 28),
+              const Divider(height: 28),
               row(L.t('subtotal'), bill.subtotalPaise),
               if (bill.cgstPaise > 0) row('CGST', bill.cgstPaise),
               if (bill.sgstPaise > 0) row('SGST', bill.sgstPaise),
-              Divider(height: 24),
+              const Divider(height: 24),
               row(L.t('total'), bill.totalPaise, bold: true),
               if (bill.isPaid)
                 Padding(
-                  padding: EdgeInsets.only(top: 8),
+                  padding: const EdgeInsets.only(top: 8),
                   child: Text(
                     L.f('paidVia', {'method': bill.paymentMethod ?? ''}),
                     style: const TextStyle(
@@ -1020,10 +1109,10 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                 'cashier',
                 'admin',
               ].contains(Api.instance.staff?.role)) ...[
-                SizedBox(height: 14),
+                const SizedBox(height: 14),
                 if (bill.paymentClaimStatus == 'pending')
                   Padding(
-                    padding: EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.only(bottom: 10),
                     child: Text(
                       '${L.t('claimsTitle')}: ${rupees(bill.totalPaise)}'
                       '${bill.paymentUtr != null ? '  •  UTR ${bill.paymentUtr}' : ''}',
@@ -1065,7 +1154,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                     ),
                   ),
                 ),
-                icon: Icon(Icons.receipt_long_rounded),
+                icon: const Icon(Icons.receipt_long_rounded),
                 label: Text(L.t('receiptViewShare')),
               ),
             ],
@@ -1115,7 +1204,7 @@ class _ClaimsCardState extends State<ClaimsCard> {
               onPressed: () => Navigator.pop(context, 'not_received'),
               child: Text(L.t('rejectNotReceived')),
             ),
-            SizedBox(height: 10),
+            const SizedBox(height: 10),
             OutlinedButton(
               onPressed: () => Navigator.pop(context, 'wrong_amount'),
               child: Text(L.t('rejectWrongAmount')),
@@ -1145,84 +1234,84 @@ class _ClaimsCardState extends State<ClaimsCard> {
 
   @override
   Widget build(BuildContext context) => Card(
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(24),
-      side: const BorderSide(color: Color(0xFFF3D9A4), width: 1.4),
-    ),
-    child: Padding(
-      padding: const EdgeInsets.all(17),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+          side: const BorderSide(color: Color(0xFFF3D9A4), width: 1.4),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(17),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Icon(Icons.verified_outlined, color: Color(0xFFB45309)),
-              SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      L.t('claimsTitle'),
-                      style: TextStyle(fontWeight: FontWeight.w900),
-                    ),
-                    Text(
-                      L.t('claimsSub'),
-                      style: const TextStyle(color: kGreyText, fontSize: 12),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          for (final c in widget.claims)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Row(
+              Row(
                 children: [
+                  const Icon(Icons.verified_outlined, color: Color(0xFFB45309)),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '${L.t('table')} ${c.tableLabel}  •  ${rupees(c.amountPaise)}  •  ${c.method.toUpperCase()}',
-                          style: TextStyle(fontWeight: FontWeight.w800),
+                          L.t('claimsTitle'),
+                          style: const TextStyle(fontWeight: FontWeight.w900),
                         ),
                         Text(
-                          [
-                            if (c.utr != null) 'UTR ${c.utr}',
-                            if (c.claimedAt != null)
-                              L.f('claimedAt', {'when': timeAgo(c.claimedAt!)}),
-                          ].join('  •  '),
-                          style: const TextStyle(
-                            color: kGreyText,
-                            fontSize: 12,
-                          ),
+                          L.t('claimsSub'),
+                          style: TextStyle(color: kGreyText, fontSize: 12),
                         ),
                       ],
                     ),
                   ),
-                  TextButton(
-                    onPressed: _busy.contains(c.billId)
-                        ? null
-                        : () => _reject(c),
-                    child: Text(
-                      L.t('claimReject'),
-                      style: TextStyle(color: Color(0xFFDC2626)),
-                    ),
-                  ),
-                  FilledButton(
-                    onPressed: _busy.contains(c.billId)
-                        ? null
-                        : () => _confirm(c),
-                    child: Text(L.t('claimConfirm')),
-                  ),
                 ],
               ),
-            ),
-        ],
-      ),
-    ),
-  );
+              const SizedBox(height: 12),
+              for (final c in widget.claims)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${L.t('table')} ${c.tableLabel}  •  ${rupees(c.amountPaise)}  •  ${c.method.toUpperCase()}',
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                            Text(
+                              [
+                                if (c.utr != null) 'UTR ${c.utr}',
+                                if (c.claimedAt != null)
+                                  L.f('claimedAt',
+                                      {'when': timeAgo(c.claimedAt!)}),
+                              ].join('  •  '),
+                              style: TextStyle(
+                                color: kGreyText,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      TextButton(
+                        onPressed:
+                            _busy.contains(c.billId) ? null : () => _reject(c),
+                        child: Text(
+                          L.t('claimReject'),
+                          style: const TextStyle(color: Color(0xFFDC2626)),
+                        ),
+                      ),
+                      FilledButton(
+                        onPressed:
+                            _busy.contains(c.billId) ? null : () => _confirm(c),
+                        child: Text(L.t('claimConfirm')),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
 }

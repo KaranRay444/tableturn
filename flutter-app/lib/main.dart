@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'api.dart';
+import 'prefs.dart';
 import 'i18n.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
@@ -16,6 +17,7 @@ import 'screens/tables.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await L.load();
+  await AppPrefs.instance.load();
   await Api.instance.load();
   if (Api.instance.loggedIn) Api.instance.connectSocket();
   runApp(const TableTurnApp());
@@ -24,28 +26,26 @@ void main() async {
 class TableTurnApp extends StatelessWidget {
   const TableTurnApp({super.key});
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<AppLang>(
-    valueListenable: L.lang,
-    builder: (_, __, ___) => MaterialApp(
-      title: 'TableTurn',
-      debugShowCheckedModeBanner: false,
-      theme: appTheme(),
-      // Sane text scaling: respect accessibility, clamp extremes so the
-      // reel layout never breaks/overflows.
-      builder: (context, child) {
-        final mq = MediaQuery.of(context);
-        final scaler = mq.textScaler.clamp(
-          minScaleFactor: 0.85,
-          maxScaleFactor: 1.3,
-        );
-        return MediaQuery(
-          data: mq.copyWith(textScaler: scaler),
-          child: child ?? const SizedBox.shrink(),
-        );
-      },
-      home: const RootScreen(),
-    ),
-  );
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([L.lang, AppPrefs.instance.tick]),
+        builder: (_, __) => MaterialApp(
+          title: 'TableTurn',
+          debugShowCheckedModeBanner: false,
+          theme: appTheme(),
+          // Sane text scaling: respect accessibility, clamp extremes so the
+          // reel layout never breaks/overflows.
+          builder: (context, child) {
+            final mq = MediaQuery.of(context);
+            final base = mq.textScaler.scale(1) * AppPrefs.instance.textScale;
+            final scaler = TextScaler.linear(base.clamp(0.8, 1.45));
+            return MediaQuery(
+              data: mq.copyWith(textScaler: scaler),
+              child: child ?? const SizedBox.shrink(),
+            );
+          },
+          home: const RootScreen(),
+        ),
+      );
 }
 
 class RootScreen extends StatefulWidget {
@@ -69,15 +69,15 @@ class _RootScreenState extends State<RootScreen> {
   @override
   Widget build(BuildContext context) {
     if (_splash) {
-      return const Scaffold(
+      return Scaffold(
         body: SafeArea(
           child: Center(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                FadeSlideIn(child: LogoMark(size: 104)),
-                SizedBox(height: 22),
-                FadeSlideIn(
+                const FadeSlideIn(child: LogoMark(size: 104)),
+                const SizedBox(height: 22),
+                const FadeSlideIn(
                   index: 1,
                   child: TwoToneHeadline(
                     black: 'Table',
@@ -85,7 +85,7 @@ class _RootScreenState extends State<RootScreen> {
                     size: 38,
                   ),
                 ),
-                SizedBox(height: 8),
+                const SizedBox(height: 8),
                 FadeSlideIn(
                   index: 2,
                   child: Text(
@@ -117,7 +117,9 @@ class _RootScreenState extends State<RootScreen> {
     ];
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.dark,
+      value: AppPrefs.instance.dark
+          ? SystemUiOverlayStyle.light
+          : SystemUiOverlayStyle.dark,
       child: Scaffold(
         body: SafeArea(
           bottom: false,
@@ -148,47 +150,47 @@ class _FloatingNav extends StatelessWidget {
   const _FloatingNav({required this.index, required this.onTap});
 
   static List<(IconData, String)> get _items => <(IconData, String)>[
-    (Icons.home_rounded, L.t('home')),
-    (Icons.soup_kitchen_rounded, L.t('kitchen')),
-    (Icons.table_restaurant_rounded, L.t('tables')),
-    (Icons.qr_code_2_rounded, L.t('qr')),
-    (Icons.restaurant_menu_rounded, L.t('menu')),
-    (Icons.person_rounded, L.t('settings')),
-  ];
+        (Icons.home_rounded, L.t('home')),
+        (Icons.soup_kitchen_rounded, L.t('kitchen')),
+        (Icons.table_restaurant_rounded, L.t('tables')),
+        (Icons.qr_code_2_rounded, L.t('qr')),
+        (Icons.restaurant_menu_rounded, L.t('menu')),
+        (Icons.person_rounded, L.t('settings')),
+      ];
 
   @override
   Widget build(BuildContext context) => SafeArea(
-    top: false,
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
-      child: Container(
-        padding: const EdgeInsets.all(7),
-        decoration: BoxDecoration(
-          color: kInk,
-          borderRadius: BorderRadius.circular(999),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.22),
-              blurRadius: 24,
-              offset: const Offset(0, 10),
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 6, 14, 12),
+          child: Container(
+            padding: const EdgeInsets.all(7),
+            decoration: BoxDecoration(
+              color: const Color(0xFF161616),
+              borderRadius: BorderRadius.circular(999),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.22),
+                  blurRadius: 24,
+                  offset: const Offset(0, 10),
+                ),
+              ],
             ),
-          ],
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                for (var i = 0; i < _items.length; i++)
+                  _NavItem(
+                    icon: _items[i].$1,
+                    label: _items[i].$2,
+                    selected: i == index,
+                    onTap: () => onTap(i),
+                  ),
+              ],
+            ),
+          ),
         ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            for (var i = 0; i < _items.length; i++)
-              _NavItem(
-                icon: _items[i].$1,
-                label: _items[i].$2,
-                selected: i == index,
-                onTap: () => onTap(i),
-              ),
-          ],
-        ),
-      ),
-    ),
-  );
+      );
 }
 
 class _NavItem extends StatelessWidget {
@@ -203,48 +205,56 @@ class _NavItem extends StatelessWidget {
     required this.onTap,
   });
 
+  // Reel look: white selected pill on the black bar. A coloured accent
+  // takes over the pill; black accent keeps the reel's white pill.
+  Color get _pillColor =>
+      AppPrefs.instance.accent == AccentChoice.black ? Colors.white : kAccent;
+  Color get _pillFg => AppPrefs.instance.accent == AccentChoice.black
+      ? const Color(0xFF111111)
+      : kOnAccent;
+
   @override
   Widget build(BuildContext context) => GestureDetector(
-    onTap: onTap,
-    behavior: HitTestBehavior.opaque,
-    child: AnimatedContainer(
-      duration: const Duration(milliseconds: 380),
-      curve: Curves.easeOutCubic,
-      height: 46,
-      padding: EdgeInsets.symmetric(horizontal: selected ? 16 : 0),
-      constraints: BoxConstraints(minWidth: selected ? 0 : 46),
-      decoration: BoxDecoration(
-        color: selected ? Colors.white : const Color(0xFF2E2E2E),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(
-            icon,
-            size: 21,
-            color: selected ? kInk : const Color(0xFFB8B2A6),
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 380),
+          curve: Curves.easeOutCubic,
+          height: 46,
+          padding: EdgeInsets.symmetric(horizontal: selected ? 16 : 0),
+          constraints: BoxConstraints(minWidth: selected ? 0 : 46),
+          decoration: BoxDecoration(
+            color: selected ? _pillColor : const Color(0xFF2E2E2E),
+            borderRadius: BorderRadius.circular(999),
           ),
-          AnimatedSize(
-            duration: const Duration(milliseconds: 380),
-            curve: Curves.easeOutCubic,
-            child: selected
-                ? Padding(
-                    padding: const EdgeInsets.only(left: 7),
-                    child: Text(
-                      label,
-                      style: const TextStyle(
-                        color: kInk,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  )
-                : const SizedBox.shrink(),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                size: 21,
+                color: selected ? _pillFg : const Color(0xFFB8B2A6),
+              ),
+              AnimatedSize(
+                duration: const Duration(milliseconds: 380),
+                curve: Curves.easeOutCubic,
+                child: selected
+                    ? Padding(
+                        padding: const EdgeInsets.only(left: 7),
+                        child: Text(
+                          label,
+                          style: TextStyle(
+                            color: kOnAccent,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ],
           ),
-        ],
-      ),
-    ),
-  );
+        ),
+      );
 }
