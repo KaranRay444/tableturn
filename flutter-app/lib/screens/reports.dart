@@ -98,17 +98,15 @@ class _ReportsScreenState extends State<ReportsScreen> {
     try {
       // BOM so Excel reads ₹/Hindi names correctly.
       final csv = '\uFEFF${salesCsv(r, Api.instance.restaurantName)}';
-      await SharePlus.instance.share(
-        ShareParams(
-          files: [
-            XFile.fromData(
-              utf8.encode(csv),
-              name: 'tableturn-sales-${r.from}-to-${r.to}.csv',
-              mimeType: 'text/csv',
-            ),
-          ],
-          subject: '${Api.instance.restaurantName} sales ${r.from} to ${r.to}',
-        ),
+      await Share.shareXFiles(
+        [
+          XFile.fromData(
+            utf8.encode(csv),
+            name: 'tableturn-sales-${r.from}-to-${r.to}.csv',
+            mimeType: 'text/csv',
+          ),
+        ],
+        subject: '${Api.instance.restaurantName} sales ${r.from} to ${r.to}',
       );
     } catch (e) {
       if (mounted) showSnack(context, e.toString(), error: true);
