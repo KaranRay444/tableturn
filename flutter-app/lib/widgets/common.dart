@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../i18n.dart';
 import '../models.dart';
 import '../theme.dart';
 
@@ -336,8 +337,7 @@ Future<void> showSuccessBox(
               child: Stack(
                 alignment: Alignment.center,
                 children: [
-                  for (var i = 0; i < 10; i++)
-                    _ConfettiDot(index: i),
+                  for (var i = 0; i < 10; i++) _ConfettiDot(index: i),
                   TweenAnimationBuilder<double>(
                     tween: Tween<double>(begin: 0.4, end: 1),
                     duration: const Duration(milliseconds: 550),
@@ -451,27 +451,38 @@ IconData foodIconFor(String name, String category) {
   final s = '${name.toLowerCase()} ${category.toLowerCase()}';
   if (s.contains('pizza')) return Icons.local_pizza_rounded;
   if (s.contains('burger')) return Icons.lunch_dining_rounded;
-  if (s.contains('biryani') || s.contains('rice')) return Icons.rice_bowl_rounded;
+  if (s.contains('biryani') || s.contains('rice'))
+    return Icons.rice_bowl_rounded;
   if (s.contains('noodle') || s.contains('chow') || s.contains('ramen')) {
     return Icons.ramen_dining_rounded;
   }
-  if (s.contains('drink') || s.contains('cola') || s.contains('soda') ||
-      s.contains('juice') || s.contains('shake')) {
+  if (s.contains('drink') ||
+      s.contains('cola') ||
+      s.contains('soda') ||
+      s.contains('juice') ||
+      s.contains('shake')) {
     return Icons.local_drink_rounded;
   }
   if (s.contains('coffee') || s.contains('tea') || s.contains('chai')) {
     return Icons.local_cafe_rounded;
   }
-  if (s.contains('cake') || s.contains('dessert') || s.contains('sweet') ||
+  if (s.contains('cake') ||
+      s.contains('dessert') ||
+      s.contains('sweet') ||
       s.contains('ice')) {
     return Icons.cake_rounded;
   }
-  if (s.contains('chicken') || s.contains('grill') || s.contains('tandoor') ||
+  if (s.contains('chicken') ||
+      s.contains('grill') ||
+      s.contains('tandoor') ||
       s.contains('kebab')) {
     return Icons.set_meal_rounded;
   }
-  if (s.contains('naan') || s.contains('roti') || s.contains('bread') ||
-      s.contains('wrap') || s.contains('roll')) {
+  if (s.contains('naan') ||
+      s.contains('roti') ||
+      s.contains('bread') ||
+      s.contains('wrap') ||
+      s.contains('roll')) {
     return Icons.bakery_dining_rounded;
   }
   if (s.contains('soup')) return Icons.soup_kitchen_rounded;
@@ -525,21 +536,32 @@ class MenuPhoto extends StatelessWidget {
     if (url.startsWith('data:image')) {
       try {
         final bytes = base64Decode(url.substring(url.indexOf(',') + 1));
-        img = Image.memory(bytes, fit: BoxFit.cover, errorBuilder: (_, __, ___) => fallback);
+        img = Image.memory(
+          bytes,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => fallback,
+        );
       } catch (_) {
         return fallback;
       }
-    } else if (url.startsWith('http://') || url.startsWith('https://')) {
+    } else if (url.startsWith('http://') ||
+        url.startsWith('https://') ||
+        // Server-relative photo path (e.g. /img/…): resolve on API origin.
+        // .svg has no raster decoder here, so it keeps the icon fallback.
+        (url.startsWith('/') && !url.toLowerCase().endsWith('.svg'))) {
       img = Image.network(
-        url,
+        url.startsWith('/') ? '${Api.instance.baseUrl}$url' : url,
         fit: BoxFit.cover,
-        loadingBuilder: (_, child, progress) => progress == null ? child : fallback,
+        loadingBuilder: (_, child, progress) =>
+            progress == null ? child : fallback,
         errorBuilder: (_, __, ___) => fallback,
       );
     } else {
       return fallback;
     }
-    return ClipOval(child: SizedBox(width: size, height: size, child: img));
+    return ClipOval(
+      child: SizedBox(width: size, height: size, child: img),
+    );
   }
 }
 
@@ -596,7 +618,11 @@ class StatusChip extends StatelessWidget {
           const SizedBox(width: 6),
           Text(
             statusLabel(status),
-            style: TextStyle(color: c, fontWeight: FontWeight.w700, fontSize: 12),
+            style: TextStyle(
+              color: c,
+              fontWeight: FontWeight.w700,
+              fontSize: 12,
+            ),
           ),
         ],
       ),
@@ -673,14 +699,14 @@ class ErrorState extends StatelessWidget {
           Text(
             message,
             textAlign: TextAlign.center,
-            style: const TextStyle(color: Color(0xFF55524B)),
+            style: TextStyle(color: Color(0xFF55524B)),
           ),
-          const SizedBox(height: 16),
+          SizedBox(height: 16),
           PressScale(
             child: FilledButton.icon(
               onPressed: onRetry,
-              icon: const Icon(Icons.refresh),
-              label: const Text('Dobara try karo'),
+              icon: Icon(Icons.refresh),
+              label: Text(L.t('retry')),
             ),
           ),
         ],
@@ -701,15 +727,15 @@ class OfflineBanner extends StatelessWidget {
           ? const SizedBox.shrink()
           : Container(
               width: double.infinity,
-              margin: const EdgeInsets.fromLTRB(18, 8, 18, 0),
-              padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 16),
+              margin: EdgeInsets.fromLTRB(18, 8, 18, 0),
+              padding: EdgeInsets.symmetric(vertical: 9, horizontal: 16),
               decoration: BoxDecoration(
-                color: const Color(0xFFDC2626),
+                color: Color(0xFFDC2626),
                 borderRadius: BorderRadius.circular(999),
               ),
-              child: const Text(
-                'Offline — internet/server se connection nahi hai',
-                style: TextStyle(
+              child: Text(
+                L.t('offline'),
+                style: const TextStyle(
                   color: Colors.white,
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
@@ -770,4 +796,284 @@ class LogoMark extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// Cancel-order reason sheet: same 5 reasons as web, Other needs text.
+/// Returns the reason string to send to the server, or null if dismissed.
+/// Reason text sent is the Hinglish canonical wording (matches web records)
+/// except Other, which sends the typed text.
+Future<String?> showCancelReasonSheet(BuildContext context) {
+  const canonical = [
+    'Customer ne mana kiya',
+    'Item out of stock hai',
+    'Galat order ban gaya',
+    'Zyada time lag raha tha',
+    'Other',
+  ];
+  const keys = ['cr1', 'cr2', 'cr3', 'cr4', 'cr5'];
+  int? picked;
+  final other = TextEditingController();
+  return showModalBottomSheet<String>(
+    context: context,
+    isScrollControlled: true,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setSheet) {
+        final valid =
+            picked != null && (picked != 4 || other.text.trim().length >= 3);
+        return Padding(
+          padding: EdgeInsets.fromLTRB(
+            22,
+            14,
+            22,
+            MediaQuery.of(ctx).viewInsets.bottom + 24,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 44,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: Color(0xFFE4DCCB),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+              ),
+              SizedBox(height: 16),
+              Text(
+                L.t('cancelOrderTitle'),
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
+              ),
+              SizedBox(height: 6),
+              Text(
+                L.t('cancelReasonAsk'),
+                style: const TextStyle(color: kGreyText, fontSize: 13),
+              ),
+              const SizedBox(height: 14),
+              for (var i = 0; i < keys.length; i++)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 9),
+                  child: PressScale(
+                    onTap: () => setSheet(() => picked = i),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 240),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 14,
+                      ),
+                      decoration: BoxDecoration(
+                        color: picked == i ? kInk : kCream,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            picked == i
+                                ? Icons.radio_button_checked_rounded
+                                : Icons.radio_button_unchecked_rounded,
+                            size: 19,
+                            color: picked == i ? Colors.white : kGreyText,
+                          ),
+                          SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              L.t(keys[i]),
+                              style: TextStyle(
+                                color: picked == i ? Colors.white : kInk,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              SizedBox(height: 4),
+              TextField(
+                controller: other,
+                maxLength: 160,
+                onChanged: (_) => setSheet(() {}),
+                decoration: InputDecoration(
+                  hintText: picked == 4
+                      ? L.t('cancelOtherHint')
+                      : L.t('cancelOtherLabel'),
+                ),
+              ),
+              SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: Text(L.t('back')),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    flex: 2,
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFFDC2626),
+                      ),
+                      onPressed: valid
+                          ? () {
+                              final extra = other.text.trim();
+                              final reason = picked == 4
+                                  ? extra
+                                  : (extra.isEmpty
+                                        ? canonical[picked!]
+                                        : '${canonical[picked!]} — $extra');
+                              Navigator.pop(ctx, reason);
+                            }
+                          : null,
+                      child: Text(L.t('cancelConfirm')),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    ),
+  );
+}
+
+/// EN / हिंदी / Hinglish selector pills. Default English.
+class LanguageSelector extends StatelessWidget {
+  const LanguageSelector({super.key});
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<AppLang>(
+    valueListenable: L.lang,
+    builder: (_, current, __) => Row(
+      children: [
+        for (final (lang, label) in [
+          (AppLang.en, 'English'),
+          (AppLang.hi, 'हिंदी'),
+          (AppLang.hinglish, 'Hinglish'),
+        ]) ...[
+          Expanded(
+            child: PressScale(
+              onTap: () => L.set(lang),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 260),
+                padding: const EdgeInsets.symmetric(vertical: 13),
+                decoration: BoxDecoration(
+                  color: current == lang ? kInk : kCream,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: current == lang ? Colors.white : kInk,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (lang != AppLang.hinglish) const SizedBox(width: 10),
+        ],
+      ],
+    ),
+  );
+}
+
+/// Restaurant open/closed strip; admin gets the toggle inline.
+class OpenStatusBanner extends StatelessWidget {
+  final VoidCallback? onChanged;
+  const OpenStatusBanner({super.key, this.onChanged});
+  @override
+  Widget build(BuildContext context) {
+    final api = Api.instance;
+    final open = api.isOpen;
+    final isAdmin = api.staff?.isAdmin ?? false;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+      decoration: BoxDecoration(
+        color: open ? const Color(0xFFE7F6EC) : const Color(0xFFFDECEC),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(
+          color: open ? const Color(0xFFBFE6CC) : const Color(0xFFF5C6C6),
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            open ? Icons.storefront_rounded : Icons.storefront_outlined,
+            color: open ? const Color(0xFF16A34A) : const Color(0xFFDC2626),
+          ),
+          SizedBox(width: 11),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  open ? L.t('restOpen') : L.t('restClosed'),
+                  style: TextStyle(fontWeight: FontWeight.w900),
+                ),
+                Text(
+                  !open
+                      ? L.t('restClosedSub')
+                      : (api.openingHoursNote ?? L.t('openCloseToggleSub')),
+                  style: const TextStyle(color: kGreyText, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          if (isAdmin)
+            Switch(
+              value: open,
+              onChanged: (v) async {
+                try {
+                  await api.setOpenStatus(open: v);
+                  onChanged?.call();
+                } catch (e) {
+                  if (context.mounted) {
+                    showSnack(context, e.toString(), error: true);
+                  }
+                }
+              },
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Subscription due warning (admin only, warning-only per server design).
+class SubscriptionBanner extends StatelessWidget {
+  const SubscriptionBanner({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final sub = Api.instance.subscription;
+    if (sub == null || sub['warning'] != true) return const SizedBox.shrink();
+    final text = sub['warningText'] as String? ?? '';
+    if (text.isEmpty) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF4E0),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: const Color(0xFFF3D9A4)),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.schedule_rounded, color: Color(0xFFB45309)),
+          SizedBox(width: 11),
+          Expanded(
+            child: Text(
+              '${L.t('subscription')}: $text',
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

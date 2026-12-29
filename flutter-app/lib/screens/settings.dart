@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../i18n.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 
@@ -13,6 +14,30 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   late final _url = TextEditingController(text: Api.instance.baseUrl);
+  late final _note = TextEditingController(
+    text: Api.instance.openingHoursNote ?? '',
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+    Api.instance.liveTick.addListener(_refresh);
+  }
+
+  @override
+  void dispose() {
+    Api.instance.liveTick.removeListener(_refresh);
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    try {
+      await Api.instance.tables();
+      await Api.instance.fetchSubscription();
+    } catch (_) {}
+    if (mounted) setState(() {});
+  }
 
   Future<void> _saveUrl() async {
     var url = _url.text.trim();
@@ -20,7 +45,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     await Api.instance.setBaseUrl(url);
     Api.instance.connectSocket();
     if (mounted) {
-      showSnack(context, 'Server URL save ho gaya: ${Api.instance.baseUrl}');
+      showSnack(context, L.f('serverSaved', {'url': Api.instance.baseUrl}));
     }
   }
 
@@ -28,18 +53,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget build(BuildContext context) {
     final staff = Api.instance.staff;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(18, 14, 18, 28),
+      padding: EdgeInsets.fromLTRB(18, 14, 18, 28),
       children: [
-        const FadeSlideIn(
+        FadeSlideIn(
           child: GreetingHeader(
-            title: 'Settings',
-            subtitle: 'Account aur server',
+            title: L.t('settings'),
+            subtitle: L.t('settingsSub'),
           ),
         ),
-        const SizedBox(height: 20),
-        const FadeSlideIn(
+        SizedBox(height: 20),
+        FadeSlideIn(
           index: 1,
-          child: TwoToneHeadline(black: 'Your place, ', grey: 'your rules'),
+          child: TwoToneHeadline(
+            black: L.t('yourPlace'),
+            grey: L.t('yourRules'),
+          ),
         ),
         const SizedBox(height: 18),
         FadeSlideIn(
@@ -101,21 +129,107 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
         const SizedBox(height: 14),
+        const SubscriptionBanner(),
         FadeSlideIn(
           index: 3,
           child: Card(
             child: Padding(
-              padding: const EdgeInsets.all(19),
+              padding: EdgeInsets.all(19),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text(
-                    'Server URL',
+                  Text(
+                    L.t('language'),
                     style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
                   ),
-                  const SizedBox(height: 4),
-                  const Text(
-                    'TableTurn backend ka address. Default live server hai.',
+                  SizedBox(height: 4),
+                  Text(
+                    L.t('languageSub'),
+                    style: const TextStyle(color: kGreyText, fontSize: 13),
+                  ),
+                  const SizedBox(height: 15),
+                  const LanguageSelector(),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        FadeSlideIn(
+          index: 4,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              OpenStatusBanner(onChanged: _refresh),
+              if (Api.instance.staff?.isAdmin ?? false) ...[
+                SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _note,
+                        decoration: InputDecoration(hintText: L.t('hoursNote')),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    FilledButton(
+                      onPressed: () async {
+                        try {
+                          await Api.instance.setOpenStatus(
+                            note: _note.text.trim(),
+                          );
+                          await _refresh();
+                        } catch (e) {
+                          if (mounted) {
+                            showSnack(context, e.toString(), error: true);
+                          }
+                        }
+                      },
+                      child: Text(L.t('save')),
+                    ),
+                  ],
+                ),
+                SizedBox(height: 12),
+                Card(
+                  child: SwitchListTile(
+                    title: Text(
+                      L.t('pinMode'),
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                    subtitle: Text(L.t('pinModeSub')),
+                    value: Api.instance.pinModeEnabled,
+                    onChanged: (v) async {
+                      try {
+                        await Api.instance.setPinMode(v);
+                        await _refresh();
+                      } catch (e) {
+                        if (mounted) {
+                          showSnack(context, e.toString(), error: true);
+                        }
+                      }
+                    },
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        FadeSlideIn(
+          index: 5,
+          child: Card(
+            child: Padding(
+              padding: EdgeInsets.all(19),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    L.t('serverUrl'),
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                  ),
+                  SizedBox(height: 4),
+                  Text(
+                    L.t('serverUrlSub'),
                     style: TextStyle(color: kGreyText, fontSize: 13),
                   ),
                   const SizedBox(height: 15),
@@ -126,11 +240,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       prefixIcon: Icon(Icons.dns_outlined),
                     ),
                   ),
-                  const SizedBox(height: 14),
+                  SizedBox(height: 14),
                   PressScale(
                     child: FilledButton(
                       onPressed: _saveUrl,
-                      child: const Text('Save karo'),
+                      child: Text(L.t('save')),
                     ),
                   ),
                 ],
@@ -170,8 +284,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               style: TextStyle(fontWeight: FontWeight.w800),
                             ),
                             Text(
-                              'Version 1.1.0  •  in.karanrajbhar.tableturn',
-                              style: TextStyle(color: kGreyText, fontSize: 12.5),
+                              'Version 1.2.0  •  in.karanrajbhar.tableturn',
+                              style: TextStyle(
+                                color: kGreyText,
+                                fontSize: 12.5,
+                              ),
                             ),
                           ],
                         ),
@@ -193,19 +310,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           width: 44,
                           height: 44,
                           decoration: BoxDecoration(
-                            color: const Color(0xFFDC2626).withValues(
-                              alpha: 0.1,
-                            ),
+                            color: const Color(0xFFDC2626)
+                                .withValues(alpha: 0.1),
                             shape: BoxShape.circle,
                           ),
-                          child: const Icon(
+                          child: Icon(
                             Icons.logout_rounded,
                             color: Color(0xFFDC2626),
                           ),
                         ),
-                        const SizedBox(width: 13),
-                        const Text(
-                          'Logout',
+                        SizedBox(width: 13),
+                        Text(
+                          L.t('logout'),
                           style: TextStyle(
                             color: Color(0xFFDC2626),
                             fontWeight: FontWeight.w800,
@@ -220,9 +336,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
         ),
-        const SizedBox(height: 18),
-        const Text(
-          'Role ke hisaab se buttons dikhte hain. Password bhool jao to owner se reset karwao.',
+        SizedBox(height: 18),
+        Text(
+          L.t('settingsFoot'),
           style: TextStyle(color: kGreyText, fontSize: 12),
           textAlign: TextAlign.center,
         ),

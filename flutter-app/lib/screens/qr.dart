@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../api.dart';
+import '../i18n.dart';
 import '../platform.dart';
 import '../models.dart';
 import '../theme.dart';
@@ -61,7 +62,8 @@ class _QrScreenState extends State<QrScreen> {
       }
       await Platform.printQrSheet(Api.instance.restaurantName, cards);
     } catch (e) {
-      if (mounted) showSnack(context, 'Print nahi hua: $e', error: true);
+      if (mounted)
+        showSnack(context, L.f('printFailed', {'e': e}), error: true);
     }
   }
 
@@ -75,9 +77,9 @@ class _QrScreenState extends State<QrScreen> {
       backgroundColor: Colors.transparent,
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _tables.isEmpty ? null : _printAll,
-        icon: const Icon(Icons.print_rounded),
-        label: const Text(
-          'Sab QR print',
+        icon: Icon(Icons.print_rounded),
+        label: Text(
+          L.t('printAllQr'),
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
       ),
@@ -86,12 +88,12 @@ class _QrScreenState extends State<QrScreen> {
         backgroundColor: Colors.white,
         onRefresh: _load,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(18, 14, 18, 100),
+          padding: EdgeInsets.fromLTRB(18, 14, 18, 100),
           children: [
             FadeSlideIn(
               child: GreetingHeader(
-                title: 'Table QR codes',
-                subtitle: '${_tables.length} tables ke permanent QR',
+                title: L.t('qrTitle'),
+                subtitle: L.f('qrSub', {'n': _tables.length}),
                 actions: [
                   CircleIconButton(
                     icon: Icons.refresh_rounded,
@@ -101,13 +103,10 @@ class _QrScreenState extends State<QrScreen> {
                 ],
               ),
             ),
-            const SizedBox(height: 20),
-            const FadeSlideIn(
+            SizedBox(height: 20),
+            FadeSlideIn(
               index: 1,
-              child: TwoToneHeadline(
-                black: 'Scan karo, ',
-                grey: 'order karo',
-              ),
+              child: TwoToneHeadline(black: L.t('scanOrder'), grey: ''),
             ),
             const SizedBox(height: 18),
             FadeSlideIn(
@@ -130,10 +129,10 @@ class _QrScreenState extends State<QrScreen> {
                           size: 25,
                         ),
                       ),
-                      const SizedBox(width: 14),
-                      const Expanded(
+                      SizedBox(width: 14),
+                      Expanded(
                         child: Text(
-                          'Har table ka apna permanent QR hai. Print karke table par chipka do — bill ke baad bhi wahi QR chalega. QR sirf tab change karo jab leak/misuse ho.',
+                          L.t('qrInfo'),
                           style: TextStyle(
                             fontWeight: FontWeight.w600,
                             fontSize: 13,
@@ -187,7 +186,8 @@ class _QrCardState extends State<_QrCard> {
         '${Api.instance.restaurantName} — Table ${widget.table.label} QR. Scan karke order karo: ${Api.instance.guestUrl(widget.table)}',
       );
     } catch (e) {
-      if (mounted) showSnack(context, 'Share nahi hua: $e', error: true);
+      if (mounted)
+        showSnack(context, L.f('shareFailed', {'e': e}), error: true);
     }
   }
 
@@ -195,18 +195,16 @@ class _QrCardState extends State<_QrCard> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
-        title: Text('Table ${widget.table.label} ka QR change karein?'),
-        content: const Text(
-          'Purana printed QR turant band ho jayega. Naya QR print karke chipkana padega. Sirf leak/misuse par karo.',
-        ),
+        title: Text(L.f('qrChangeTitle', {'label': widget.table.label})),
+        content: Text(L.t('qrChangeBody')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Nahi'),
+            child: Text(L.t('no')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Ha, change karo'),
+            child: Text(L.t('yesChange')),
           ),
         ],
       ),
@@ -217,7 +215,7 @@ class _QrCardState extends State<_QrCard> {
       await Api.instance.rotateQr(widget.table.id);
       widget.onChanged();
       if (mounted) {
-        showSnack(context, 'QR change ho gaya. Naya QR print kar lo.');
+        showSnack(context, L.t('qrChanged'));
       }
     } catch (e) {
       if (mounted) showSnack(context, e.toString(), error: true);
@@ -252,7 +250,7 @@ class _QrCardState extends State<_QrCard> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      'Table ${t.label}',
+                      '${L.t('table')} ${t.label}',
                       style: const TextStyle(
                         fontWeight: FontWeight.w900,
                         fontSize: 15,
@@ -264,9 +262,9 @@ class _QrCardState extends State<_QrCard> {
                       size: 118,
                       backgroundColor: Colors.white,
                     ),
-                    const SizedBox(height: 7),
-                    const Text(
-                      'Scan to order',
+                    SizedBox(height: 7),
+                    Text(
+                      L.t('scanOrder'),
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w800,
@@ -277,13 +275,13 @@ class _QrCardState extends State<_QrCard> {
                 ),
               ),
             ),
-            const SizedBox(width: 16),
+            SizedBox(width: 16),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Table ${t.label}',
+                    '${L.t('table')} ${t.label}',
                     style: const TextStyle(
                       fontSize: 20,
                       fontWeight: FontWeight.w900,
@@ -305,20 +303,20 @@ class _QrCardState extends State<_QrCard> {
                       PressScale(
                         child: FilledButton.icon(
                           onPressed: _share,
-                          icon: const Icon(Icons.share_rounded, size: 17),
-                          label: const Text('Share / Print'),
+                          icon: Icon(Icons.share_rounded, size: 17),
+                          label: Text(L.t('sharePrint')),
                         ),
                       ),
                       if (Api.instance.staff?.isAdmin ?? false)
                         OutlinedButton.icon(
                           onPressed: _busy ? null : _rotate,
-                          icon: const Icon(
+                          icon: Icon(
                             Icons.autorenew_rounded,
                             size: 17,
                             color: Color(0xFFDC2626),
                           ),
-                          label: const Text(
-                            'QR change',
+                          label: Text(
+                            L.t('qrChange'),
                             style: TextStyle(color: Color(0xFFDC2626)),
                           ),
                         ),

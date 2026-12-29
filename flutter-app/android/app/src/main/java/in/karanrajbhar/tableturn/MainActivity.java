@@ -28,12 +28,17 @@ import io.flutter.plugin.common.MethodChannel;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
+import android.util.Base64;
 import java.util.List;
 import java.util.Map;
 
 public class MainActivity extends FlutterActivity {
   private static final String CHANNEL = "tableturn/platform";
+  private static final int PICK_IMAGE_REQUEST = 4711;
+  private MethodChannel.Result pendingPickResult;
 
   @Override
   public void configureFlutterEngine(FlutterEngine flutterEngine) {
@@ -66,6 +71,9 @@ public class MainActivity extends FlutterActivity {
                         call.argument("text"));
                     result.success(null);
                     break;
+                  case "pickImage":
+                    pickImage(result);
+                    break;
                   case "printQrSheet":
                     printQrSheet(call.argument("restaurant"), call.argument("cards"));
                     result.success(null);
@@ -77,6 +85,68 @@ public class MainActivity extends FlutterActivity {
                 result.error("PLATFORM", e.getMessage(), null);
               }
             });
+  }
+
+  // Gallery pick for menu photos: downscale to max 1600px (HD) and
+  // JPEG-compress until inside the server data:image cap (~520KB decoded).
+  private void pickImage(MethodChannel.Result result) {
+    if (pendingPickResult != null) {
+      result.error("PICK_BUSY", "Photo picker already open", null);
+      return;
+    }
+    pendingPickResult = result;
+    Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+    intent.setType("image/*");
+    intent.addCategory(Intent.CATEGORY_OPENABLE);
+    startActivityForResult(
+        Intent.createChooser(intent, "Menu photo chuno"), PICK_IMAGE_REQUEST);
+  }
+
+  @Override
+  protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+    super.onActivityResult(requestCode, resultCode, data);
+    if (requestCode != PICK_IMAGE_REQUEST || pendingPickResult == null) return;
+    MethodChannel.Result result = pendingPickResult;
+    pendingPickResult = null;
+    if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+      result.success(null);
+      return;
+    }
+    try {
+      Uri uri = data.getData();
+      Bitmap bitmap;
+      try (InputStream in = getContentResolver().openInputStream(uri)) {
+        bitmap = BitmapFactory.decodeStream(in);
+      }
+      if (bitmap == null) throw new IOException("Photo read nahi hui");
+      int maxSide = 1600;
+      int w = bitmap.getWidth();
+      int h = bitmap.getHeight();
+      if (Math.max(w, h) > maxSide) {
+        float scale = (float) maxSide / Math.max(w, h);
+        bitmap = Bitmap.createScaledBitmap(
+            bitmap, Math.round(w * scale), Math.round(h * scale), true);
+      }
+      byte[] bytes = null;
+      for (int quality = 88; quality >= 55; quality -= 8) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out);
+        bytes = out.toByteArray();
+        if (bytes.length <= 500_000) break;
+      }
+      if (bytes == null || bytes.length > 520_000) {
+        // Last resort: smaller dimensions, still clear on a phone menu.
+        bitmap = Bitmap.createScaledBitmap(
+            bitmap, bitmap.getWidth() * 3 / 4, bitmap.getHeight() * 3 / 4, true);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 80, out);
+        bytes = out.toByteArray();
+      }
+      result.success(
+          "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP));
+    } catch (Exception e) {
+      result.error("PICK_FAILED", e.getMessage(), null);
+    }
   }
 
   private Uri saveToGallery(byte[] bytes, String fileName, String mime) throws IOException {

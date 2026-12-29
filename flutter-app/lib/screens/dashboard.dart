@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../i18n.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
@@ -48,6 +49,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         Api.instance.activeOrders(),
         if (Api.instance.staff?.canBill ?? false) Api.instance.daySummary(),
       ]);
+      try {
+        await Api.instance.fetchSubscription();
+      } catch (_) {}
       if (!mounted) return;
       setState(() {
         _tables = results[0] as List<DiningTable>;
@@ -85,12 +89,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
       backgroundColor: Colors.white,
       onRefresh: _load,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(18, 14, 18, 28),
+        padding: EdgeInsets.fromLTRB(18, 14, 18, 28),
         children: [
           FadeSlideIn(
             child: GreetingHeader(
-              title: 'Hi, ${Api.instance.restaurantName}',
-              subtitle: role.isEmpty ? 'TableTurn staff' : 'Role: $role',
+              title: L.f('hiName', {'name': Api.instance.restaurantName}),
+              subtitle: role.isEmpty
+                  ? L.t('staffApp')
+                  : '${L.t('role')}: $role',
               actions: [
                 CircleIconButton(
                   icon: Icons.notifications_none_rounded,
@@ -106,12 +112,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ],
             ),
           ),
-          const SizedBox(height: 20),
-          const FadeSlideIn(
+          SizedBox(height: 20),
+          FadeSlideIn(
             index: 1,
-            child: TwoToneHeadline(black: 'Good food, ', grey: 'made fresh'),
+            child: TwoToneHeadline(
+              black: L.t('goodFood'),
+              grey: L.t('madeFresh'),
+            ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 14),
+          const SubscriptionBanner(),
+          FadeSlideIn(
+            index: 2,
+            child: OpenStatusBanner(onChanged: () => _load(silent: true)),
+          ),
+          const SizedBox(height: 14),
           FadeSlideIn(
             index: 2,
             child: Card(
@@ -122,14 +137,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   children: [
                     Row(
                       children: [
-                        const Icon(
+                        Icon(
                           Icons.payments_outlined,
                           size: 18,
                           color: kGreyText,
                         ),
-                        const SizedBox(width: 7),
+                        SizedBox(width: 7),
                         Text(
-                          'Aaj ki kamai  •  ${_summary?.date ?? ''}',
+                          '${L.t('todayEarning')}  •  ${_summary?.date ?? ''}',
                           style: const TextStyle(
                             color: kGreyText,
                             fontSize: 13,
@@ -157,26 +172,32 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           letterSpacing: -0.8,
                         ),
                       ),
-                    const SizedBox(height: 14),
+                    SizedBox(height: 14),
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
                       children: [
                         _pill(
                           Icons.receipt_long_rounded,
-                          '${_summary?.billsPaid ?? 0} bills paid',
+                          L.f('billsPaid', {'n': _summary?.billsPaid ?? 0}),
                         ),
                         _pill(
                           Icons.payments_outlined,
-                          'Cash ${rupees(_summary?.cashPaise ?? 0)}',
+                          L.f('cashAmt', {
+                            'amt': rupees(_summary?.cashPaise ?? 0),
+                          }),
                         ),
                         _pill(
                           Icons.credit_card_rounded,
-                          'Online ${rupees(_summary?.onlinePaise ?? 0)}',
+                          L.f('onlineAmt', {
+                            'amt': rupees(_summary?.onlinePaise ?? 0),
+                          }),
                         ),
                         _pill(
                           Icons.shopping_bag_outlined,
-                          'Avg bill ${rupees(_summary?.avgBillPaise ?? 0)}',
+                          L.f('avgBill', {
+                            'amt': rupees(_summary?.avgBillPaise ?? 0),
+                          }),
                         ),
                       ],
                     ),
@@ -195,7 +216,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     Icons.table_restaurant_rounded,
                     occupied,
                     '/${_tables.length}',
-                    'Tables occupied',
+                    L.t('tablesOccupied'),
                     () => widget.goTab(2),
                   ),
                 ),
@@ -208,7 +229,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     Icons.notifications_active_rounded,
                     newOrders,
                     '',
-                    'New orders',
+                    L.t('newOrders'),
                     () => widget.goTab(1),
                     accent: const Color(0xFFDC2626),
                   ),
@@ -226,7 +247,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     Icons.soup_kitchen_rounded,
                     cooking,
                     '',
-                    'Kitchen me ban raha',
+                    L.t('cookingNow'),
                     () => widget.goTab(1),
                     accent: kAmber,
                   ),
@@ -240,7 +261,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     Icons.room_service_rounded,
                     ready,
                     '',
-                    'Ready to serve',
+                    L.t('readyToServe'),
                     () => widget.goTab(1),
                     accent: const Color(0xFF16A34A),
                   ),
@@ -248,25 +269,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 24),
-          const FadeSlideIn(
+          SizedBox(height: 24),
+          FadeSlideIn(
             index: 7,
             child: TwoToneHeadline(
-              black: 'Live orders, ',
-              grey: 'abhi ke',
+              black: L.t('liveOrders'),
+              grey: L.t('rightNow'),
               size: 20,
             ),
           ),
-          const SizedBox(height: 12),
+          SizedBox(height: 12),
           if (_active.isEmpty)
-            const Card(
+            Card(
               child: Padding(
                 padding: EdgeInsets.all(8),
                 child: EmptyState(
                   icon: Icons.restaurant_menu_rounded,
-                  title: 'Abhi koi live order nahi',
-                  subtitle:
-                      'Guest QR scan karke order karega to yahan live dikhega.',
+                  title: L.t('noLiveOrder'),
+                  subtitle: L.t('noLiveOrderSub'),
                 ),
               ),
             )
@@ -288,9 +308,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               width: 48,
                               height: 48,
                               decoration: BoxDecoration(
-                                color: statusColor(
-                                  o.status,
-                                ).withValues(alpha: 0.12),
+                                color: statusColor(o.status)
+                                    .withValues(alpha: 0.12),
                                 shape: BoxShape.circle,
                               ),
                               child: Center(
@@ -342,10 +361,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
               );
             }),
           if (_summary != null && _summary!.topItems.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            const TwoToneHeadline(
-              black: 'Aaj ke top items, ',
-              grey: 'best sellers',
+            SizedBox(height: 16),
+            TwoToneHeadline(
+              black: L.t('topItems'),
+              grey: L.t('bestSellers'),
               size: 20,
             ),
             const SizedBox(height: 12),
@@ -365,12 +384,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             children: [
                               Text(
                                 name,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                ),
+                                style: TextStyle(fontWeight: FontWeight.w700),
                               ),
                               Text(
-                                '${e.value['quantity']} sold',
+                                L.f('sold', {'n': e.value['quantity']}),
                                 style: const TextStyle(
                                   color: kGreyText,
                                   fontSize: 12.5,
@@ -435,9 +452,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               width: 44,
               height: 44,
               decoration: BoxDecoration(
-                color: accent == kInk
-                    ? kInk
-                    : accent.withValues(alpha: 0.13),
+                color: accent == kInk ? kInk : accent.withValues(alpha: 0.13),
                 shape: BoxShape.circle,
               ),
               child: Icon(

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
 import '../api.dart';
+import '../i18n.dart';
 import '../models.dart';
 import '../platform.dart';
 import '../theme.dart';
@@ -34,11 +35,12 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
   Future<void> _share() async {
     setState(() => _sharing = true);
     try {
-      final boundary = _boundaryKey.currentContext!.findRenderObject()
-          as RenderRepaintBoundary;
+      final boundary =
+          _boundaryKey.currentContext!.findRenderObject()
+              as RenderRepaintBoundary;
       final image = await boundary.toImage(pixelRatio: 3);
       final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-      if (byteData == null) throw Exception('Receipt image nahi bani');
+      if (byteData == null) throw Exception(L.t('receiptImageFailed'));
       await Platform.sharePng(
         byteData.buffer.asUint8List(),
         'tableturn-bill-${widget.bill.shortId}.png',
@@ -70,11 +72,13 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
                     icon: Icons.arrow_back_rounded,
                     onTap: () => Navigator.pop(context),
                   ),
-                  const SizedBox(width: 14),
+                  SizedBox(width: 14),
                   Expanded(
                     child: TwoToneHeadline(
-                      black: bill.isPaid ? 'Payment successful, ' : 'Bill, ',
-                      grey: 'receipt',
+                      black: bill.isPaid
+                          ? L.t('paymentSuccessful')
+                          : L.t('billWord'),
+                      grey: L.t('receiptWord'),
                       size: 23,
                     ),
                   ),
@@ -139,10 +143,10 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
                         ),
                         const _DashedLine(),
                         if (items.isEmpty)
-                          const Padding(
+                          Padding(
                             padding: EdgeInsets.symmetric(vertical: 6),
                             child: Text(
-                              'Item details is device par available nahi hain.',
+                              L.t('receiptNoItems'),
                               textAlign: TextAlign.center,
                               style: TextStyle(color: kGreyText, fontSize: 12),
                             ),
@@ -175,16 +179,20 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
                             ),
                           ),
                         const _DashedLine(),
-                        _row('Subtotal', bill.subtotalPaise),
+                        _row(L.t('subtotal'), bill.subtotalPaise),
                         if (bill.cgstPaise > 0) _row('CGST', bill.cgstPaise),
                         if (bill.sgstPaise > 0) _row('SGST', bill.sgstPaise),
                         const _DashedLine(),
-                        _row('TOTAL', bill.totalPaise, bold: true),
+                        _row(
+                          L.t('total').toUpperCase(),
+                          bill.totalPaise,
+                          bold: true,
+                        ),
                         if (bill.isPaid && bill.paymentMethod != null)
                           Padding(
-                            padding: const EdgeInsets.only(top: 4),
+                            padding: EdgeInsets.only(top: 4),
                             child: Text(
-                              'Paid via ${bill.paymentMethod}',
+                              L.f('paidVia', {'method': bill.paymentMethod}),
                               style: const TextStyle(
                                 color: Color(0xFF16A34A),
                                 fontWeight: FontWeight.w800,
@@ -228,17 +236,13 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
                   PressScale(
                     child: FilledButton.icon(
                       onPressed: _sharing ? null : _share,
-                      icon: const Icon(Icons.share_rounded),
-                      label: Text(
-                        _sharing ? 'Share ho raha hai…' : 'Share bill',
-                      ),
+                      icon: Icon(Icons.share_rounded),
+                      label: Text(_sharing ? L.t('sharing') : L.t('shareBill')),
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Thermal printer (58/80mm) se direct print ke liye printer '
-                    'package/setup chahiye — abhi bill image share karke '
-                    'printer app se print kar sakte ho.',
+                  SizedBox(height: 8),
+                  Text(
+                    L.t('receiptPrintNote'),
                     textAlign: TextAlign.center,
                     style: TextStyle(color: kGreyText, fontSize: 11.5),
                   ),

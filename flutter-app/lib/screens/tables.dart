@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../i18n.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
@@ -16,6 +17,7 @@ class TablesScreen extends StatefulWidget {
 
 class _TablesScreenState extends State<TablesScreen> {
   List<DiningTable> _tables = [];
+  List<PaymentClaim> _claims = [];
   String? _error;
   bool _loading = true;
   Timer? _timer;
@@ -41,9 +43,16 @@ class _TablesScreenState extends State<TablesScreen> {
   Future<void> _load({bool silent = false}) async {
     try {
       final tables = await Api.instance.tables();
+      var claims = _claims;
+      if (['waiter', 'cashier', 'admin'].contains(Api.instance.staff?.role)) {
+        try {
+          claims = await Api.instance.paymentClaims();
+        } catch (_) {}
+      }
       if (!mounted) return;
       setState(() {
         _tables = tables;
+        _claims = claims;
         _error = null;
         _loading = false;
       });
@@ -56,27 +65,32 @@ class _TablesScreenState extends State<TablesScreen> {
     }
   }
 
+  bool _collectable(DiningTable t) {
+    if (!t.occupied) return false;
+    if (t.bill != null && !t.bill!.isPaid) return true;
+    final live = t.orders.where((o) => o.status != 'cancelled').toList();
+    return live.isNotEmpty && live.every((o) => o.status == 'served');
+  }
+
   Future<void> _addTable() async {
     final ctrl = TextEditingController();
     final label = await showDialog<String>(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('Nayi table add karo'),
+        title: Text(L.t('addTableTitle')),
         content: TextField(
           controller: ctrl,
           autofocus: true,
-          decoration: const InputDecoration(
-            hintText: 'Table label (jaise T9)',
-          ),
+          decoration: InputDecoration(hintText: L.t('tableLabelHint')),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
+            child: Text(L.t('cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, ctrl.text.trim()),
-            child: const Text('Add'),
+            child: Text(L.t('add')),
           ),
         ],
       ),
@@ -86,10 +100,7 @@ class _TablesScreenState extends State<TablesScreen> {
       await Api.instance.createTable(label);
       await _load();
       if (mounted) {
-        showSnack(
-          context,
-          'Table $label add ho gayi, QR tab me QR mil jayega.',
-        );
+        showSnack(context, L.f('tableAdded', {'label': label}));
       }
     } catch (e) {
       if (mounted) showSnack(context, e.toString(), error: true);
@@ -122,14 +133,16 @@ class _TablesScreenState extends State<TablesScreen> {
         child: CustomScrollView(
           slivers: [
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
+              padding: EdgeInsets.fromLTRB(18, 14, 18, 0),
               sliver: SliverList.list(
                 children: [
                   FadeSlideIn(
                     child: GreetingHeader(
-                      title: 'Tables',
-                      subtitle:
-                          '$occupied occupied  •  ${_tables.length - occupied} free',
+                      title: L.t('tables'),
+                      subtitle: L.f('occupiedFree', {
+                        'occ': occupied,
+                        'free': _tables.length - occupied,
+                      }),
                       actions: [
                         CircleIconButton(
                           icon: Icons.refresh_rounded,
@@ -139,14 +152,31 @@ class _TablesScreenState extends State<TablesScreen> {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 20),
-                  const FadeSlideIn(
+                  SizedBox(height: 20),
+                  FadeSlideIn(
                     index: 1,
                     child: TwoToneHeadline(
-                      black: 'Pick a table, ',
-                      grey: 'live status',
+                      black: L.t('pickTable'),
+                      grey: L.t('liveStatus'),
                     ),
                   ),
+                  const SizedBox(height: 14),
+                  FadeSlideIn(
+                    index: 2,
+                    child: OpenStatusBanner(
+                      onChanged: () => _load(silent: true),
+                    ),
+                  ),
+                  if (_claims.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    FadeSlideIn(
+                      index: 3,
+                      child: ClaimsCard(
+                        claims: _claims,
+                        onDone: () => _load(silent: true),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 18),
                 ],
               ),
@@ -158,7 +188,7 @@ class _TablesScreenState extends State<TablesScreen> {
                   crossAxisCount: 2,
                   mainAxisSpacing: 14,
                   crossAxisSpacing: 14,
-                  childAspectRatio: 0.78,
+                  childAspectRatio: 0.68,
                 ),
                 itemCount: _tables.length,
                 itemBuilder: (_, i) {
@@ -217,23 +247,17 @@ class _TablesScreenState extends State<TablesScreen> {
                               Row(
                                 children: [
                                   AnimatedContainer(
-                                    duration: const Duration(
-                                      milliseconds: 350,
-                                    ),
+                                    duration: const Duration(milliseconds: 350),
                                     curve: Curves.easeOutCubic,
                                     width: 52,
                                     height: 52,
                                     decoration: BoxDecoration(
-                                      color: t.occupied
-                                          ? kInk
-                                          : kCream,
+                                      color: t.occupied ? kInk : kCream,
                                       shape: BoxShape.circle,
                                     ),
                                     child: Icon(
                                       Icons.table_restaurant_rounded,
-                                      color: t.occupied
-                                          ? Colors.white
-                                          : kInk,
+                                      color: t.occupied ? Colors.white : kInk,
                                       size: 25,
                                     ),
                                   ),
@@ -263,9 +287,11 @@ class _TablesScreenState extends State<TablesScreen> {
                                               shape: BoxShape.circle,
                                             ),
                                           ),
-                                        const SizedBox(width: 5),
+                                        SizedBox(width: 5),
                                         Text(
-                                          t.occupied ? 'Occupied' : 'Free',
+                                          t.occupied
+                                              ? L.t('occupied')
+                                              : L.t('free'),
                                           style: TextStyle(
                                             color: statusColorT,
                                             fontWeight: FontWeight.w800,
@@ -277,27 +303,27 @@ class _TablesScreenState extends State<TablesScreen> {
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 13),
+                              SizedBox(height: 13),
                               Text(
-                                'Table ${t.label}',
+                                '${L.t('table')} ${t.label}',
                                 style: const TextStyle(
                                   fontSize: 19,
                                   fontWeight: FontWeight.w900,
                                   letterSpacing: -0.3,
                                 ),
                               ),
-                              const SizedBox(height: 3),
+                              SizedBox(height: 3),
                               if (t.occupied) ...[
                                 Text(
-                                  '${live.length} live order${live.length == 1 ? '' : 's'}',
-                                  style: const TextStyle(
+                                  L.f('liveOrdersCount', {'n': live.length}),
+                                  style: TextStyle(
                                     color: kGreyText,
                                     fontSize: 12.5,
                                   ),
                                 ),
                                 if (readyCount > 0)
                                   Text(
-                                    '$readyCount ready to serve',
+                                    L.f('readyCount', {'n': readyCount}),
                                     style: const TextStyle(
                                       color: Color(0xFF16A34A),
                                       fontWeight: FontWeight.w800,
@@ -305,8 +331,8 @@ class _TablesScreenState extends State<TablesScreen> {
                                     ),
                                   ),
                               ] else
-                                const Text(
-                                  'QR scan ka wait kar raha hai',
+                                Text(
+                                  L.t('waitingQr'),
                                   style: TextStyle(
                                     color: kGreyText,
                                     fontSize: 12.5,
@@ -321,11 +347,40 @@ class _TablesScreenState extends State<TablesScreen> {
                                     fontWeight: FontWeight.w900,
                                   ),
                                 ),
+                                if (_collectable(t) &&
+                                    [
+                                      'waiter',
+                                      'cashier',
+                                      'admin',
+                                    ].contains(Api.instance.staff?.role))
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 8),
+                                    child: FilledButton.icon(
+                                      style: FilledButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 10,
+                                        ),
+                                      ),
+                                      onPressed: () => Navigator.push(
+                                        context,
+                                        MaterialPageRoute<void>(
+                                          builder: (_) =>
+                                              TableDetailScreen(tableId: t.id),
+                                        ),
+                                      ).then((_) => _load(silent: true)),
+                                      icon: Icon(
+                                        Icons.payments_rounded,
+                                        size: 17,
+                                      ),
+                                      label: Text(L.t('collectPayment')),
+                                    ),
+                                  ),
                                 if (t.bill != null)
                                   Text(
                                     t.bill!.isPaid
-                                        ? 'Bill paid'
-                                        : 'Bill bana hai — payment baki',
+                                        ? L.t('billPaid')
+                                        : L.t('billPending'),
                                     style: TextStyle(
                                       color: t.bill!.isPaid
                                           ? const Color(0xFF16A34A)
@@ -401,7 +456,7 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     try {
       await Api.instance.createBill(sid);
       await _load();
-      if (mounted) showSnack(context, 'Bill ban gaya.');
+      if (mounted) showSnack(context, L.t('billMade'));
     } catch (e) {
       if (mounted) showSnack(context, e.toString(), error: true);
     } finally {
@@ -409,24 +464,43 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     }
   }
 
-  Future<void> _payCash() async {
+  Future<void> _pay(String method) async {
     final bill = _table?.bill;
     if (bill == null) return;
+    final utrCtrl = TextEditingController(text: bill.paymentUtr ?? '');
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('Cash payment confirm?'),
-        content: Text(
-          '${rupees(bill.totalPaise)} cash mil gaya? Bill paid mark ho jayega aur table free ho jayegi.',
+        title: Text(L.f('payConfirmTitle', {'method': method.toUpperCase()})),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              L.f('payConfirmBody', {
+                'amt': rupees(bill.totalPaise),
+                'method': method.toUpperCase(),
+              }),
+            ),
+            if (method == 'upi') ...[
+              SizedBox(height: 14),
+              TextField(
+                controller: utrCtrl,
+                keyboardType: TextInputType.number,
+                maxLength: 12,
+                decoration: InputDecoration(hintText: L.t('utrHint')),
+              ),
+            ],
+          ],
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Nahi'),
+            child: Text(L.t('no')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Ha, mil gaya'),
+            child: Text(L.t('yesReceived')),
           ),
         ],
       ),
@@ -436,13 +510,17 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     final ordersSnapshot = _table?.orders ?? const <Order>[];
     setState(() => _busy = true);
     try {
-      final paidBill = await Api.instance.payCash(bill.id);
+      final paidBill = await Api.instance.payBill(
+        bill.id,
+        method,
+        utr: method == 'upi' ? utrCtrl.text.trim() : null,
+      );
       await _load();
       if (mounted) {
         await showSuccessBox(
           context,
-          title: 'Payment ho gaya',
-          subtitle: 'Table free hai  •  ${rupees(bill.totalPaise)}',
+          title: L.t('paymentDone'),
+          subtitle: L.f('tableFreeAmt', {'amt': rupees(bill.totalPaise)}),
         );
       }
       if (mounted) {
@@ -464,6 +542,66 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
     }
   }
 
+  Future<void> _cancelOrder(Order o) async {
+    final reason = await showCancelReasonSheet(context);
+    if (reason == null) return;
+    setState(() => _busy = true);
+    try {
+      await Api.instance.setOrderStatus(
+        o.id,
+        'cancelled',
+        cancelReason: reason,
+      );
+      await _load();
+      if (mounted) showSnack(context, L.t('cancelDone'));
+    } catch (e) {
+      if (mounted) showSnack(context, e.toString(), error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _sessionAction(Future<void> Function() run, String done) async {
+    setState(() => _busy = true);
+    try {
+      await run();
+      await _load();
+      if (mounted) showSnack(context, done);
+    } catch (e) {
+      if (mounted) showSnack(context, e.toString(), error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _closeKick() async {
+    final sid = _table?.sessionId;
+    if (sid == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text(L.t('closeKickTitle')),
+        content: Text(L.t('closeKickBody')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(L.t('no')),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Color(0xFFDC2626)),
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(L.t('closeKick')),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await _sessionAction(
+      () => Api.instance.closeSession(sid),
+      L.t('closeKickDone'),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = _table;
@@ -479,11 +617,15 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                     icon: Icons.arrow_back_rounded,
                     onTap: () => Navigator.pop(context),
                   ),
-                  const SizedBox(width: 14),
+                  SizedBox(width: 14),
                   Expanded(
                     child: TwoToneHeadline(
-                      black: t == null ? 'Table, ' : 'Table ${t.label}, ',
-                      grey: t != null && t.occupied ? 'live hai' : 'free hai',
+                      black: t == null
+                          ? '${L.t('table')}, '
+                          : '${L.t('table')} ${t.label}, ',
+                      grey: t != null && t.occupied
+                          ? L.t('tableLive')
+                          : L.t('tableFree'),
                       size: 23,
                     ),
                   ),
@@ -508,22 +650,39 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                       child: ListView(
                         padding: const EdgeInsets.fromLTRB(18, 14, 18, 28),
                         children: [
-                          if (!t.occupied)
-                            const Card(
+                          if (!t.occupied) ...[
+                            Card(
                               child: Padding(
                                 padding: EdgeInsets.all(8),
                                 child: EmptyState(
                                   icon: Icons.table_restaurant_rounded,
-                                  title: 'Table free hai',
-                                  subtitle:
-                                      'Guest table ka QR scan karke order karega to session yahan khul jayega.',
+                                  title: L.t('tableFreeTitle'),
+                                  subtitle: L.t('tableFreeSub'),
                                 ),
                               ),
-                            )
-                          else ...[
-                            const TwoToneHeadline(
-                              black: 'Orders, ',
-                              grey: 'is table ke',
+                            ),
+                            if ([
+                              'waiter',
+                              'cashier',
+                              'admin',
+                            ].contains(Api.instance.staff?.role)) ...[
+                              const SizedBox(height: 14),
+                              FilledButton.icon(
+                                onPressed: _busy
+                                    ? null
+                                    : () => _sessionAction(() async {
+                                        await Api.instance.openSession(t.id);
+                                      }, L.t('openTable')),
+                                icon: Icon(Icons.lock_open_rounded),
+                                label: Text(L.t('openTable')),
+                              ),
+                            ],
+                          ] else ...[
+                            _antiMischiefCard(t),
+                            SizedBox(height: 18),
+                            TwoToneHeadline(
+                              black: L.t('ordersOfTable'),
+                              grey: L.t('ofThisTable'),
                               size: 20,
                             ),
                             const SizedBox(height: 12),
@@ -596,6 +755,41 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                                                   ),
                                                 ),
                                               ),
+                                              if ([
+                                                    'placed',
+                                                    'accepted',
+                                                  ].contains(e.value.status) &&
+                                                  [
+                                                    'waiter',
+                                                    'cashier',
+                                                    'admin',
+                                                  ].contains(
+                                                    Api.instance.staff?.role,
+                                                  ))
+                                                Align(
+                                                  alignment:
+                                                      Alignment.centerRight,
+                                                  child: TextButton.icon(
+                                                    onPressed: _busy
+                                                        ? null
+                                                        : () => _cancelOrder(
+                                                            e.value,
+                                                          ),
+                                                    icon: Icon(
+                                                      Icons.cancel_outlined,
+                                                      size: 17,
+                                                      color: Color(0xFFDC2626),
+                                                    ),
+                                                    label: Text(
+                                                      L.t('cancel'),
+                                                      style: const TextStyle(
+                                                        color: Color(
+                                                          0xFFDC2626,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
                                             ],
                                           ),
                                         ),
@@ -607,11 +801,11 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                             if (t.bill == null) ...[
                               Card(
                                 child: Padding(
-                                  padding: const EdgeInsets.all(17),
+                                  padding: EdgeInsets.all(17),
                                   child: Row(
                                     children: [
-                                      const Text(
-                                        'Running total',
+                                      Text(
+                                        L.t('runningTotal'),
                                         style: TextStyle(
                                           fontWeight: FontWeight.w700,
                                         ),
@@ -629,16 +823,16 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                                 ),
                               ),
                               const SizedBox(height: 14),
-                              if (Api.instance.staff?.canBill ?? false)
+                              if ([
+                                'waiter',
+                                'cashier',
+                                'admin',
+                              ].contains(Api.instance.staff?.role))
                                 PressScale(
                                   child: FilledButton.icon(
                                     onPressed: _busy ? null : _makeBill,
-                                    icon: const Icon(
-                                      Icons.receipt_long_rounded,
-                                    ),
-                                    label: const Text(
-                                      'GST bill banao (sab served hone par)',
-                                    ),
+                                    icon: Icon(Icons.receipt_long_rounded),
+                                    label: Text(L.t('makeBill')),
                                   ),
                                 ),
                             ] else
@@ -648,6 +842,97 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                       ),
                     ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _antiMischiefCard(DiningTable t) {
+    final s = t.session ?? const <String, dynamic>{};
+    final pin = s['pin'] as String?;
+    final devices = (s['deviceCount'] as num?)?.toInt() ?? 0;
+    final pending = (s['pendingDeviceCount'] as num?)?.toInt() ?? 0;
+    final canAct = [
+      'waiter',
+      'cashier',
+      'admin',
+    ].contains(Api.instance.staff?.role);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(17),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.shield_outlined, color: kInk),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    '${L.f('devicesJoined', {'n': devices})}'
+                    '${pending > 0 ? '  •  ${L.f('pendingDevices', {'n': pending})}' : ''}',
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
+                if (Api.instance.pinModeEnabled && pin != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: kInk,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '${L.t('tablePin')}: $pin',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 1,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            if (canAct && t.sessionId != null) ...[
+              const SizedBox(height: 13),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  FilledButton.icon(
+                    onPressed: _busy
+                        ? null
+                        : () => _sessionAction(
+                            () => Api.instance.allowDevice(t.sessionId!),
+                            L.t('allowDeviceDone'),
+                          ),
+                    icon: Icon(Icons.phone_android_rounded, size: 18),
+                    label: Text(L.t('allowDevice')),
+                  ),
+                  if (Api.instance.pinModeEnabled)
+                    OutlinedButton.icon(
+                      onPressed: _busy
+                          ? null
+                          : () => _sessionAction(() async {
+                              await Api.instance.regeneratePin(t.sessionId!);
+                            }, L.t('regenPin')),
+                      icon: Icon(Icons.pin_rounded, size: 18),
+                      label: Text(L.t('regenPin')),
+                    ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Color(0xFFDC2626),
+                    ),
+                    onPressed: _busy ? null : _closeKick,
+                    icon: Icon(Icons.block_rounded, size: 18),
+                    label: Text(L.t('closeKick')),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),
@@ -704,48 +989,68 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                       size: 21,
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  const Text(
-                    'GST Bill',
+                  SizedBox(width: 12),
+                  Text(
+                    L.t('gstBill'),
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
                   ),
-                  const Spacer(),
+                  Spacer(),
                   StatusChip(status: bill.isPaid ? 'paid' : 'billed'),
                 ],
               ),
-              const Divider(height: 28),
-              row('Subtotal', bill.subtotalPaise),
+              Divider(height: 28),
+              row(L.t('subtotal'), bill.subtotalPaise),
               if (bill.cgstPaise > 0) row('CGST', bill.cgstPaise),
               if (bill.sgstPaise > 0) row('SGST', bill.sgstPaise),
-              const Divider(height: 24),
-              row('Total', bill.totalPaise, bold: true),
+              Divider(height: 24),
+              row(L.t('total'), bill.totalPaise, bold: true),
               if (bill.isPaid)
                 Padding(
-                  padding: const EdgeInsets.only(top: 8),
+                  padding: EdgeInsets.only(top: 8),
                   child: Text(
-                    'Paid via ${bill.paymentMethod ?? ''}',
+                    L.f('paidVia', {'method': bill.paymentMethod ?? ''}),
                     style: const TextStyle(
                       color: Color(0xFF16A34A),
                       fontWeight: FontWeight.w800,
                     ),
                   ),
                 )
-              else if (Api.instance.staff?.canBill ?? false) ...[
-                const SizedBox(height: 14),
-                PressScale(
-                  child: FilledButton.icon(
-                    onPressed: _busy ? null : _payCash,
-                    icon: const Icon(Icons.payments_rounded),
-                    label: Text(
-                      'Cash mila — ${rupees(bill.totalPaise)} paid mark karo',
+              else if ([
+                'waiter',
+                'cashier',
+                'admin',
+              ].contains(Api.instance.staff?.role)) ...[
+                SizedBox(height: 14),
+                if (bill.paymentClaimStatus == 'pending')
+                  Padding(
+                    padding: EdgeInsets.only(bottom: 10),
+                    child: Text(
+                      '${L.t('claimsTitle')}: ${rupees(bill.totalPaise)}'
+                      '${bill.paymentUtr != null ? '  •  UTR ${bill.paymentUtr}' : ''}',
+                      style: const TextStyle(
+                        color: Color(0xFFB45309),
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 9),
-                const Text(
-                  'Online payment guest apne phone se QR page par kar sakta hai (Razorpay configured ho to).',
-                  style: TextStyle(color: kGreyText, fontSize: 12),
-                  textAlign: TextAlign.center,
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    for (final (method, labelKey, icon) in [
+                      ('upi', 'payUpi', Icons.qr_code_2_rounded),
+                      ('cash', 'payCash', Icons.payments_rounded),
+                      ('card', 'payCard', Icons.credit_card_rounded),
+                    ])
+                      if (Api.instance.paymentMethods[method] ?? false)
+                        FilledButton.icon(
+                          onPressed: _busy ? null : () => _pay(method),
+                          icon: Icon(icon, size: 18),
+                          label: Text(
+                            '${L.t(labelKey)} — ${rupees(bill.totalPaise)}',
+                          ),
+                        ),
+                  ],
                 ),
               ],
               const SizedBox(height: 14),
@@ -756,12 +1061,12 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
                     builder: (_) => ReceiptScreen(
                       bill: bill,
                       tableLabel: _table?.label ?? '',
-                      orders: _table?.orders ?? const [],
+                      orders: _table?.orders ?? [],
                     ),
                   ),
                 ),
-                icon: const Icon(Icons.receipt_long_rounded),
-                label: const Text('Receipt dekho / Share karo'),
+                icon: Icon(Icons.receipt_long_rounded),
+                label: Text(L.t('receiptViewShare')),
               ),
             ],
           ),
@@ -769,4 +1074,155 @@ class _TableDetailScreenState extends State<TableDetailScreen> {
       ),
     );
   }
+}
+
+/// Pending payment claims: confirm (pay by claimed method) or reject
+/// with reason (not_received / wrong_amount), same as web.
+class ClaimsCard extends StatefulWidget {
+  final List<PaymentClaim> claims;
+  final VoidCallback onDone;
+  const ClaimsCard({super.key, required this.claims, required this.onDone});
+  @override
+  State<ClaimsCard> createState() => _ClaimsCardState();
+}
+
+class _ClaimsCardState extends State<ClaimsCard> {
+  final Set<String> _busy = {};
+
+  Future<void> _confirm(PaymentClaim c) async {
+    setState(() => _busy.add(c.billId));
+    try {
+      await Api.instance.payBill(c.billId, c.method, utr: c.utr);
+      if (mounted) showSnack(context, L.t('claimConfirmed'));
+      widget.onDone();
+    } catch (e) {
+      if (mounted) showSnack(context, e.toString(), error: true);
+    } finally {
+      if (mounted) setState(() => _busy.remove(c.billId));
+    }
+  }
+
+  Future<void> _reject(PaymentClaim c) async {
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text(L.t('rejectTitle')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            OutlinedButton(
+              onPressed: () => Navigator.pop(context, 'not_received'),
+              child: Text(L.t('rejectNotReceived')),
+            ),
+            SizedBox(height: 10),
+            OutlinedButton(
+              onPressed: () => Navigator.pop(context, 'wrong_amount'),
+              child: Text(L.t('rejectWrongAmount')),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(L.t('back')),
+          ),
+        ],
+      ),
+    );
+    if (reason == null) return;
+    setState(() => _busy.add(c.billId));
+    try {
+      await Api.instance.rejectClaim(c.billId, reason);
+      if (mounted) showSnack(context, L.t('claimRejected'));
+      widget.onDone();
+    } catch (e) {
+      if (mounted) showSnack(context, e.toString(), error: true);
+    } finally {
+      if (mounted) setState(() => _busy.remove(c.billId));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Card(
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(24),
+      side: const BorderSide(color: Color(0xFFF3D9A4), width: 1.4),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.all(17),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.verified_outlined, color: Color(0xFFB45309)),
+              SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      L.t('claimsTitle'),
+                      style: TextStyle(fontWeight: FontWeight.w900),
+                    ),
+                    Text(
+                      L.t('claimsSub'),
+                      style: const TextStyle(color: kGreyText, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          for (final c in widget.claims)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${L.t('table')} ${c.tableLabel}  •  ${rupees(c.amountPaise)}  •  ${c.method.toUpperCase()}',
+                          style: TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                        Text(
+                          [
+                            if (c.utr != null) 'UTR ${c.utr}',
+                            if (c.claimedAt != null)
+                              L.f('claimedAt', {'when': timeAgo(c.claimedAt!)}),
+                          ].join('  •  '),
+                          style: const TextStyle(
+                            color: kGreyText,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _busy.contains(c.billId)
+                        ? null
+                        : () => _reject(c),
+                    child: Text(
+                      L.t('claimReject'),
+                      style: TextStyle(color: Color(0xFFDC2626)),
+                    ),
+                  ),
+                  FilledButton(
+                    onPressed: _busy.contains(c.billId)
+                        ? null
+                        : () => _confirm(c),
+                    child: Text(L.t('claimConfirm')),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    ),
+  );
 }

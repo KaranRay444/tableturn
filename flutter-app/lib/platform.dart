@@ -22,6 +22,12 @@ class Platform {
         'text': text,
       });
 
+  /// Pick a photo from gallery; native side downscales to max 1600px and
+  /// JPEG-compresses (HD but inside the server's ~520KB data:image cap).
+  /// Returns a data:image/jpeg;base64 URL, or null if cancelled.
+  static Future<String?> pickImageDataUrl() =>
+      _ch.invokeMethod<String>('pickImage');
+
   /// Print / save a PDF sheet of QR cards. Each card: {label, png bytes}.
   static Future<void> printQrSheet(
     String restaurant,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../i18n.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 
@@ -20,7 +21,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _login() async {
     if (_email.text.trim().isEmpty || _password.text.isEmpty) {
-      setState(() => _error = 'Email aur password dono bharo.');
+      setState(() => _error = L.t('loginBoth'));
       return;
     }
     setState(() {
@@ -48,21 +49,21 @@ class _LoginScreenState extends State<LoginScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const FadeSlideIn(child: LogoMark(size: 72)),
-                const SizedBox(height: 22),
-                const FadeSlideIn(
+                FadeSlideIn(child: LogoMark(size: 72)),
+                SizedBox(height: 22),
+                FadeSlideIn(
                   index: 1,
                   child: TwoToneHeadline(
-                    black: 'Good food, ',
-                    grey: 'made fresh',
+                    black: L.t('goodFood'),
+                    grey: L.t('madeFresh'),
                     size: 32,
                   ),
                 ),
-                const SizedBox(height: 8),
-                const FadeSlideIn(
+                SizedBox(height: 8),
+                FadeSlideIn(
                   index: 2,
                   child: Text(
-                    'Restaurant staff app — kitchen, tables, billing',
+                    L.t('staffAppSub'),
                     style: TextStyle(color: kGreyText, fontSize: 14),
                   ),
                 ),
@@ -75,39 +76,39 @@ class _LoginScreenState extends State<LoginScreen> {
                       side: const BorderSide(color: kCardBorder),
                     ),
                     child: Padding(
-                      padding: const EdgeInsets.all(22),
+                      padding: EdgeInsets.all(22),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          const Text(
-                            'Staff login',
+                          Text(
+                            L.t('staffLogin'),
                             style: TextStyle(
                               fontSize: 20,
                               fontWeight: FontWeight.w800,
                               letterSpacing: -0.3,
                             ),
                           ),
-                          const SizedBox(height: 4),
-                          const Text(
-                            'Apne restaurant ka email aur password daalo.',
+                          SizedBox(height: 4),
+                          Text(
+                            L.t('loginSub'),
                             style: TextStyle(color: kGreyText, fontSize: 13),
                           ),
-                          const SizedBox(height: 20),
+                          SizedBox(height: 20),
                           TextField(
                             controller: _email,
                             keyboardType: TextInputType.emailAddress,
-                            decoration: const InputDecoration(
-                              hintText: 'Email',
+                            decoration: InputDecoration(
+                              hintText: L.t('email'),
                               prefixIcon: Icon(Icons.mail_outline_rounded),
                             ),
                           ),
-                          const SizedBox(height: 12),
+                          SizedBox(height: 12),
                           TextField(
                             controller: _password,
                             obscureText: !_showPass,
                             onSubmitted: (_) => _login(),
                             decoration: InputDecoration(
-                              hintText: 'Password',
+                              hintText: L.t('password'),
                               prefixIcon: const Icon(
                                 Icons.lock_outline_rounded,
                               ),
@@ -164,8 +165,8 @@ class _LoginScreenState extends State<LoginScreen> {
                                           strokeWidth: 2.5,
                                         ),
                                       )
-                                    : const Text(
-                                        'Login karo',
+                                    : Text(
+                                        L.t('loginBtn'),
                                         key: ValueKey('login'),
                                       ),
                               ),
@@ -177,6 +178,8 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                 ),
                 const SizedBox(height: 18),
+                const LanguageSelector(),
+                const SizedBox(height: 14),
                 Center(
                   child: Text(
                     Api.instance.baseUrl,

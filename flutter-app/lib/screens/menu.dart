@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../i18n.dart';
 import '../models.dart';
+import '../platform.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
 
@@ -89,8 +91,8 @@ class _MenuScreenState extends State<MenuScreen> {
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) {
-          final pricePaise =
-              ((double.tryParse(price.text.trim()) ?? 0) * 100).round();
+          final pricePaise = ((double.tryParse(price.text.trim()) ?? 0) * 100)
+              .round();
           return Padding(
             padding: EdgeInsets.fromLTRB(
               22,
@@ -129,33 +131,48 @@ class _MenuScreenState extends State<MenuScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  SizedBox(height: 16),
                   TwoToneHeadline(
-                    black: item == null ? 'Pick your plate, ' : 'Item edit, ',
-                    grey: item == null ? 'naya item' : 'details badlo',
+                    black: item == null ? L.t('pickPlate') : L.t('editItem'),
+                    grey: item == null ? L.t('newItem') : L.t('changeDetails'),
                     size: 22,
                   ),
-                  const SizedBox(height: 18),
+                  SizedBox(height: 18),
                   TextField(
                     controller: name,
                     onChanged: (_) => setSheet(() {}),
-                    decoration: const InputDecoration(hintText: 'Item name'),
+                    decoration: InputDecoration(hintText: L.t('itemName')),
                   ),
-                  const SizedBox(height: 12),
+                  SizedBox(height: 12),
                   TextField(
                     controller: desc,
-                    decoration: const InputDecoration(
-                      hintText: 'Description (optional)',
-                    ),
+                    decoration: InputDecoration(hintText: L.t('descOptional')),
                   ),
-                  const SizedBox(height: 12),
+                  SizedBox(height: 12),
                   TextField(
-                    controller: photoUrl,
+                    controller: photoUrl.text.startsWith('data:image')
+                        ? TextEditingController(text: L.t('photoUploaded'))
+                        : photoUrl,
                     onChanged: (_) => setSheet(() {}),
                     keyboardType: TextInputType.url,
-                    decoration: const InputDecoration(
-                      hintText: 'Photo URL (optional, https://…)',
+                    decoration: InputDecoration(
+                      hintText: L.t('photoUrl'),
                       prefixIcon: Icon(Icons.photo_outlined, color: kGreyText),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final dataUrl = await Platform.pickImageDataUrl();
+                      if (dataUrl != null && dataUrl.isNotEmpty) {
+                        setSheet(() => photoUrl.text = dataUrl);
+                      }
+                    },
+                    icon: Icon(Icons.photo_library_outlined),
+                    label: Text(
+                      photoUrl.text.startsWith('data:image')
+                          ? L.t('photoUploaded')
+                          : L.t('uploadPhoto'),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -166,27 +183,27 @@ class _MenuScreenState extends State<MenuScreen> {
                           controller: price,
                           keyboardType: TextInputType.number,
                           onChanged: (_) => setSheet(() {}),
-                          decoration: const InputDecoration(
-                            hintText: 'Price',
+                          decoration: InputDecoration(
+                            hintText: L.t('price'),
                             prefixText: '₹ ',
                           ),
                         ),
                       ),
-                      const SizedBox(width: 12),
+                      SizedBox(width: 12),
                       Expanded(
                         child: TextField(
                           controller: category,
-                          decoration: const InputDecoration(
-                            hintText: 'Category',
+                          decoration: InputDecoration(
+                            hintText: L.t('category'),
                           ),
                         ),
                       ),
                     ],
                   ),
                   if (categories.isNotEmpty) ...[
-                    const SizedBox(height: 14),
-                    const Text(
-                      'Category chuno',
+                    SizedBox(height: 14),
+                    Text(
+                      L.t('chooseCategory'),
                       style: TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 13,
@@ -224,21 +241,21 @@ class _MenuScreenState extends State<MenuScreen> {
                       }).toList(),
                     ),
                   ],
-                  const SizedBox(height: 16),
+                  SizedBox(height: 16),
                   Row(
                     children: [
                       Expanded(
                         child: _vegChip(
-                          label: 'Veg',
+                          label: L.t('veg'),
                           isVeg: true,
                           selected: isVeg,
                           onTap: () => setSheet(() => isVeg = true),
                         ),
                       ),
-                      const SizedBox(width: 10),
+                      SizedBox(width: 10),
                       Expanded(
                         child: _vegChip(
-                          label: 'Non-veg',
+                          label: L.t('nonVeg'),
                           isVeg: false,
                           selected: !isVeg,
                           onTap: () => setSheet(() => isVeg = false),
@@ -246,14 +263,14 @@ class _MenuScreenState extends State<MenuScreen> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 20),
+                  SizedBox(height: 20),
                   PressScale(
                     child: FilledButton(
                       onPressed: () => Navigator.pop(ctx, true),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Text(item == null ? 'Add karo' : 'Save karo'),
+                          Text(item == null ? L.t('addItemBtn') : L.t('save')),
                           const SizedBox(width: 10),
                           AnimatedSwitcher(
                             duration: const Duration(milliseconds: 250),
@@ -283,7 +300,7 @@ class _MenuScreenState extends State<MenuScreen> {
         .round();
     if (name.text.trim().isEmpty || pricePaise <= 0) {
       if (mounted) {
-        showSnack(context, 'Name aur sahi price bharo.', error: true);
+        showSnack(context, L.t('namePriceError'), error: true);
       }
       return;
     }
@@ -305,7 +322,7 @@ class _MenuScreenState extends State<MenuScreen> {
       if (mounted) {
         await showSuccessBox(
           context,
-          title: 'Added to your menu',
+          title: item == null ? L.t('addedToMenu') : L.t('savedMenu'),
           subtitle: '${name.text.trim()}  •  ${rupees(pricePaise)}',
         );
       }
@@ -383,13 +400,16 @@ class _MenuScreenState extends State<MenuScreen> {
         child: CustomScrollView(
           slivers: [
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
+              padding: EdgeInsets.fromLTRB(18, 14, 18, 0),
               sliver: SliverList.list(
                 children: [
                   FadeSlideIn(
                     child: GreetingHeader(
-                      title: 'Menu',
-                      subtitle: '${_items.length} items  •  ${categories.length} categories',
+                      title: L.t('menu'),
+                      subtitle: L.f('itemsCats', {
+                        'n': _items.length,
+                        'c': categories.length,
+                      }),
                       actions: [
                         CircleIconButton(
                           icon: Icons.refresh_rounded,
@@ -399,12 +419,12 @@ class _MenuScreenState extends State<MenuScreen> {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 20),
-                  const FadeSlideIn(
+                  SizedBox(height: 20),
+                  FadeSlideIn(
                     index: 1,
                     child: TwoToneHeadline(
-                      black: 'Good food, ',
-                      grey: 'made fresh',
+                      black: L.t('goodFood'),
+                      grey: L.t('madeFresh'),
                     ),
                   ),
                   const SizedBox(height: 18),
@@ -421,8 +441,8 @@ class _MenuScreenState extends State<MenuScreen> {
                             ),
                             child: TextField(
                               onChanged: (v) => setState(() => _query = v),
-                              decoration: const InputDecoration(
-                                hintText: 'Search the menu…',
+                              decoration: InputDecoration(
+                                hintText: L.t('searchMenu'),
                                 prefixIcon: Icon(
                                   Icons.search_rounded,
                                   color: kGreyText,
@@ -435,9 +455,8 @@ class _MenuScreenState extends State<MenuScreen> {
                         const SizedBox(width: 12),
                         // Black circular filter button (reel signature).
                         PressScale(
-                          onTap: () => setState(
-                            () => _onlyAvailable = !_onlyAvailable,
-                          ),
+                          onTap: () =>
+                              setState(() => _onlyAvailable = !_onlyAvailable),
                           child: AnimatedContainer(
                             duration: const Duration(milliseconds: 300),
                             curve: Curves.easeOutCubic,
@@ -462,10 +481,10 @@ class _MenuScreenState extends State<MenuScreen> {
                     ),
                   ),
                   if (_onlyAvailable)
-                    const Padding(
+                    Padding(
                       padding: EdgeInsets.only(top: 9, left: 6),
                       child: Text(
-                        'Sirf available items dikh rahe hain',
+                        L.t('onlyAvailable'),
                         style: TextStyle(
                           color: Color(0xFF16A34A),
                           fontSize: 12,
@@ -482,7 +501,7 @@ class _MenuScreenState extends State<MenuScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           _categoryTile(
-                            label: 'All',
+                            label: L.t('all'),
                             icon: Icons.grid_view_rounded,
                             selected: _category == null,
                             onTap: () => setState(() => _category = null),
@@ -504,13 +523,13 @@ class _MenuScreenState extends State<MenuScreen> {
               ),
             ),
             if (filtered.isEmpty)
-              const SliverToBoxAdapter(
+              SliverToBoxAdapter(
                 child: Padding(
                   padding: EdgeInsets.only(top: 50),
                   child: EmptyState(
                     icon: Icons.restaurant_menu_rounded,
-                    title: 'Koi item nahi mila',
-                    subtitle: 'Search ya category badal ke dekho.',
+                    title: L.t('noItemFound'),
+                    subtitle: L.t('noItemSub'),
                   ),
                 ),
               )
@@ -518,13 +537,12 @@ class _MenuScreenState extends State<MenuScreen> {
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(18, 0, 18, 100),
                 sliver: SliverGrid.builder(
-                  gridDelegate:
-                      const SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 2,
-                        mainAxisSpacing: 14,
-                        crossAxisSpacing: 14,
-                        childAspectRatio: 0.68,
-                      ),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 2,
+                    mainAxisSpacing: 14,
+                    crossAxisSpacing: 14,
+                    childAspectRatio: 0.68,
+                  ),
                   itemCount: filtered.length,
                   itemBuilder: (_, i) => FadeSlideIn(
                     index: i % 8,
@@ -635,10 +653,7 @@ class _MenuScreenState extends State<MenuScreen> {
                       '${item.category}${item.prepMinutes != null ? '  •  ${item.prepMinutes} min' : ''}${(item.spiceLevel ?? 0) > 0 ? '  •  ${'🌶' * item.spiceLevel!}' : ''}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: kGreyText,
-                        fontSize: 11.5,
-                      ),
+                      style: const TextStyle(color: kGreyText, fontSize: 11.5),
                     ),
                   ),
                 ],
@@ -684,14 +699,10 @@ class _MenuScreenState extends State<MenuScreen> {
               if (isAdmin)
                 Row(
                   children: [
-                    Icon(
-                      Icons.edit_outlined,
-                      size: 15,
-                      color: kGreyText,
-                    ),
-                    const SizedBox(width: 4),
+                    Icon(Icons.edit_outlined, size: 15, color: kGreyText),
+                    SizedBox(width: 4),
                     Text(
-                      item.isAvailable ? 'Available' : 'Band hai',
+                      item.isAvailable ? L.t('available') : L.t('unavailable'),
                       style: TextStyle(
                         color: item.isAvailable
                             ? const Color(0xFF16A34A)
@@ -717,14 +728,12 @@ class _MenuScreenState extends State<MenuScreen> {
                     vertical: 5,
                   ),
                   decoration: BoxDecoration(
-                    color: (item.isAvailable
-                            ? const Color(0xFF16A34A)
-                            : Colors.grey)
+                    color: (item.isAvailable ? Color(0xFF16A34A) : Colors.grey)
                         .withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Text(
-                    item.isAvailable ? 'Available' : 'Band hai',
+                    item.isAvailable ? L.t('available') : L.t('unavailable'),
                     style: TextStyle(
                       color: item.isAvailable
                           ? const Color(0xFF16A34A)

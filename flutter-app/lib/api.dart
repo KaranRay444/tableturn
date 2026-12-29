@@ -8,6 +8,7 @@ import 'platform.dart';
 
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
+import 'i18n.dart';
 import 'models.dart';
 
 class ApiException implements Exception {
@@ -27,6 +28,12 @@ class Api {
   String? token;
   Staff? staff;
   String restaurantName = 'Restaurant';
+  // Live restaurant state, refreshed by tables() (Batch A fields).
+  bool pinModeEnabled = false;
+  bool isOpen = true;
+  String? openingHoursNote;
+  Map<String, bool> paymentMethods = {'upi': false, 'cash': true, 'card': true};
+  Map<String, dynamic>? subscription;
   final ValueNotifier<bool> online = ValueNotifier(true);
   final ValueNotifier<int> liveTick = ValueNotifier(0);
   io.Socket? _socket;
@@ -75,19 +82,17 @@ class Api {
         'PATCH' =>
           await http
               .patch(uri, headers: headers, body: payload)
-              .timeout(const Duration(seconds: 45)),
+              .timeout(Duration(seconds: 45)),
         _ => throw ApiException('Bad method'),
       };
       online.value = true;
     } on TimeoutException {
       online.value = false;
-      throw ApiException(
-        'Server slow hai — Render free server jag raha hoga, 30 sec me dobara try karo.',
-      );
+      throw ApiException(L.t('errSlow'));
     } catch (e) {
       if (e is ApiException) rethrow;
       online.value = false;
-      throw ApiException('Network nahi mil raha. Internet check karo.');
+      throw ApiException(L.t('errNetwork'));
     }
     dynamic data;
     try {
@@ -102,7 +107,7 @@ class Api {
     }
     if (res.statusCode == 401 && auth) {
       await logout(notify: false);
-      throw ApiException('Session expire ho gaya, dobara login karo.', 401);
+      throw ApiException(L.t('errSession'), 401);
     }
     throw ApiException(msg, res.statusCode);
   }
@@ -150,6 +155,16 @@ class Api {
       'bill:paid',
       'session:opened',
       'session:closed',
+      'payment:claimed',
+      'payment:claim-rejected',
+      'payment:auto-confirmed',
+      'payment:sms-evidence',
+      'payment:updated',
+      'bill:requested',
+      'device:join-request',
+      'waiter:called',
+      'restaurant:status',
+      'device:approved',
     ]) {
       _socket!.on(ev, (_) => liveTick.value++);
     }
@@ -160,6 +175,17 @@ class Api {
   Future<List<DiningTable>> tables() async {
     final data = await _req('GET', '/staff/tables');
     restaurantName = (data['restaurantName'] as String?) ?? restaurantName;
+    pinModeEnabled = data['pinModeEnabled'] as bool? ?? pinModeEnabled;
+    isOpen = data['isOpen'] as bool? ?? isOpen;
+    openingHoursNote = data['openingHoursNote'] as String?;
+    final pm = data['paymentMethods'];
+    if (pm is Map) {
+      paymentMethods = {
+        'upi': pm['upi'] == true,
+        'cash': pm['cash'] != false,
+        'card': pm['card'] != false,
+      };
+    }
     await Platform.storageSet('restaurantName', restaurantName);
     return ((data['tables'] as List?) ?? [])
         .map((e) => DiningTable.fromJson(e as Map<String, dynamic>))
@@ -196,11 +222,18 @@ class Api {
         .toList();
   }
 
-  Future<Order> setOrderStatus(String orderId, String status) async {
+  Future<Order> setOrderStatus(
+    String orderId,
+    String status, {
+    String? cancelReason,
+  }) async {
     final data = await _req(
       'PATCH',
       '/staff/orders/$orderId/status',
-      body: {'status': status},
+      body: {
+        'status': status,
+        if (cancelReason != null) 'cancelReason': cancelReason,
+      },
     );
     liveTick.value++;
     return Order.fromJson(data['order'] as Map<String, dynamic>);
@@ -246,6 +279,111 @@ class Api {
     final data = await _req('POST', '/staff/bills/$billId/pay-cash', body: {});
     liveTick.value++;
     return Bill.fromJson(data['bill'] as Map<String, dynamic>);
+  }
+
+  /// Confirm payment received by method (upi/cash/card). UTR optional.
+  Future<Bill> payBill(String billId, String method, {String? utr}) async {
+    final data = await _req(
+      'POST',
+      '/staff/bills/$billId/pay',
+      body: {'method': method, if (utr != null && utr.isNotEmpty) 'utr': utr},
+    );
+    liveTick.value++;
+    return Bill.fromJson(data['bill'] as Map<String, dynamic>);
+  }
+
+  Future<List<PaymentClaim>> paymentClaims() async {
+    final data = await _req('GET', '/staff/payment-claims');
+    return ((data['claims'] as List?) ?? [])
+        .map((e) => PaymentClaim.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<void> rejectClaim(String billId, String reason) async {
+    await _req(
+      'POST',
+      '/staff/bills/$billId/payment-claim/reject',
+      body: {'reason': reason},
+    );
+    liveTick.value++;
+  }
+
+  /// Full receipt (bill + orders) for re-print/share any time.
+  Future<({Bill bill, List<Order> orders, String tableLabel})> receipt(
+    String billId,
+  ) async {
+    final data = await _req('GET', '/staff/bills/$billId/receipt');
+    final r = data['receipt'] as Map<String, dynamic>? ?? {};
+    return (
+      bill: Bill.fromJson(data['bill'] as Map<String, dynamic>),
+      orders: ((r['orders'] as List?) ?? [])
+          .map((e) => Order.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      tableLabel: r['tableLabel'] as String? ?? '',
+    );
+  }
+
+  // --- Anti-mischief ---
+  Future<Map<String, dynamic>> openSession(String tableId) async {
+    final data = await _req(
+      'POST',
+      '/staff/tables/$tableId/open-session',
+      body: {},
+    );
+    liveTick.value++;
+    return data['session'] as Map<String, dynamic>;
+  }
+
+  Future<void> allowDevice(String sessionId) async {
+    await _req('POST', '/staff/sessions/$sessionId/allow-device', body: {});
+    liveTick.value++;
+  }
+
+  Future<String?> regeneratePin(String sessionId) async {
+    final data = await _req(
+      'POST',
+      '/staff/sessions/$sessionId/regenerate-pin',
+      body: {},
+    );
+    liveTick.value++;
+    return (data['session'] as Map<String, dynamic>?)?['pin'] as String?;
+  }
+
+  Future<void> closeSession(String sessionId) async {
+    await _req('POST', '/staff/sessions/$sessionId/close', body: {});
+    liveTick.value++;
+  }
+
+  Future<void> setPinMode(bool enabled) async {
+    final data = await _req(
+      'PATCH',
+      '/staff/settings/pin-mode',
+      body: {'enabled': enabled},
+    );
+    pinModeEnabled = data['pinModeEnabled'] as bool? ?? enabled;
+    liveTick.value++;
+  }
+
+  // --- Open/close + subscription (Batch A, admin) ---
+  Future<void> setOpenStatus({bool? open, String? note}) async {
+    final data = await _req(
+      'PATCH',
+      '/staff/settings/open-status',
+      body: {
+        if (open != null) 'isOpen': open,
+        if (note != null) 'openingHoursNote': note.isEmpty ? null : note,
+      },
+    );
+    isOpen = data['isOpen'] as bool? ?? isOpen;
+    openingHoursNote = data['openingHoursNote'] as String?;
+    liveTick.value++;
+  }
+
+  Future<Map<String, dynamic>?> fetchSubscription() async {
+    if (!(staff?.isAdmin ?? false)) return null;
+    final data = await _req('GET', '/staff/settings/subscription');
+    subscription = data['subscription'] as Map<String, dynamic>?;
+    return subscription;
   }
 
   Future<DaySummary> daySummary() async {

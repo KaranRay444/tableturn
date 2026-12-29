@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'i18n.dart';
+
 // Design system matched to the reference reel (28 Dec 2026):
 // cream background, pure white big-radius cards, black primary,
 // two-tone headlines, pill shapes everywhere.
@@ -61,9 +63,7 @@ ThemeData appTheme() {
         foregroundColor: Colors.white,
         elevation: 0,
         padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(999),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
         textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
       ),
     ),
@@ -72,9 +72,7 @@ ThemeData appTheme() {
         foregroundColor: kInk,
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
         side: const BorderSide(color: Color(0xFFE4DCCB)),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(999),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
         textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
       ),
     ),
@@ -127,10 +125,7 @@ ThemeData appTheme() {
         fontSize: 19,
         fontWeight: FontWeight.w800,
       ),
-      contentTextStyle: const TextStyle(
-        color: Color(0xFF55524B),
-        fontSize: 14,
-      ),
+      contentTextStyle: const TextStyle(color: Color(0xFF55524B), fontSize: 14),
     ),
     bottomSheetTheme: const BottomSheetThemeData(
       backgroundColor: Colors.white,
@@ -164,14 +159,4 @@ Color statusColor(String status) => switch (status) {
   _ => Colors.grey,
 };
 
-String statusLabel(String status) => switch (status) {
-  'placed' => 'New order',
-  'accepted' => 'Accepted',
-  'preparing' => 'Preparing',
-  'ready' => 'Ready',
-  'served' => 'Served',
-  'billed' => 'Billed',
-  'paid' => 'Paid',
-  'cancelled' => 'Cancelled',
-  _ => status,
-};
+String statusLabel(String status) => L.status(status);

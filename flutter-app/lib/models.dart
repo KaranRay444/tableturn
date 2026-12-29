@@ -1,3 +1,5 @@
+import 'i18n.dart';
+
 class Staff {
   final String id, email, role, restaurantId;
   Staff({
@@ -38,6 +40,7 @@ class OrderItem {
 
 class Order {
   final String id, sessionId, tableId, status;
+  final String? cancelReason;
   final List<OrderItem> items;
   final DateTime createdAt;
   Order({
@@ -45,6 +48,7 @@ class Order {
     required this.sessionId,
     required this.tableId,
     required this.status,
+    this.cancelReason,
     required this.items,
     required this.createdAt,
   });
@@ -53,6 +57,7 @@ class Order {
     sessionId: j['sessionId'] as String,
     tableId: j['tableId'] as String,
     status: j['status'] as String,
+    cancelReason: j['cancelReason'] as String?,
     items: ((j['items'] as List?) ?? [])
         .map((e) => OrderItem.fromJson(e as Map<String, dynamic>))
         .toList(),
@@ -68,6 +73,8 @@ class Bill {
   final String id, sessionId, status;
   final int subtotalPaise, cgstPaise, sgstPaise, totalPaise;
   final String? paymentMethod;
+  final String? paymentClaimStatus, claimedMethod, paymentUtr;
+  final DateTime? claimedAt;
   final DateTime? createdAt, paidAt;
   Bill({
     required this.id,
@@ -78,6 +85,10 @@ class Bill {
     required this.sgstPaise,
     required this.totalPaise,
     this.paymentMethod,
+    this.paymentClaimStatus,
+    this.claimedMethod,
+    this.paymentUtr,
+    this.claimedAt,
     this.createdAt,
     this.paidAt,
   });
@@ -90,6 +101,10 @@ class Bill {
     sgstPaise: (j['sgstPaise'] as num).toInt(),
     totalPaise: (j['totalPaise'] as num).toInt(),
     paymentMethod: j['paymentMethod'] as String?,
+    paymentClaimStatus: j['paymentClaimStatus'] as String?,
+    claimedMethod: j['claimedMethod'] as String?,
+    paymentUtr: j['paymentUtr'] as String?,
+    claimedAt: DateTime.tryParse(j['claimedAt'] as String? ?? ''),
     createdAt: DateTime.tryParse(j['createdAt'] as String? ?? ''),
     paidAt: DateTime.tryParse(j['paidAt'] as String? ?? ''),
   );
@@ -247,8 +262,36 @@ String rupees(int paise) {
 
 String timeAgo(DateTime t) {
   final d = DateTime.now().difference(t);
-  if (d.inMinutes < 1) return 'just now';
-  if (d.inMinutes < 60) return '${d.inMinutes} min ago';
-  if (d.inHours < 24) return '${d.inHours}h ${d.inMinutes % 60}m ago';
-  return '${d.inDays}d ago';
+  if (d.inMinutes < 1) return L.t('justNow');
+  if (d.inMinutes < 60) return L.f('minAgo', {'n': d.inMinutes});
+  if (d.inHours < 24) {
+    return L.f('hourAgo', {'h': d.inHours, 'm': d.inMinutes % 60});
+  }
+  return L.f('dayAgo', {'n': d.inDays});
+}
+
+/// Pending guest payment claim (staff verify list).
+class PaymentClaim {
+  final String billId, sessionId, tableLabel, method;
+  final int amountPaise;
+  final String? utr;
+  final DateTime? claimedAt;
+  PaymentClaim({
+    required this.billId,
+    required this.sessionId,
+    required this.tableLabel,
+    required this.method,
+    required this.amountPaise,
+    this.utr,
+    this.claimedAt,
+  });
+  factory PaymentClaim.fromJson(Map<String, dynamic> j) => PaymentClaim(
+    billId: j['billId'] as String,
+    sessionId: j['sessionId'] as String? ?? '',
+    tableLabel: j['tableLabel'] as String? ?? '',
+    method: j['method'] as String? ?? 'upi',
+    amountPaise: ((j['amountPaise'] as num?) ?? 0).toInt(),
+    utr: j['utr'] as String?,
+    claimedAt: DateTime.tryParse(j['claimedAt'] as String? ?? ''),
+  );
 }

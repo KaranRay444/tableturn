@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'api.dart';
+import 'i18n.dart';
 import 'theme.dart';
 import 'widgets/common.dart';
 import 'screens/dashboard.dart';
@@ -14,6 +15,7 @@ import 'screens/tables.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await L.load();
   await Api.instance.load();
   if (Api.instance.loggedIn) Api.instance.connectSocket();
   runApp(const TableTurnApp());
@@ -22,11 +24,27 @@ void main() async {
 class TableTurnApp extends StatelessWidget {
   const TableTurnApp({super.key});
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'TableTurn',
-    debugShowCheckedModeBanner: false,
-    theme: appTheme(),
-    home: const RootScreen(),
+  Widget build(BuildContext context) => ValueListenableBuilder<AppLang>(
+    valueListenable: L.lang,
+    builder: (_, __, ___) => MaterialApp(
+      title: 'TableTurn',
+      debugShowCheckedModeBanner: false,
+      theme: appTheme(),
+      // Sane text scaling: respect accessibility, clamp extremes so the
+      // reel layout never breaks/overflows.
+      builder: (context, child) {
+        final mq = MediaQuery.of(context);
+        final scaler = mq.textScaler.clamp(
+          minScaleFactor: 0.85,
+          maxScaleFactor: 1.3,
+        );
+        return MediaQuery(
+          data: mq.copyWith(textScaler: scaler),
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
+      home: const RootScreen(),
+    ),
   );
 }
 
@@ -129,13 +147,13 @@ class _FloatingNav extends StatelessWidget {
   final void Function(int) onTap;
   const _FloatingNav({required this.index, required this.onTap});
 
-  static const _items = <(IconData, String)>[
-    (Icons.home_rounded, 'Home'),
-    (Icons.soup_kitchen_rounded, 'Kitchen'),
-    (Icons.table_restaurant_rounded, 'Tables'),
-    (Icons.qr_code_2_rounded, 'QR'),
-    (Icons.restaurant_menu_rounded, 'Menu'),
-    (Icons.person_rounded, 'Settings'),
+  static List<(IconData, String)> get _items => <(IconData, String)>[
+    (Icons.home_rounded, L.t('home')),
+    (Icons.soup_kitchen_rounded, L.t('kitchen')),
+    (Icons.table_restaurant_rounded, L.t('tables')),
+    (Icons.qr_code_2_rounded, L.t('qr')),
+    (Icons.restaurant_menu_rounded, L.t('menu')),
+    (Icons.person_rounded, L.t('settings')),
   ];
 
   @override
