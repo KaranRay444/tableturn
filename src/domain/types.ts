@@ -170,6 +170,11 @@ export interface Order {
   isFirstInSession: boolean;
   /** Guest-generated idempotency key; a retry/double-tap returns this order. */
   clientOrderId: string | null;
+  /** Why staff cancelled (Karan, 29 Dec 2026) — required on staff cancel. */
+  cancelReason: string | null;
+  /** Staff email/id who cancelled; 'session-closed' for kick/close. */
+  cancelledBy: string | null;
+  cancelledAt: Date | null;
   /** Internal: hash of the ordering device. Never serialised to clients. */
   deviceTokenHash: string | null;
   createdAt: Date;
@@ -229,4 +234,14 @@ export interface DaySummary {
   topItems: Array<{ name: string; quantity: number; revenuePaise: number }>;
   /** 24 buckets by IST hour: orders placed + revenue collected in that hour. */
   hourly: Array<{ hour: number; orders: number; revenuePaise: number }>;
+  /** Cancelled orders that day with reason (Karan, 29 Dec 2026). */
+  cancelledOrders: Array<{
+    id: string;
+    tableId: string;
+    reason: string | null;
+    cancelledBy: string | null;
+    cancelledAt: Date | null;
+    itemsLabel: string;
+    totalPaise: number;
+  }>;
 }

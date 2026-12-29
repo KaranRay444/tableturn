@@ -183,3 +183,8 @@ CREATE TABLE IF NOT EXISTS payment_sms_evidence (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS payment_sms_body_hash_per_restaurant
   ON payment_sms_evidence (restaurant_id, body_hash);
+
+-- Cancel reason (Karan, 29 Dec 2026; idempotent).
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancel_reason TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancelled_by TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMPTZ;

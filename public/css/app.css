@@ -820,3 +820,12 @@ body{background:
 .claim-card .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .tab .count.pay-count{background:#f06428;color:#fff}
 .claim-card{padding:16px}
+
+/* Cancel reason sheet + pay CTA (29 Dec 2026) */
+.cancel-reasons { display: grid; gap: 10px; }
+.cancel-reason { display: flex; gap: 10px; align-items: center; background: #fff; border: 1.5px solid var(--line, #e7ddcb); border-radius: 14px; padding: 12px 14px; font-weight: 600; cursor: pointer; }
+.cancel-reason:has(input:checked) { border-color: #141414; background: #faf5ec; }
+.btn.danger-solid { background: #c0392b; color: #fff; }
+.btn.danger-solid:disabled { opacity: .45; }
+.g-pay-cta { border: 2px solid #141414; }
+.table-card { cursor: pointer; text-align: left; }

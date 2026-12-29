@@ -171,15 +171,15 @@ describe('billing and payment', () => {
       expect(res.status).toBe(200);
     }
 
-    // Waiter cannot bill.
-    const waiterBills = await request(app)
+    // Kitchen cannot bill; waiter CAN collect payment (Karan, 29 Dec 2026).
+    const kitchenBills = await request(app)
       .post(`/staff/sessions/${sessionId}/bill`)
-      .set('Authorization', `Bearer ${tokens.waiter}`);
-    expect(waiterBills.status).toBe(403);
+      .set('Authorization', `Bearer ${tokens.kitchen}`);
+    expect(kitchenBills.status).toBe(403);
 
     const billed = await request(app)
       .post(`/staff/sessions/${sessionId}/bill`)
-      .set('Authorization', `Bearer ${tokens.cashier}`);
+      .set('Authorization', `Bearer ${tokens.waiter}`);
     expect(billed.status).toBe(201);
     const bill = billed.body.bill;
     expect(bill.subtotalPaise + bill.cgstPaise + bill.sgstPaise).toBe(bill.totalPaise);

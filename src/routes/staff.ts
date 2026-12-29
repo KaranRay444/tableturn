@@ -25,6 +25,8 @@ const loginSchema = z.object({
 
 const statusSchema = z.object({
   status: z.enum(['accepted', 'preparing', 'ready', 'served', 'cancelled']),
+  /** Required when cancelling (Karan, 29 Dec 2026). */
+  cancelReason: z.string().trim().min(3).max(200).optional(),
 });
 
 // Menu photo: an https URL, a local /img path, or a small uploaded
@@ -137,9 +139,7 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
       const enriched = await Promise.all(
         tables.map(async (table) => {
           const session = sessionByTable.get(table.id) ?? null;
-          const orders = session
-            ? activeOrders.filter((o) => o.sessionId === session.id)
-            : [];
+          const orders = session ? await store.listOrdersBySession(session.id) : [];
           const bill = session ? await store.getBillBySession(session.id) : null;
           const runningTotalPaise = orders
             .filter((o) => o.status !== 'cancelled')
@@ -225,6 +225,31 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
       const restaurant = await store.setPinModeEnabled(req.staff!.restaurantId, body.enabled);
       if (!restaurant) throw notFound('Restaurant');
       res.json({ pinModeEnabled: restaurant.pinModeEnabled });
+    }),
+  );
+
+  // Restaurant profile (name + GST) — admin only (audit fix, 29 Dec 2026).
+  router.get(
+    '/settings/restaurant',
+    requireRole('admin'),
+    asyncHandler(async (req, res) => {
+      const restaurant = await store.getRestaurant(req.staff!.restaurantId);
+      if (!restaurant) throw notFound('Restaurant');
+      res.json({ restaurant: { name: restaurant.name, gstRateBps: restaurant.gstRateBps } });
+    }),
+  );
+  router.patch(
+    '/settings/restaurant',
+    requireRole('admin'),
+    asyncHandler(async (req, res) => {
+      const body = z.object({
+        name: z.string().trim().min(2).max(80).optional(),
+        gstRateBps: z.number().int().min(0).max(2800).optional(),
+      }).refine((b) => Object.keys(b).length > 0, { message: 'Nothing to update' }).parse(req.body);
+      const updated = await store.updateRestaurant(req.staff!.restaurantId, body);
+      if (!updated) throw notFound('Restaurant');
+      realtime.emitToRestaurant(updated.id, 'payment:updated', { restaurantId: updated.id });
+      res.json({ restaurant: { name: updated.name, gstRateBps: updated.gstRateBps } });
     }),
   );
 
@@ -511,8 +536,19 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
       if (!canTransition(order.status, target)) {
         throw conflict(`Order cannot move from ${order.status} to ${target}`);
       }
+      if (target === 'cancelled' && !body.cancelReason) {
+        throw badRequest('Cancel ka reason zaroor batao — bina reason order cancel nahi hoga.');
+      }
 
-      const updated = publicOrder(await store.updateOrderStatus(order.id, target));
+      const updated = publicOrder(
+        await store.updateOrderStatus(
+          order.id,
+          target,
+          target === 'cancelled'
+            ? { reason: body.cancelReason!, by: req.staff!.email ?? req.staff!.sub }
+            : undefined,
+        ),
+      );
       realtime.emitToRestaurant(order.restaurantId, 'order:updated', updated);
       realtime.emitToTable(order.tableId, 'order:updated', updated);
       res.json({ order: updated });
@@ -522,7 +558,7 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
   // --- Billing & payments --------------------------------------------------
   router.post(
     '/sessions/:id/bill',
-    requireRole('cashier', 'admin'),
+    requireRole('waiter', 'cashier', 'admin'),
     asyncHandler(async (req, res) => {
       const session = await store.getSession(req.params.id);
       if (!session || session.restaurantId !== req.staff!.restaurantId) {
@@ -581,7 +617,7 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
   // day summary. Disabled methods are refused so records stay honest.
   router.post(
     '/bills/:id/pay',
-    requireRole('cashier', 'admin'),
+    requireRole('waiter', 'cashier', 'admin'),
     asyncHandler(async (req, res) => {
       const { method, utr } = payMethodSchema.parse(req.body ?? {});
       return confirmPayment(req, res, method, utr ?? null);
@@ -591,7 +627,7 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
   // Pending UPI payment claims for the staff board (badge + list).
   router.get(
     '/payment-claims',
-    requireRole('cashier', 'admin'),
+    requireRole('waiter', 'cashier', 'admin'),
     asyncHandler(async (req, res) => {
       const claims = await store.listPendingPaymentClaims(req.staff!.restaurantId);
       const [evidence, unpaid] = await Promise.all([
@@ -636,7 +672,7 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
   // to re-check / pay at counter. Bill stays unpaid.
   router.post(
     '/bills/:id/payment-claim/reject',
-    requireRole('cashier', 'admin'),
+    requireRole('waiter', 'cashier', 'admin'),
     asyncHandler(async (req, res) => {
       const { reason } = rejectClaimSchema.parse(req.body ?? {});
       const bill = await store.getBill(req.params.id);
@@ -661,7 +697,7 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
 
   router.post(
     '/bills/:id/pay-cash',
-    requireRole('cashier', 'admin'),
+    requireRole('waiter', 'cashier', 'admin'),
     asyncHandler(async (req, res) => confirmPayment(req, res, 'cash')),
   );
 

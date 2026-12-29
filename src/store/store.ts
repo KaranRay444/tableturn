@@ -159,7 +159,11 @@ export interface Store {
   ): Promise<{ session: TableSession; order: Order; duplicate: boolean }>;
 
   getOrder(id: string): Promise<Order | null>;
-  updateOrderStatus(id: string, status: OrderStatus): Promise<Order>;
+  updateOrderStatus(
+    id: string,
+    status: OrderStatus,
+    cancel?: { reason: string; by: string },
+  ): Promise<Order>;
   listKitchenQueue(restaurantId: string): Promise<Order[]>;
   listActiveOrders(restaurantId: string): Promise<Order[]>;
 

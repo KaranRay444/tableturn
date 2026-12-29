@@ -47,6 +47,20 @@ export function createApp(store: Store, config: Config): AppHandle {
   app.use('/owner/api', ownerRouter(store, config));
 
   app.use(express.static(join(__dirname, '..', 'public')));
+  // Friendly 404 for browsers (audit fix, 29 Dec 2026); API paths keep JSON.
+  app.use((req, res, next) => {
+    if (req.path.startsWith('/guest') || req.path.startsWith('/staff/')
+      || req.path.startsWith('/owner/api') || req.path.startsWith('/webhooks')) {
+      return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Ye cheez nahi mili — page refresh karke dobara try karo.' } });
+    }
+    if (req.method !== 'GET') return next();
+    res.status(404).type('html').send(`<!doctype html><html lang="hi"><head><meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+      <title>Page nahi mila — TableTurn</title></head>
+      <body style="font-family:system-ui;background:#FAF5EC;color:#141414;display:grid;place-items:center;min-height:100vh;margin:0;padding:20px;text-align:center">
+      <div><div style="font-size:52px">🍽️</div><h1>Ye page nahi mila</h1>
+      <p>Link galat ho sakta hai. Table ka QR dobara scan karo, ya staff se bolo.</p></div></body></html>`);
+  });
   app.use(errorHandler);
 
   return { app, server, realtime };

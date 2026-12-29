@@ -2,16 +2,17 @@
 'use strict';
 
 const TT = (() => {
-  const inr = new Intl.NumberFormat('en-IN', {
-    style: 'currency',
-    currency: 'INR',
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
+  const inrWhole = new Intl.NumberFormat('en-IN', {
+    style: 'currency', currency: 'INR', minimumFractionDigits: 0, maximumFractionDigits: 0,
+  });
+  const inrPaise = new Intl.NumberFormat('en-IN', {
+    style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2,
   });
 
-  /** Paise -> "₹1,234" (paise shown only when non-zero). */
+  /** Paise -> "₹1,234" or "₹270.90" (always 2 decimals when paise present). */
   function money(paise) {
-    return inr.format((paise || 0) / 100);
+    const value = paise || 0;
+    return (value % 100 === 0 ? inrWhole : inrPaise).format(value / 100);
   }
 
   function esc(value) {
@@ -26,7 +27,12 @@ const TT = (() => {
   /** fetch wrapper: JSON in/out, throws Error with the API's message. */
   async function api(path, options = {}) {
     const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
-    const res = await fetch(path, { ...options, headers });
+    let res;
+    try {
+      res = await fetch(path, { ...options, headers });
+    } catch {
+      throw new Error('Internet slow/band lag raha hai — connection check karke dobara try karo.');
+    }
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {
       const err = new Error(body?.error?.message || `Request failed (${res.status})`);
@@ -36,6 +42,21 @@ const TT = (() => {
     }
     return body;
   }
+
+  // Chhoti si beep (staff new-order alert) — pehle user tap ke baad hi chalti hai.
+  let audioCtx = null;
+  function beep() {
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      const o = audioCtx.createOscillator(); const g = audioCtx.createGain();
+      o.frequency.value = 880; g.gain.value = 0.08;
+      o.connect(g); g.connect(audioCtx.destination);
+      o.start(); o.stop(audioCtx.currentTime + 0.18);
+      if (navigator.vibrate) navigator.vibrate(120);
+    } catch { /* sound blocked — toast hi kaafi hai */ }
+  }
+  window.addEventListener('offline', () => toast('Internet band ho gaya — wapas aate hi page khud update hoga.', true));
+  window.addEventListener('online', () => toast('Internet wapas aa gaya ✓'));
 
   function toast(message, isError = false) {
     let box = document.getElementById('toasts');
@@ -149,5 +170,5 @@ const TT = (() => {
     return (4.2 + (h % 8) / 10).toFixed(1);
   }
 
-  return { money, esc, api, toast, elapsed, orderTotalPaise, statusChip, openRazorpayCheckout, STATUS_LABEL, dishImg, dishRating };
+  return { money, esc, api, toast, beep, elapsed, orderTotalPaise, statusChip, openRazorpayCheckout, STATUS_LABEL, dishImg, dishRating };
 })();

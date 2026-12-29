@@ -68,6 +68,7 @@
   let paying = false;
   let payMethod = null; // selected payment method on the bill screen
   let claimBusy = false;
+  let billBusy = false;
   let utrDraft = ''; // survives the 20s poll re-render while typing
 
   const STEPS = ['placed', 'accepted', 'preparing', 'ready', 'served'];
@@ -157,7 +158,9 @@
     }
     const dot = $('bnav-orders-dot');
     if (dot) {
+      const liveOrders = (state?.orders || []).filter((o) => o.status !== 'cancelled');
       const needsAttention = Boolean(state?.bill && state.bill.status === 'unpaid')
+        || (liveOrders.length > 0 && liveOrders.every((o) => o.status === 'served') && !state?.bill)
         || (state?.orders || []).some((o) => o.status === 'ready');
       dot.classList.toggle('hidden', !needsAttention || currentView === 'orders');
     }
@@ -260,6 +263,22 @@
     const slot = $('bill-slot');
     const bill = state.bill;
     if (!bill || bill.status === 'paid') {
+      // All served, no bill yet: customer khud bill maang sakta hai —
+      // payment methods + UPI QR turant aa jayenge (Karan, 29 Dec 2026).
+      const live = (state.orders || []).filter((o) => o.status !== 'cancelled');
+      const allServed = live.length > 0 && live.every((o) => o.status === 'served');
+      if (!bill && allServed && state.deviceApproved) {
+        const total = live.reduce((s, o) => s + TT.orderTotalPaise(o), 0);
+        slot.innerHTML = `<section class="g-panel g-pay-cta">
+             <h3 class="g-bill-title">Khana ho gaya? 😋</h3>
+             <p class="g-muted" style="margin:6px 0 14px">Table ${TT.esc(state.table.label)} · lagbhag ${TT.money(total)} (GST bill me jud jayega)</p>
+             <button type="button" class="g-btn orange block" id="bill-request" ${billBusy ? 'disabled' : ''}>
+               ${billBusy ? 'Bill bana rahe hain…' : 'Bill maango / Pay karo 💸'}</button>
+             <p class="g-muted" style="margin:10px 0 0;text-align:center">Bill bante hi UPI QR / Cash / Card options yahin aa jayenge.</p>
+           </section>`;
+        $('bill-request')?.addEventListener('click', requestBill);
+        return;
+      }
       // Paid state lives in the banner + receipt; keep a reopen button here too.
       slot.innerHTML = receiptData()
         ? `<section class="g-panel">
@@ -397,6 +416,27 @@
     );
   }
 
+  async function requestBill() {
+    if (billBusy) return;
+    billBusy = true;
+    renderBill();
+    try {
+      await TT.api(`/guest/${encodeURIComponent(qrToken)}/bill/request`, {
+        method: 'POST',
+        body: JSON.stringify({ deviceToken }),
+        headers: deviceHeaders(),
+      });
+      TT.toast('Bill ready hai — payment method chuno');
+      await refresh();
+      setView('orders');
+    } catch (err) {
+      TT.toast(err.message, true);
+    } finally {
+      billBusy = false;
+      renderBill();
+    }
+  }
+
   async function claimPayment(utr) {
     if (claimBusy) return;
     if (utr && !/^\d{12}$/.test(utr)) {
@@ -487,6 +527,9 @@
                 i.note ? ` <span class="g-muted">(${TT.esc(i.note)})</span>` : ''
               }</span><span class="num">${TT.money(i.pricePaise * i.quantity)}</span></div>`)
               .join('')}
+            ${order.status === 'cancelled' ? `<div class="g-verify-note"><strong>Ye order cancel ho gaya.</strong>
+              ${order.cancelReason ? `Reason: ${TT.esc(order.cancelReason)}.` : ''}
+              Kuchh aur order karna ho to menu se kar lo, ya waiter ko bula lo.</div>` : ''}
             ${waitingVerify ? `<div class="g-verify-note"><strong>Staff verify kar rahe hain.</strong>
               Pehla order hai, isliye kitchen se pehle table par confirm hoga — bas ek minute.</div>` : ''}
             ${progressHtml(order.status)}

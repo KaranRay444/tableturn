@@ -63,6 +63,7 @@ let restaurantId: string;
 let adminToken: string;
 let cashierToken: string;
 let waiterToken: string;
+let kitchenToken: string;
 let smsToken: string;
 let qrTokens: string[] = [];
 let menuItemId: string;
@@ -143,7 +144,7 @@ beforeAll(async () => {
   restaurantId = created.body.restaurant.id;
   qrTokens = created.body.tables.map((t: { qrToken: string }) => t.qrToken);
 
-  for (const role of ['cashier', 'waiter']) {
+  for (const role of ['cashier', 'waiter', 'kitchen']) {
     await request(app)
       .post(`/owner/api/restaurants/${restaurantId}/staff`)
       .set(auth(owner.body.token))
@@ -152,6 +153,7 @@ beforeAll(async () => {
   adminToken = await login('admin@verify.example', 'test-admin-123');
   cashierToken = await login('cashier@verify.example', 'cashier-pass-123');
   waiterToken = await login('waiter@verify.example', 'waiter-pass-123');
+  kitchenToken = await login('kitchen@verify.example', 'kitchen-pass-123');
 
   const item = await request(app)
     .post('/staff/menu')
@@ -198,9 +200,9 @@ describe('manual UTR claim flow', () => {
     expect(guest.body.bill.paymentUtr).toBe('512345678901');
   });
 
-  it('staff claims list is cashier/admin only; reject sends guest back to retry', async () => {
+  it('staff claims list is waiter/cashier/admin; reject sends guest back to retry', async () => {
     const waiterList = await request(app).get('/staff/payment-claims').set(auth(waiterToken));
-    expect(waiterList.status).toBe(403);
+    expect(waiterList.status).toBe(200);
 
     const list = await request(app).get('/staff/payment-claims').set(auth(cashierToken));
     expect(list.status).toBe(200);
@@ -212,11 +214,11 @@ describe('manual UTR claim flow', () => {
       tableLabel: 'T1',
     });
 
-    const waiterReject = await request(app)
+    const kitchenReject = await request(app)
       .post(`/staff/bills/${billId}/payment-claim/reject`)
-      .set(auth(waiterToken))
+      .set(auth(kitchenToken))
       .send({ reason: 'not_received' });
-    expect(waiterReject.status).toBe(403);
+    expect(kitchenReject.status).toBe(403);
 
     const reject = await request(app)
       .post(`/staff/bills/${billId}/payment-claim/reject`)

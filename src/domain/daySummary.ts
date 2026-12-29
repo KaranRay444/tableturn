@@ -85,5 +85,16 @@ export function computeDaySummary(date: string, orders: Order[], bills: Bill[]):
     items,
     topItems: items.slice(0, 5),
     hourly,
+    cancelledOrders: dayOrders
+      .filter((o) => o.status === 'cancelled')
+      .map((o) => ({
+        id: o.id,
+        tableId: o.tableId,
+        reason: o.cancelReason ?? null,
+        cancelledBy: o.cancelledBy ?? null,
+        cancelledAt: o.cancelledAt ?? null,
+        itemsLabel: o.items.map((i) => `${i.quantity}× ${i.name}`).join(', '),
+        totalPaise: o.items.reduce((s, i) => s + i.pricePaise * i.quantity, 0),
+      })),
   };
 }

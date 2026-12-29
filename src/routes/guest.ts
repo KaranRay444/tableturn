@@ -230,6 +230,64 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
   );
 
   /**
+   * Guest asks for the bill after everything is served (Karan, 29 Dec
+   * 2026: "order complete hone ke baad qr or payment method aajaye").
+   * Creates the bill server-side (idempotent) so the payment methods +
+   * UPI QR screen appears on the guest phone immediately; staff get a
+   * live toast. Only the session-bound phone may request it.
+   */
+  router.post(
+    '/:qrToken/bill/request',
+    rateLimit({
+      windowMs: 5 * 60_000,
+      max: 10,
+      keyFn: (req) => `${deviceTokenOf(req) || req.ip || 'unknown'}:${req.params.qrToken}`,
+      message: 'Bill ki request ja chuki hai — ek minute ruko ya staff ko bulao.',
+    }),
+    asyncHandler(async (req, res) => {
+      const table = await resolveTable(req.params.qrToken);
+      const restaurant = await store.getRestaurant(table.restaurantId);
+      if (restaurant && !restaurant.isActive) {
+        throw new ApiError(403, 'RESTAURANT_DISABLED', 'Ye restaurant abhi active nahi hai.');
+      }
+      const session = await store.getOpenSession(table.id);
+      const deviceToken = deviceTokenOf(req);
+      const deviceTokenHash = deviceToken ? hashDeviceToken(deviceToken) : null;
+      if (!session || !deviceCanView(session, deviceTokenHash)) {
+        throw new ApiError(
+          403,
+          'TABLE_OCCUPIED',
+          'Ye table is phone se judi nahi hai. Staff se confirm karo.',
+        );
+      }
+      const existing = await store.getBillBySession(session.id);
+      if (existing) return res.json({ bill: existing, duplicate: true });
+      const orders = await store.listOrdersBySession(session.id);
+      const inFlight = orders.filter(
+        (o) => o.status !== 'served' && o.status !== 'cancelled',
+      );
+      if (inFlight.length) {
+        throw conflict(
+          'Abhi kuchh order baki hai — sab serve ho jaye phir bill mangna, ya waiter ko bula lo.',
+        );
+      }
+      if (!orders.some((o) => o.status === 'served')) {
+        throw conflict('Abhi bill banane ke liye koi served order nahi hai.');
+      }
+      const bill = await store.createBill(session, restaurant?.gstRateBps ?? 500);
+      realtime.emitToRestaurant(session.restaurantId, 'bill:created', bill);
+      realtime.emitToTable(session.tableId, 'bill:created', bill);
+      realtime.emitToRestaurant(session.restaurantId, 'bill:requested', {
+        billId: bill.id,
+        tableId: table.id,
+        tableLabel: table.label,
+        amountPaise: bill.totalPaise,
+      });
+      return res.status(201).json({ bill, duplicate: false });
+    }),
+  );
+
+  /**
    * Start online payment for this table's bill. Creates a Razorpay order
    * for the guest checkout; the bill is still marked paid only by the
    * verified webhook, never by anything the browser reports. Only a

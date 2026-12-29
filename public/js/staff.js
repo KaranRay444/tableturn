@@ -52,8 +52,18 @@
   function authHeaders() {
     return { Authorization: `Bearer ${session.token}` };
   }
-  function staffApi(path, options = {}) {
-    return TT.api(path, { ...options, headers: { ...authHeaders(), ...(options.headers || {}) } });
+  async function staffApi(path, options = {}) {
+    try {
+      return await TT.api(path, { ...options, headers: { ...authHeaders(), ...(options.headers || {}) } });
+    } catch (err) {
+      if (err.status === 401 && session) {
+        sessionStorage.removeItem(TOKEN_KEY);
+        session = null;
+        showLogin();
+        TT.toast('Session expire ho gaya — dobara login karo.', true);
+      }
+      throw err;
+    }
   }
   function role() {
     return session.staff.role;
@@ -179,11 +189,17 @@
     const onEvent = () => scheduleRefresh();
     socket.on('order:created', (order) => {
       if (!knownOrderIds.has(order.id)) newOrderIds.add(order.id);
+      TT.beep();
       if (view !== 'kitchen') TT.toast(`New order — Table ${tableLabel(order.tableId)}`);
       onEvent();
     });
     socket.on('order:updated', onEvent);
     socket.on('bill:created', onEvent);
+    socket.on('bill:requested', (info) => {
+      TT.beep();
+      TT.toast(`Table ${info.tableLabel} ne bill manga — ${TT.money(info.amountPaise)} collect karo 💸`);
+      onEvent();
+    });
     socket.on('device:join-request', (info) => {
       TT.toast(`Table ${tableLabel(info.tableId)} par naya phone join maang raha hai — Floor me Allow karo`);
       onEvent();
@@ -228,7 +244,7 @@
       staffApi('/staff/orders/active'),
     ]);
     tables = tablesRes.tables;
-    if (['cashier', 'admin'].includes(role())) {
+    if (['waiter', 'cashier', 'admin'].includes(role())) {
       try {
         const claimsRes = await staffApi('/staff/payment-claims');
         paymentClaims = claimsRes.claims || [];
@@ -342,14 +358,94 @@
           })
           .join('')}
       </div>`;
+    const cancelled = tables.flatMap((t) =>
+      (t.orders || []).filter((o) => o.status === 'cancelled').map((o) => ({ ...o, tableLabel: t.label })));
+    if (cancelled.length) {
+      $('view-slot').insertAdjacentHTML('beforeend', `
+        <h2 class="section-title">Cancel hue order (${cancelled.length})</h2>
+        <div class="floor-grid">${cancelled.map((o) => `
+          <article class="card claim-card">
+            <div class="head"><span class="label">Table ${TT.esc(o.tableLabel)}</span><span class="chip">Cancelled</span></div>
+            <div class="stats"><span>Items</span><span>${o.items.map((i) => `${i.quantity}× ${TT.esc(i.name)}`).join(', ')}</span></div>
+            <div class="stats"><span>Reason</span><span><strong>${TT.esc(o.cancelReason || '—')}</strong></span></div>
+            ${o.cancelledBy ? `<div class="stats"><span>Cancel kiya</span><span>${TT.esc(o.cancelledBy)}</span></div>` : ''}
+          </article>`).join('')}</div>`);
+    }
     bindAdvanceButtons($('view-slot'));
     // Pulse is a one-time cue; clear after it has been seen.
     setTimeout(() => newOrderIds.clear(), 3200);
   }
 
+  const CANCEL_REASONS = [
+    'Customer ne mana kiya',
+    'Item out of stock hai',
+    'Galat order ban gaya',
+    'Zyada time lag raha tha',
+    'Other',
+  ];
+
+  // Cancel hamesha reason ke saath (Karan, 29 Dec 2026).
+  function openCancelSheet(orderId) {
+    $('modal-slot').innerHTML = `
+      <div class="modal-backdrop" id="cancel-backdrop">
+        <div class="modal" role="dialog" aria-label="Order cancel karo">
+          <div class="head"><h2>Order cancel karo</h2>
+            <button type="button" class="icon-btn" id="cancel-close" aria-label="Close">×</button></div>
+          <p class="muted small" style="margin:0 0 12px">Reason zaroor chuno — customer ko bhi yahi dikhega aur day summary me record rahega.</p>
+          <div class="cancel-reasons">
+            ${CANCEL_REASONS.map(
+              (r, i) => `<label class="cancel-reason"><input type="radio" name="cancel-reason" value="${TT.esc(r)}" ${i === 0 ? '' : ''} /> ${TT.esc(r)}</label>`,
+            ).join('')}
+          </div>
+          <div class="field" style="margin-top:12px">
+            <label for="cancel-other">Other hai to likho</label>
+            <input id="cancel-other" maxlength="160" placeholder="Reason likho…" autocomplete="off" />
+          </div>
+          <div class="actions">
+            <button type="button" class="btn secondary" id="cancel-back">Wapas</button>
+            <button type="button" class="btn danger-solid" id="cancel-confirm" disabled>Order cancel karo</button>
+          </div>
+        </div>
+      </div>`;
+    const confirmBtn = $('cancel-confirm');
+    const validate = () => {
+      const picked = document.querySelector('input[name="cancel-reason"]:checked')?.value;
+      const other = $('cancel-other').value.trim();
+      confirmBtn.disabled = !picked || (picked === 'Other' && other.length < 3);
+    };
+    document.querySelectorAll('input[name="cancel-reason"]').forEach((r) =>
+      r.addEventListener('change', validate));
+    $('cancel-other').addEventListener('input', validate);
+    const close = () => { $('modal-slot').innerHTML = ''; if (openTableId) renderTableModal(openTableId); };
+    $('cancel-close').addEventListener('click', close);
+    $('cancel-back').addEventListener('click', close);
+    $('cancel-backdrop').addEventListener('click', (e) => { if (e.target.id === 'cancel-backdrop') close(); });
+    confirmBtn.addEventListener('click', async () => {
+      const picked = document.querySelector('input[name="cancel-reason"]:checked')?.value;
+      const other = $('cancel-other').value.trim();
+      const reason = picked === 'Other' ? other : (other ? `${picked} — ${other}` : picked);
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = 'Cancel kar rahe hain…';
+      try {
+        await staffApi(`/staff/orders/${orderId}/status`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status: 'cancelled', cancelReason: reason }),
+        });
+        TT.toast('Order cancel ho gaya — reason record kar liya');
+        $('modal-slot').innerHTML = '';
+        await refresh();
+      } catch (err) {
+        TT.toast(err.message, true);
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = 'Order cancel karo';
+      }
+    });
+  }
+
   function bindAdvanceButtons(root) {
     root.querySelectorAll('[data-advance]').forEach((btn) =>
       btn.addEventListener('click', async () => {
+        if (btn.dataset.status === 'cancelled') return openCancelSheet(btn.dataset.advance);
         btn.disabled = true;
         try {
           await staffApi(`/staff/orders/${btn.dataset.advance}/status`, {
@@ -376,7 +472,7 @@
   }
 
   function claimsHtml() {
-    if (!['cashier', 'admin'].includes(role())) return '';
+    if (!['waiter', 'cashier', 'admin'].includes(role())) return '';
     if (!paymentClaims.length && !smsEvidence.length) return '';
     const claimCards = paymentClaims
       .map(
@@ -477,7 +573,11 @@
             const inFlight = table.orders.filter((o) =>
               ['placed', 'accepted', 'preparing'].includes(o.status),
             ).length;
-            return `<button type="button" class="card table-card is-${state.key}${ready ? ' has-ready' : ''}" data-table="${table.id}">
+            const liveOrders = table.orders.filter((o) => o.status !== 'cancelled');
+            const allServed = liveOrders.length > 0 && liveOrders.every((o) => ['served', 'billed'].includes(o.status));
+            const canCollect = ['waiter', 'cashier', 'admin'].includes(role())
+              && table.session && allServed && (!table.bill || table.bill.status === 'unpaid');
+            return `<article class="card table-card is-${state.key}${ready ? ' has-ready' : ''}" data-table="${table.id}" role="button" tabindex="0">
               <div class="head"><span class="label"><span class="table-ico" aria-hidden="true">▦</span>${TT.esc(table.label)}</span>${state.chip}</div>
               ${
                 table.session
@@ -488,17 +588,40 @@
                      ${ready ? `<div class="ready-flag">${ready} order${ready > 1 ? 's' : ''} ready to serve</div>` : ''}
                      ${table.session.pendingDeviceCount ? `<div class="join-flag">📱 ${table.session.pendingDeviceCount} naya phone join maang raha hai — tap karke Allow karo</div>` : ''}
                      ${table.bill?.paymentClaimStatus === 'pending' ? '<div class="join-flag">💸 UPI payment claim aaya hai — verify karo</div>' : ''}
-                     ${pinModeEnabled && table.session.pin ? `<div class="stats"><span>Table PIN</span><span class="num"><strong>${TT.esc(table.session.pin)}</strong></span></div>` : ''}`
+                     ${pinModeEnabled && table.session.pin ? `<div class="stats"><span>Table PIN</span><span class="num"><strong>${TT.esc(table.session.pin)}</strong></span></div>` : ''}
+                     ${canCollect ? `<button type="button" class="btn success block" data-collect="${table.id}" style="margin-top:12px">💸 Payment collect karo</button>` : ''}`
                   : '<div class="stats"><span class="muted">No guests seated</span></div>'
               }
-            </button>`;
+            </article>`;
           })
           .join('')}
       </div>`;
     $('view-slot').querySelectorAll('[data-table]').forEach((card) =>
-      card.addEventListener('click', () => {
+      card.addEventListener('click', (e) => {
+        if (e.target.closest('[data-collect]')) return;
         openTableId = card.dataset.table;
         renderTableModal(openTableId);
+      }),
+    );
+    $('view-slot').querySelectorAll('[data-collect]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        const table = tables.find((t) => t.id === btn.dataset.collect);
+        if (!table?.session) return;
+        btn.disabled = true;
+        btn.textContent = 'Bill bana rahe hain…';
+        try {
+          if (!table.bill) {
+            await staffApi(`/staff/sessions/${table.session.id}/bill`, { method: 'POST', body: '{}' });
+            TT.toast(`Table ${table.label} ka bill ready — customer ko payment options dikh rahe hain`);
+          }
+          await refresh();
+          openTableId = table.id;
+          renderTableModal(openTableId);
+        } catch (err) {
+          TT.toast(err.message, true);
+          btn.disabled = false;
+          btn.textContent = '💸 Payment collect karo';
+        }
       }),
     );
     bindClaimButtons($('view-slot'));
@@ -554,7 +677,7 @@
     if (!table) return closeModal();
     if (keepIfOpen && !$('modal-slot').innerHTML) return;
 
-    const canBill = ['cashier', 'admin'].includes(role());
+    const canBill = ['waiter', 'cashier', 'admin'].includes(role());
     const inFlight = table.orders.filter(
       (o) => o.status !== 'served' && o.status !== 'billed' && o.status !== 'cancelled',
     );
@@ -566,7 +689,7 @@
       actions = canBill
         ? `<button type="button" class="btn" id="m-bill" ${billable ? '' : 'disabled'}>Generate bill</button>
            ${inFlight.length ? `<span class="muted small" style="align-self:center">${inFlight.length} order(s) not served yet</span>` : ''}`
-        : '<span class="muted small">Billing is done by the cashier.</span>';
+        : '<span class="muted small">Billing waiter/cashier karta hai.</span>';
     } else if (table.bill && table.bill.status === 'unpaid') {
       const claim = table.bill.paymentClaimStatus === 'pending' ? table.bill : null;
       const methodBtns = [
@@ -597,7 +720,7 @@
         ? `${claimBox}${utrField}${methodBtns}
            <button type="button" class="btn secondary" id="m-pay-online">Collect online</button>
            <button type="button" class="btn secondary" id="m-receipt">Receipt / print</button>`
-        : '<span class="muted small">Payment is collected by the cashier or the guest online.</span>';
+        : '<span class="muted small">Payment waiter/cashier collect karta hai.</span>';
     }
 
     const bill = table.bill;
@@ -663,14 +786,16 @@
                             )
                             .join('')}
                         </div>
-                        ${
-                          NEXT[order.status] && NEXT[order.status].roles.includes(role())
-                            ? `<div class="actions" style="margin-top:10px">
-                                 <button type="button" class="btn small" data-advance="${order.id}"
-                                   data-status="${NEXT[order.status].status}">${NEXT[order.status].label}</button>
-                               </div>`
-                            : ''
-                        }
+                        ${order.status === 'cancelled' && order.cancelReason ? `<div class="join-flag">Cancel reason: ${TT.esc(order.cancelReason)}${order.cancelledBy ? ` · ${TT.esc(order.cancelledBy)}` : ''}</div>` : ''}
+                        <div class="actions" style="margin-top:10px">
+                          ${NEXT[order.status] && NEXT[order.status].roles.includes(role())
+                            ? `<button type="button" class="btn small" data-advance="${order.id}"
+                                 data-status="${NEXT[order.status].status}">${NEXT[order.status].label}</button>`
+                            : ''}
+                          ${CANCELLABLE.includes(order.status) && ['waiter', 'cashier', 'admin'].includes(role())
+                            ? `<button type="button" class="btn secondary small" data-advance="${order.id}" data-status="cancelled">Cancel</button>`
+                            : ''}
+                        </div>
                       </article>`,
                     )
                     .join('')
@@ -822,6 +947,8 @@
         <h2 class="section-title" style="margin:0">Report date</h2>
         <input type="date" id="summary-date" value="${summaryDate}"
           style="padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:var(--surface)" />
+        <button type="button" class="btn secondary small" id="summary-csv">⬇ CSV download</button>
+        <button type="button" class="btn secondary small" id="summary-print">🖨 Print</button>
       </div>
       <div id="summary-body" style="margin-top:16px"><div class="skeleton">Loading…</div></div>`;
     $('summary-date').addEventListener('change', (e) => {
@@ -830,6 +957,26 @@
     });
     try {
       const { summary } = await staffApi(`/staff/reports/day-summary?date=${summaryDate}`);
+      $('summary-print')?.addEventListener('click', () => window.print());
+      $('summary-csv')?.addEventListener('click', () => {
+        const rows = [
+          ['TableTurn day summary', summary.date],
+          ['Revenue (Rs)', summary.revenuePaise / 100], ['Bills paid', summary.billsPaid],
+          ['Orders placed', summary.ordersPlaced], ['Cash (Rs)', summary.cashPaise / 100],
+          ['UPI (Rs)', (summary.upiPaise || 0) / 100], ['Card (Rs)', (summary.cardPaise || 0) / 100],
+          ['GST (Rs)', (summary.cgstPaise + summary.sgstPaise) / 100], [],
+          ['Item', 'Qty', 'Revenue (Rs)'],
+          ...summary.items.map((i) => [i.name, i.quantity, i.revenuePaise / 100]), [],
+          ['Cancelled items', 'Reason', 'By', 'Amount (Rs)'],
+          ...(summary.cancelledOrders || []).map((o) => [o.itemsLabel, o.reason || '', o.cancelledBy || '', o.totalPaise / 100]),
+        ];
+        const csv = rows.map((r) => r.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+        a.download = `tableturn-summary-${summary.date}.csv`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+      });
       const body = $('summary-body');
       if (!body) return;
       const maxHourRevenue = Math.max(1, ...summary.hourly.map((h) => h.revenuePaise));
@@ -888,6 +1035,15 @@
               : '<div class="empty">No orders on this date yet.</div>'
           }
           <p class="muted small" style="margin:12px 0 0">Business day runs midnight to midnight IST (Asia/Kolkata).</p>
+        </section>
+        <section class="card" style="padding:18px;margin-top:18px">
+          <h3 class="section-title">Cancel hue order (${(summary.cancelledOrders || []).length})</h3>
+          ${(summary.cancelledOrders || []).length
+            ? `<table class="data"><thead><tr><th>Items</th><th>Reason</th><th>Cancel kiya</th><th class="r">Amount</th></tr></thead>
+               <tbody>${summary.cancelledOrders.map((o) => `<tr><td>${TT.esc(o.itemsLabel)}</td>
+                 <td><strong>${TT.esc(o.reason || '—')}</strong></td><td>${TT.esc(o.cancelledBy || '—')}</td>
+                 <td class="r num">${TT.money(o.totalPaise)}</td></tr>`).join('')}</tbody></table>`
+            : '<div class="empty">Is din koi order cancel nahi hua. 🎉</div>'}
         </section>`;
     } catch (err) {
       const body = $('summary-body');
@@ -900,15 +1056,18 @@
   async function renderAdmin() {
     $('view-slot').innerHTML = '<div class="skeleton">Loading admin…</div>';
     let payment = { upiId: null, acceptUpi: false, acceptCash: true, acceptCard: true };
+    let profile = { name: restaurantName, gstRateBps: 500 };
     let subscription = null;
     let sms = null;
     try {
-      const [menuRes, payRes, subRes, smsRes] = await Promise.all([
+      const [menuRes, payRes, subRes, smsRes, profileRes] = await Promise.all([
         staffApi('/staff/menu'),
         staffApi('/staff/settings/payment'),
         staffApi('/staff/settings/subscription'),
         staffApi('/staff/settings/payment-sms'),
+        staffApi('/staff/settings/restaurant'),
       ]);
+      profile = profileRes.restaurant;
       menu = menuRes.menu;
       payment = payRes.payment;
       subscription = subRes.subscription;
@@ -923,6 +1082,17 @@
       ${dashHead('Admin', 'Table QR print karo, menu aur price yahin se badlo.')}
       <div class="two-col">
         <section>
+          <div class="card security-box" style="margin-bottom:18px">
+            <h3>Restaurant naam + GST</h3>
+            <p class="muted small">Naam bill/receipt par chapega. GST rate bill me CGST+SGST aadha-aadha judta hai — jo rate lagu hai wahi rakho.</p>
+            <form id="restaurant-profile">
+              <div class="field"><label for="rest-name">Restaurant ka naam</label>
+                <input id="rest-name" maxlength="80" required value="${TT.esc(profile.name)}" /></div>
+              <div class="field"><label for="rest-gst">GST rate (%)</label>
+                <input id="rest-gst" type="number" min="0" max="28" step="0.01" required value="${(profile.gstRateBps / 100).toFixed(2)}" /></div>
+              <button class="btn block" type="submit" style="margin-top:12px">Naam + GST save karo</button>
+            </form>
+          </div>
           <div class="card security-box" style="margin-bottom:18px">
             <h3>Table PIN mode ${pinModeEnabled ? '· ON' : '· OFF'}</h3>
             <p class="muted small">ON karne par staff pehle table open karega aur guest ko 4-digit PIN dega.
@@ -1036,10 +1206,11 @@
 
         <section>
           <h2 class="section-title">Menu availability</h2>
+          <div class="field"><input id="menu-search" type="search" placeholder="🔍 Menu item search karo…" autocomplete="off" /></div>
           <div id="menu-admin">
             ${menu
               .map(
-                (item) => `<div class="card menu-admin-row ${item.isAvailable ? '' : 'unavailable'}">
+                (item) => `<div class="card menu-admin-row ${item.isAvailable ? '' : 'unavailable'}" data-menu-name="${TT.esc((item.name + ' ' + item.category).toLowerCase())}">
                   <img class="admin-thumb" src="${TT.esc(item.imageUrl || TT.dishImg(item))}" alt="" loading="lazy" onerror="this.onerror=null;this.src='${TT.dishImg(item)}'" />
                   <div class="info">
                     <div class="name">${item.isVeg ? '<span class="mark veg"><span></span></span>' : '<span class="mark nonveg"><span></span></span>'}${TT.esc(item.name)}</div>
@@ -1091,6 +1262,33 @@
         </section>
       </div>`;
 
+
+    $('menu-search')?.addEventListener('input', (e) => {
+      const q = e.target.value.trim().toLowerCase();
+      document.querySelectorAll('#menu-admin .menu-admin-row').forEach((row) => {
+        row.style.display = !q || row.dataset.menuName.includes(q) ? '' : 'none';
+      });
+    });
+
+    const profileForm = $('restaurant-profile');
+    if (profileForm)
+      profileForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = profileForm.querySelector('button[type="submit"]');
+        btn.disabled = true;
+        try {
+          const res = await staffApi('/staff/settings/restaurant', {
+            method: 'PATCH',
+            body: JSON.stringify({
+              name: $('rest-name').value.trim(),
+              gstRateBps: Math.round(Number($('rest-gst').value) * 100),
+            }),
+          });
+          restaurantName = res.restaurant.name;
+          TT.toast('Restaurant naam + GST save ho gaya ✓');
+          await refresh();
+        } catch (err) { TT.toast(err.message, true); btn.disabled = false; }
+      });
 
     const pinToggle = $('pin-mode-toggle');
     if (pinToggle)

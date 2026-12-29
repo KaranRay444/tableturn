@@ -291,7 +291,7 @@ export class MemoryStore implements Store {
     const cancelledOrderIds: string[] = [];
     for (const order of await this.listOrdersBySession(sessionId)) {
       if (order.status !== 'paid' && order.status !== 'cancelled') {
-        await this.updateOrderStatus(order.id, 'cancelled');
+        await this.updateOrderStatus(order.id, 'cancelled', { reason: 'Session band kiya gaya (staff)', by: 'session-closed' });
         cancelledOrderIds.push(order.id);
       }
     }
@@ -378,6 +378,9 @@ export class MemoryStore implements Store {
         items: items.map((i) => ({ id: randomUUID(), orderId, ...i })),
         isFirstInSession: priorOrders.length === 0,
         clientOrderId: context.clientOrderId ?? null,
+        cancelReason: null,
+        cancelledBy: null,
+        cancelledAt: null,
         deviceTokenHash,
         createdAt: now,
         updatedAt: now,
@@ -391,10 +394,19 @@ export class MemoryStore implements Store {
     return this.orders.get(id) ?? null;
   }
 
-  async updateOrderStatus(id: string, status: OrderStatus): Promise<Order> {
+  async updateOrderStatus(
+    id: string,
+    status: OrderStatus,
+    cancel?: { reason: string; by: string },
+  ): Promise<Order> {
     const order = this.orders.get(id);
     if (!order) throw new Error(`Order ${id} not found`);
     order.status = status;
+    if (status === 'cancelled' && cancel) {
+      order.cancelReason = cancel.reason;
+      order.cancelledBy = cancel.by;
+      order.cancelledAt = new Date();
+    }
     order.updatedAt = new Date();
     return order;
   }

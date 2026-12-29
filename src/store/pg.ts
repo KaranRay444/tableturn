@@ -416,6 +416,9 @@ export class PgStore implements Store {
       items: itemsByOrder.get(r.id) ?? [],
       isFirstInSession: r.is_first_in_session ?? false,
       clientOrderId: r.client_order_id ?? null,
+      cancelReason: r.cancel_reason ?? null,
+      cancelledBy: r.cancelled_by ?? null,
+      cancelledAt: r.cancelled_at ? new Date(r.cancelled_at) : null,
       deviceTokenHash: r.device_token_hash ?? null,
       createdAt: new Date(r.created_at),
       updatedAt: new Date(r.updated_at),
@@ -530,7 +533,9 @@ export class PgStore implements Store {
         return null;
       }
       const cancelled = await client.query(
-        `UPDATE orders SET status = 'cancelled', updated_at = now()
+        `UPDATE orders SET status = 'cancelled', updated_at = now(),
+           cancel_reason = 'Session band kiya gaya (staff)', cancelled_by = 'session-closed',
+           cancelled_at = now()
          WHERE session_id = $1 AND status NOT IN ('paid', 'cancelled') RETURNING id`,
         [sessionId],
       );
@@ -698,11 +703,23 @@ export class PgStore implements Store {
     return orders[0] ?? null;
   }
 
-  async updateOrderStatus(id: string, status: OrderStatus): Promise<Order> {
-    await this.pool.query('UPDATE orders SET status = $2, updated_at = now() WHERE id = $1', [
-      id,
-      status,
-    ]);
+  async updateOrderStatus(
+    id: string,
+    status: OrderStatus,
+    cancel?: { reason: string; by: string },
+  ): Promise<Order> {
+    if (status === 'cancelled' && cancel) {
+      await this.pool.query(
+        `UPDATE orders SET status = $2, cancel_reason = $3, cancelled_by = $4,
+           cancelled_at = now(), updated_at = now() WHERE id = $1`,
+        [id, status, cancel.reason, cancel.by],
+      );
+    } else {
+      await this.pool.query('UPDATE orders SET status = $2, updated_at = now() WHERE id = $1', [
+        id,
+        status,
+      ]);
+    }
     const order = await this.getOrder(id);
     if (!order) throw new Error(`Order ${id} not found`);
     return order;
