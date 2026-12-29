@@ -15,6 +15,13 @@ export type BillStatus = 'unpaid' | 'paid';
 /** How a bill was settled. 'online' = Razorpay webhook; others staff-confirmed. */
 export type PaymentMethod = 'upi' | 'cash' | 'card' | 'online';
 export type SubscriptionStatus = 'trial' | 'active' | 'expired' | 'paused';
+/**
+ * Direct-UPI manual verification (Karan, 29 Dec 2026): the guest claims
+ * "payment ho gaya" (optionally with the 12-digit UTR), staff check their
+ * own UPI app/bank and confirm or reject. 'none' = no live claim.
+ */
+export type PaymentClaimStatus = 'none' | 'pending' | 'rejected';
+export type PaymentRejectReason = 'not_received' | 'wrong_amount';
 
 export interface Restaurant {
   id: string;
@@ -54,7 +61,32 @@ export interface Restaurant {
   subscriptionLastPaidDate: string | null;
   /** Free-text note e.g. "UPI", "cash", txn ref — owner records manually. */
   subscriptionLastPaidMethod: string | null;
+  /**
+   * SMS auto-verification (Karan, 29 Dec 2026): secret token for the
+   * per-restaurant bank-SMS webhook. Admin-only visibility; null until
+   * the admin opens the setting (generated then). Never sent to staff.
+   */
+  smsWebhookToken: string | null;
+  lastSmsAt: Date | null;
+  /** Human status of the last forwarded SMS, e.g. auto-matched/evidence. */
+  lastSmsStatus: string | null;
   createdAt: Date;
+}
+
+/** One forwarded bank credit SMS, parsed + redacted (evidence trail). */
+export interface PaymentSmsEvidence {
+  id: string;
+  restaurantId: string;
+  sender: string;
+  amountPaise: number;
+  utr: string | null;
+  bank: string | null;
+  /** SHA-256 of sender+body — duplicate forwards are dropped by this. */
+  bodyHash: string;
+  redactedBody: string;
+  status: 'auto_matched' | 'evidence' | 'duplicate';
+  matchedBillId: string | null;
+  receivedAt: Date;
 }
 
 export interface DiningTable {
@@ -156,6 +188,17 @@ export interface Bill {
   razorpayOrderId: string | null;
   razorpayPaymentId: string | null;
   paymentMethod: PaymentMethod | null;
+  /** Manual UPI verification audit trail (see PaymentClaimStatus). */
+  paymentClaimStatus: PaymentClaimStatus;
+  claimedMethod: 'upi' | null;
+  claimedAt: Date | null;
+  /** 12-digit UPI reference (UTR) the guest entered / staff verified. */
+  paymentUtr: string | null;
+  verifiedAt: Date | null;
+  /** Staff user id who confirmed receipt. Never an email. */
+  verifiedByStaffId: string | null;
+  paymentRejectedCount: number;
+  lastPaymentRejectReason: PaymentRejectReason | null;
   createdAt: Date;
   paidAt: Date | null;
 }

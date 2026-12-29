@@ -15,6 +15,8 @@ import type {
   OrderItem,
   OrderStatus,
   PaymentMethod,
+  PaymentRejectReason,
+  PaymentSmsEvidence,
   Restaurant,
   StaffRole,
   StaffUser,
@@ -52,7 +54,24 @@ const toRestaurant = (r: Row): Restaurant => ({
     ? String(r.subscription_last_paid_date).slice(0, 10)
     : null,
   subscriptionLastPaidMethod: r.subscription_last_paid_method ?? null,
+  smsWebhookToken: r.sms_webhook_token ?? null,
+  lastSmsAt: r.last_sms_at ? new Date(r.last_sms_at) : null,
+  lastSmsStatus: r.last_sms_status ?? null,
   createdAt: new Date(r.created_at),
+});
+
+const toSmsEvidence = (r: Row): PaymentSmsEvidence => ({
+  id: r.id,
+  restaurantId: r.restaurant_id,
+  sender: r.sender ?? '',
+  amountPaise: r.amount_paise,
+  utr: r.utr ?? null,
+  bank: r.bank ?? null,
+  bodyHash: r.body_hash,
+  redactedBody: r.redacted_body ?? '',
+  status: r.status ?? 'evidence',
+  matchedBillId: r.matched_bill_id ?? null,
+  receivedAt: new Date(r.received_at),
 });
 
 const toTable = (r: Row): DiningTable => ({
@@ -112,6 +131,14 @@ const toBill = (r: Row): Bill => ({
   razorpayOrderId: r.razorpay_order_id,
   razorpayPaymentId: r.razorpay_payment_id,
   paymentMethod: r.payment_method,
+  paymentClaimStatus: r.payment_claim_status ?? 'none',
+  claimedMethod: r.claimed_method ?? null,
+  claimedAt: r.claimed_at ? new Date(r.claimed_at) : null,
+  paymentUtr: r.payment_utr ?? null,
+  verifiedAt: r.verified_at ? new Date(r.verified_at) : null,
+  verifiedByStaffId: r.verified_by_staff_id ?? null,
+  paymentRejectedCount: r.payment_rejected_count ?? 0,
+  lastPaymentRejectReason: r.last_payment_reject_reason ?? null,
   createdAt: new Date(r.created_at),
   paidAt: r.paid_at ? new Date(r.paid_at) : null,
 });
@@ -174,6 +201,9 @@ export class PgStore implements Store {
       subscriptionRenewalDate: 'subscription_renewal_date',
       subscriptionLastPaidDate: 'subscription_last_paid_date',
       subscriptionLastPaidMethod: 'subscription_last_paid_method',
+      smsWebhookToken: 'sms_webhook_token',
+      lastSmsAt: 'last_sms_at',
+      lastSmsStatus: 'last_sms_status',
     };
     const sets: string[] = [];
     const values: unknown[] = [id];
@@ -763,10 +793,86 @@ export class PgStore implements Store {
     );
   }
 
+  async claimBillPayment(billId: string, utr: string | null): Promise<Bill> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const { rows } = await client.query('SELECT * FROM bills WHERE id = $1 FOR UPDATE', [
+        billId,
+      ]);
+      if (!rows.length) throw new Error(`Bill ${billId} not found`);
+      const bill = toBill(rows[0]);
+      if (bill.status === 'paid') throw codedError('BILL_PAID', 'Bill is already paid');
+      if (utr) {
+        const dup = await client.query(
+          `SELECT id FROM bills
+           WHERE restaurant_id = $1 AND id <> $2 AND payment_utr = $3
+             AND (status = 'paid' OR payment_claim_status = 'pending') LIMIT 1`,
+          [bill.restaurantId, billId, utr],
+        );
+        if (dup.rows.length) {
+          throw codedError(
+            'DUPLICATE_UTR',
+            'Ye UTR number pehle hi kisi aur bill par use ho chuka hai. Sahi UTR daalo ya counter par staff ko dikhao.',
+          );
+        }
+      }
+      const updated = await client.query(
+        `UPDATE bills SET payment_claim_status = 'pending', claimed_method = 'upi',
+           claimed_at = now(), payment_utr = $2
+         WHERE id = $1 RETURNING *`,
+        [billId, utr],
+      );
+      await client.query('COMMIT');
+      return toBill(updated.rows[0]);
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async rejectPaymentClaim(billId: string, reason: PaymentRejectReason): Promise<Bill> {
+    const row = await this.one(
+      `UPDATE bills SET payment_claim_status = 'rejected',
+         payment_rejected_count = payment_rejected_count + 1,
+         last_payment_reject_reason = $2,
+         payment_utr = NULL, claimed_at = NULL, claimed_method = NULL
+       WHERE id = $1 AND status = 'unpaid' RETURNING *`,
+      [billId, reason],
+      toBill,
+    );
+    if (!row) {
+      const bill = await this.getBill(billId);
+      if (!bill) throw new Error(`Bill ${billId} not found`);
+      throw codedError('BILL_PAID', 'Bill is already paid');
+    }
+    return row;
+  }
+
+  async listPendingPaymentClaims(restaurantId: string) {
+    const { rows } = await this.pool.query(
+      `SELECT b.*, t.label AS table_label FROM bills b
+       JOIN table_sessions s ON s.id = b.session_id
+       JOIN dining_tables t ON t.id = s.table_id
+       WHERE b.restaurant_id = $1 AND b.status = 'unpaid'
+         AND b.payment_claim_status = 'pending'
+       ORDER BY b.claimed_at ASC NULLS LAST`,
+      [restaurantId],
+    );
+    return rows.map((r) => ({
+      bill: toBill(r),
+      tableLabel: r.table_label ?? '',
+      sessionId: r.session_id,
+    }));
+  }
+
   async markBillPaid(
     billId: string,
     method: PaymentMethod,
     razorpayPaymentId: string | null,
+    opts?: { utr?: string | null; verifiedByStaffId?: string | null },
   ): Promise<{ bill: Bill; alreadyPaid: boolean }> {
     const client = await this.pool.connect();
     try {
@@ -780,11 +886,28 @@ export class PgStore implements Store {
         await client.query('COMMIT');
         return { bill, alreadyPaid: true };
       }
+      const utr = opts?.utr ?? bill.paymentUtr;
+      if (method === 'upi' && utr) {
+        const dup = await client.query(
+          `SELECT id FROM bills
+           WHERE restaurant_id = $1 AND id <> $2 AND payment_utr = $3
+             AND (status = 'paid' OR payment_claim_status = 'pending') LIMIT 1`,
+          [bill.restaurantId, billId, utr],
+        );
+        if (dup.rows.length) {
+          throw codedError(
+            'DUPLICATE_UTR',
+            'Ye UTR number pehle hi kisi aur bill par confirm ho chuka hai — ek payment se do bill clear nahi honge. Apne UPI app me dobara check karo.',
+          );
+        }
+      }
       const updated = await client.query(
         `UPDATE bills
-         SET status = 'paid', payment_method = $2, razorpay_payment_id = $3, paid_at = now()
+         SET status = 'paid', payment_method = $2, razorpay_payment_id = $3, paid_at = now(),
+             payment_utr = CASE WHEN $2 = 'upi' THEN $4 ELSE payment_utr END,
+             payment_claim_status = 'none', verified_at = now(), verified_by_staff_id = $5
          WHERE id = $1 RETURNING *`,
-        [billId, method, razorpayPaymentId],
+        [billId, method, razorpayPaymentId, utr, opts?.verifiedByStaffId ?? null],
       );
       await client.query(
         "UPDATE orders SET status = 'paid', updated_at = now() WHERE session_id = $1 AND status = 'billed'",
@@ -804,6 +927,78 @@ export class PgStore implements Store {
     } finally {
       client.release();
     }
+  }
+
+  async recordPaymentSms(input: {
+    restaurantId: string;
+    sender: string;
+    amountPaise: number;
+    utr: string | null;
+    bank: string | null;
+    bodyHash: string;
+    redactedBody: string;
+    receivedAt: Date;
+  }): Promise<{ evidence: PaymentSmsEvidence; duplicate: boolean }> {
+    const inserted = await this.one(
+      `INSERT INTO payment_sms_evidence
+         (restaurant_id, sender, amount_paise, utr, bank, body_hash, redacted_body, received_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+       ON CONFLICT (restaurant_id, body_hash) DO NOTHING RETURNING *`,
+      [
+        input.restaurantId,
+        input.sender,
+        input.amountPaise,
+        input.utr,
+        input.bank,
+        input.bodyHash,
+        input.redactedBody,
+        input.receivedAt.toISOString(),
+      ],
+      toSmsEvidence,
+    );
+    if (inserted) return { evidence: inserted, duplicate: false };
+    const existing = await this.one(
+      'SELECT * FROM payment_sms_evidence WHERE restaurant_id = $1 AND body_hash = $2',
+      [input.restaurantId, input.bodyHash],
+      toSmsEvidence,
+    );
+    return { evidence: existing!, duplicate: true };
+  }
+
+  async updatePaymentSmsEvidence(
+    id: string,
+    patch: { status: PaymentSmsEvidence['status']; matchedBillId: string | null },
+  ): Promise<PaymentSmsEvidence | null> {
+    return this.one(
+      'UPDATE payment_sms_evidence SET status = $2, matched_bill_id = $3 WHERE id = $1 RETURNING *',
+      [id, patch.status, patch.matchedBillId],
+      toSmsEvidence,
+    );
+  }
+
+  async listPaymentSmsEvidence(restaurantId: string, limit: number) {
+    return this.many(
+      `SELECT * FROM payment_sms_evidence WHERE restaurant_id = $1
+       ORDER BY received_at DESC LIMIT $2`,
+      [restaurantId, limit],
+      toSmsEvidence,
+    );
+  }
+
+  async listUnpaidBills(restaurantId: string) {
+    const { rows } = await this.pool.query(
+      `SELECT b.*, t.label AS table_label FROM bills b
+       JOIN table_sessions s ON s.id = b.session_id
+       JOIN dining_tables t ON t.id = s.table_id
+       WHERE b.restaurant_id = $1 AND b.status = 'unpaid'
+       ORDER BY b.created_at ASC`,
+      [restaurantId],
+    );
+    return rows.map((r) => ({
+      bill: toBill(r),
+      tableLabel: r.table_label ?? '',
+      sessionId: r.session_id,
+    }));
   }
 
   async recordWebhookEvent(eventId: string, eventType: string): Promise<boolean> {

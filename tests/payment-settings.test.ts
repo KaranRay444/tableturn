@@ -122,6 +122,9 @@ describe('UPI domain', () => {
       subscriptionRenewalDate: null,
       subscriptionLastPaidDate: null,
       subscriptionLastPaidMethod: null,
+      smsWebhookToken: null,
+      lastSmsAt: null,
+      lastSmsStatus: null,
       createdAt: new Date(),
     };
     const view = await guestPaymentView(base, 10000, 'T1');

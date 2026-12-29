@@ -810,3 +810,13 @@ body{background:
 .pin-box input{width:100%;padding:13px 14px;font-size:22px;font-weight:800;letter-spacing:.35em;
  text-align:center;border:2px solid var(--line);border-radius:14px;background:var(--paper)}
 .pin-box input:focus{outline:none;border-color:#e4572e}
+
+/* Payment verification claims (29 Dec 2026) */
+.claim-card{border:2px solid #f0c36d;background:#fffaf0}
+.claim-card.evidence{border-color:#c9d8f2;background:#f6f9ff}
+.claim-card .head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}
+.claim-card .label{font-weight:800}
+.claim-card .stats{display:flex;justify-content:space-between;font-size:14px;padding:3px 0;color:var(--ink-2)}
+.claim-card .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.tab .count.pay-count{background:#f06428;color:#fff}
+.claim-card{padding:16px}

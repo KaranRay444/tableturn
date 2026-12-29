@@ -16,6 +16,21 @@ export function isValidUpiId(value: string): boolean {
   return UPI_ID_PATTERN.test(value.trim());
 }
 
+/**
+ * UPI reference number (UTR / RRN): exactly 12 digits, shown in the
+ * customer's UPI app after paying. Optional for the guest to enter, but
+ * when entered it must be this shape; staff match it in their own app.
+ */
+export const UTR_PATTERN = /^\d{12}$/;
+
+export function normalizeUtr(value: string): string {
+  return value.replace(/[\s-]/g, '');
+}
+
+export function isValidUtr(value: string): boolean {
+  return UTR_PATTERN.test(normalizeUtr(value));
+}
+
 export interface PaymentSettings {
   upiId: string | null;
   acceptUpi: boolean;

@@ -510,3 +510,21 @@ body.guest-page .toast.error { background: #b3352b; }
 .g-upi-qr svg { width: 100%; height: auto; display: block; }
 .g-upi-amount { font-size: 30px; font-weight: 900; color: #141210; margin-top: 8px; letter-spacing: -.5px; }
 @keyframes g-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+
+/* ---------- UPI payment claim / verification ---------- */
+.g-claim-box { margin-top: 16px; border-top: 1.5px dashed #e8ddc8; padding-top: 16px; text-align: left; }
+.g-claim-label { display: block; font-weight: 800; font-size: 14.5px; color: #141210; margin-bottom: 8px; }
+.g-utr-input {
+  width: 100%; box-sizing: border-box; border: 2px solid #eadfc8; border-radius: 16px;
+  background: #fdfaf3; padding: 14px 16px; font-size: 18px; font-weight: 700;
+  letter-spacing: .06em; color: #141210; outline: 0; font-family: inherit;
+}
+.g-utr-input:focus { border-color: #141210; }
+.g-claim-waiting { padding: 30px 18px 24px; }
+.g-claim-spinner {
+  width: 46px; height: 46px; margin: 0 auto 14px; border-radius: 50%;
+  border: 5px solid #f0e4cb; border-top-color: #f06428;
+  animation: g-spin .9s linear infinite;
+}
+@keyframes g-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .g-claim-spinner { animation: none; } }

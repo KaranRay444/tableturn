@@ -67,6 +67,8 @@
   let paidOrdersSnapshot = []; // order lines captured at bill:paid (session then closes)
   let paying = false;
   let payMethod = null; // selected payment method on the bill screen
+  let claimBusy = false;
+  let utrDraft = ''; // survives the 20s poll re-render while typing
 
   const STEPS = ['placed', 'accepted', 'preparing', 'ready', 'served'];
   const STEP_LABELS = ['Placed', 'Accepted', 'Preparing', 'Ready', 'Served'];
@@ -295,14 +297,59 @@
       .join('');
     let methodBody = '';
     if (payMethod === 'upi' && payment.upi) {
-      methodBody = `<div class="g-upi-box">
-          <div class="g-upi-qr">${payment.upi.qrSvg}</div>
-          <div class="g-upi-amount">${TT.money(payment.upi.amountPaise)}</div>
-          <p class="g-muted" style="text-align:center;margin:4px 0 12px">
-            Kisi bhi UPI app se scan karo — amount pehle se bhara hai.<br />
-            Pay karne ke baad staff ko bata do, wo confirm kar dega.</p>
-          <a class="g-btn block" href="${TT.esc(payment.upi.uri)}">UPI app kholo aur pay karo</a>
-        </div>`;
+      const istTime = (iso) =>
+        iso
+          ? new Date(iso).toLocaleTimeString('en-IN', {
+              timeZone: 'Asia/Kolkata',
+              hour: 'numeric',
+              minute: '2-digit',
+            })
+          : '';
+      if (bill.paymentClaimStatus === 'pending') {
+        // Claimed: staff verify in their own UPI app, then receipt arrives.
+        methodBody = `<div class="g-upi-box g-claim-waiting">
+            <div class="g-claim-spinner" aria-hidden="true"></div>
+            <div class="g-upi-amount">${TT.money(bill.totalPaise)}</div>
+            <p style="text-align:center;margin:4px 0 6px"><strong>Staff confirm kar raha hai…</strong></p>
+            <p class="g-muted" style="text-align:center;margin:0">
+              Table ${TT.esc(state.table.label)} · ${istTime(bill.claimedAt)} par bataya tha
+              ${bill.paymentUtr ? `<br/>UTR: <strong>${TT.esc(bill.paymentUtr)}</strong>` : ''}
+              <br/>Staff apne UPI app me payment dekh ke confirm karega — receipt yahin aa jayegi.
+              Screen band mat karo, bas ek minute.</p>
+          </div>`;
+      } else {
+        const rejectedNote =
+          bill.paymentClaimStatus === 'rejected'
+            ? `<div class="g-banner warn" style="margin:0 0 12px;text-align:left"><span>
+                 <strong>Staff ko payment abhi dikha nahi.</strong>
+                 ${bill.lastPaymentRejectReason === 'wrong_amount'
+                   ? 'Amount match nahi hua — sahi total ' + TT.money(bill.totalPaise) + ' hai.'
+                   : 'Kabhi-kabhi UPI app me dikhne me 1-2 minute lagta hai.'}
+                 Apne UPI app me payment success hai to UTR daal ke dobara bata do,
+                 ya counter par staff ko dikha do.</span></div>`
+            : '';
+        methodBody = `<div class="g-upi-box">
+            ${rejectedNote}
+            <div class="g-upi-qr">${payment.upi.qrSvg}</div>
+            <div class="g-upi-amount">${TT.money(payment.upi.amountPaise)}</div>
+            <p class="g-muted" style="text-align:center;margin:4px 0 12px">
+              Kisi bhi UPI app se scan karo — amount pehle se bhara hai.<br />
+              Pay ho jaye to neeche wala button dabao, staff confirm kar dega.</p>
+            <a class="g-btn block" href="${TT.esc(payment.upi.uri)}">UPI app kholo aur pay karo</a>
+            <div class="g-claim-box">
+              <label class="g-claim-label" for="utr-input">Payment ho gaya? UTR / reference number daalo (12 digit)</label>
+              <input id="utr-input" class="g-utr-input" inputmode="numeric" autocomplete="off"
+                maxlength="12" placeholder="Jaise 512345678901" value="${TT.esc(utrDraft)}" />
+              <div class="g-muted" style="text-align:left;margin:6px 0 10px">
+                UPI app me payment kholo — wahan UTR / Reference number milega.
+                Isse staff ko payment turant mil jata hai.</div>
+              <button type="button" class="g-btn orange block" id="claim-paid" ${claimBusy ? 'disabled' : ''}>
+                ${claimBusy ? 'Bhej rahe hain…' : 'Payment ho gaya ✓'}</button>
+              <button type="button" class="g-btn light block" id="claim-skip" ${claimBusy ? 'disabled' : ''}
+                style="margin-top:10px">UTR nahi pata — staff ko bata do</button>
+            </div>
+          </div>`;
+      }
     } else if (payMethod === 'cash') {
       methodBody = `<div class="g-banner warn" style="margin:0"><span><strong>Cash counter par do.</strong>
         Cashier ko Table ${TT.esc(state.table.label)} bolo — ${TT.money(bill.totalPaise)} cash de do, receipt yahin aa jayegi.</span></div>`;
@@ -336,12 +383,44 @@
         ${payArea}
       </section>`;
     $('pay-online')?.addEventListener('click', payOnline);
+    $('utr-input')?.addEventListener('input', (e) => {
+      utrDraft = e.target.value.replace(/\D/g, '').slice(0, 12);
+      e.target.value = utrDraft;
+    });
+    $('claim-paid')?.addEventListener('click', () => claimPayment(utrDraft));
+    $('claim-skip')?.addEventListener('click', () => claimPayment(''));
     slot.querySelectorAll('[data-pay-method]').forEach((btn) =>
       btn.addEventListener('click', () => {
         payMethod = btn.dataset.payMethod;
         renderBill();
       }),
     );
+  }
+
+  async function claimPayment(utr) {
+    if (claimBusy) return;
+    if (utr && !/^\d{12}$/.test(utr)) {
+      TT.toast('UTR 12 digit ka hota hai — UPI app me payment khol ke dekho, ya "UTR nahi pata" dabao', true);
+      return;
+    }
+    claimBusy = true;
+    renderBill();
+    try {
+      const out = await TT.api(`/guest/${encodeURIComponent(qrToken)}/bill/payment-claim`, {
+        method: 'POST',
+        body: JSON.stringify({ method: 'upi', utr: utr || null, deviceToken }),
+        headers: deviceHeaders(),
+      });
+      if (state.bill) state.bill = out.bill;
+      utrDraft = '';
+      TT.toast('Staff ko bata diya — wo confirm kar raha hai');
+      render();
+    } catch (err) {
+      TT.toast(err.message, true);
+    } finally {
+      claimBusy = false;
+      renderBill();
+    }
   }
 
   async function payOnline() {
@@ -889,6 +968,16 @@
     });
     socket.on('session:closed', () => onEvent());
     socket.on('payment:updated', () => onEvent());
+    socket.on('payment:claim-rejected', (info) => {
+      TT.toast(
+        info?.reason === 'wrong_amount'
+          ? 'Staff ko amount match nahi hua — bill screen par sahi total dekho'
+          : 'Staff ko payment abhi dikha nahi — UTR daal ke dobara batao ya counter par dikhao',
+        true,
+      );
+      setView('orders');
+      onEvent();
+    });
     socket.on('bill:paid', (bill) => {
       paidOrdersSnapshot = state?.orders ? [...state.orders] : [];
       paidBill = bill;

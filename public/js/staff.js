@@ -20,6 +20,16 @@
   let firstLoad = true;
   let refreshTimer = null;
   let openTableId = null;
+  let paymentClaims = []; // pending UPI claims (cashier/admin)
+  let smsEvidence = []; // unmatched bank SMS evidence
+  const istTime = (iso) =>
+    iso
+      ? new Date(iso).toLocaleTimeString('en-IN', {
+          timeZone: 'Asia/Kolkata',
+          hour: 'numeric',
+          minute: '2-digit',
+        })
+      : '';
 
   const VIEWS = [
     { id: 'kitchen', label: 'Kitchen', roles: ['kitchen', 'waiter', 'cashier', 'admin'] },
@@ -142,6 +152,8 @@
         let badge = '';
         if (v.id === 'kitchen' && placedCount) badge = `<span class="count">${placedCount} new</span>`;
         if (v.id === 'floor' && readyCount) badge = `<span class="count">${readyCount} ready</span>`;
+        if (v.id === 'floor' && paymentClaims.length)
+          badge += `<span class="count pay-count">${paymentClaims.length} payment verify</span>`;
         return `<button type="button" class="tab ${view === v.id ? 'active' : ''}" data-view="${v.id}">${v.label}${badge}</button>`;
       })
       .join('');
@@ -186,6 +198,23 @@
       TT.toast(`Bill paid — ${TT.money(bill.totalPaise)}`);
       onEvent();
     });
+    socket.on('payment:claimed', (info) => {
+      TT.toast(
+        `Table ${info.tableLabel} ne UPI payment bataya — ${TT.money(info.amountPaise)}${info.utr ? ` · UTR ${info.utr}` : ''}. Apne UPI app me check karke confirm karo`,
+      );
+      onEvent();
+    });
+    socket.on('payment:auto-confirmed', (info) => {
+      TT.toast(`Table ${info.tableLabel} payment auto-confirm ✓ ${TT.money(info.amountPaise)} (bank SMS se)`);
+      onEvent();
+    });
+    socket.on('payment:sms-evidence', (info) => {
+      TT.toast(
+        `Bank SMS aaya ${TT.money(info.amountPaise)} — auto-match nahi hua, Floor me payment verify dekho`,
+      );
+      onEvent();
+    });
+    socket.on('payment:claim-rejected', () => onEvent());
   }
 
   function scheduleRefresh() {
@@ -199,6 +228,16 @@
       staffApi('/staff/orders/active'),
     ]);
     tables = tablesRes.tables;
+    if (['cashier', 'admin'].includes(role())) {
+      try {
+        const claimsRes = await staffApi('/staff/payment-claims');
+        paymentClaims = claimsRes.claims || [];
+        smsEvidence = claimsRes.smsEvidence || [];
+      } catch { paymentClaims = []; smsEvidence = []; }
+    } else {
+      paymentClaims = [];
+      smsEvidence = [];
+    }
     if (tablesRes.restaurantName) restaurantName = tablesRes.restaurantName;
     pinModeEnabled = Boolean(tablesRes.pinModeEnabled);
     if (tablesRes.paymentMethods) paymentMethods = tablesRes.paymentMethods;
@@ -336,9 +375,99 @@
     return { chip: '<span class="chip occupied">Occupied</span>', key: 'occupied' };
   }
 
+  function claimsHtml() {
+    if (!['cashier', 'admin'].includes(role())) return '';
+    if (!paymentClaims.length && !smsEvidence.length) return '';
+    const claimCards = paymentClaims
+      .map(
+        (c) => `<article class="card claim-card">
+          <div class="head"><span class="label">Table ${TT.esc(c.tableLabel)} · UPI claim</span>
+            <span class="chip billed">Verify karo</span></div>
+          <div class="stats"><span>Amount</span><span class="num"><strong>${TT.money(c.amountPaise)}</strong></span></div>
+          <div class="stats"><span>UTR</span><span class="num">${c.utr ? TT.esc(c.utr) : 'guest ne nahi diya'}</span></div>
+          <div class="stats"><span>Guest ne bataya</span><span class="num">${istTime(c.claimedAt)}</span></div>
+          ${c.rejectedCount ? `<div class="join-flag">Pehle ${c.rejectedCount} baar reject ho chuka hai — dhyan se check karo</div>` : ''}
+          <p class="muted small" style="margin:8px 0 0">Checklist: apne UPI app / bank me <strong>${TT.money(c.amountPaise)}</strong>
+            ${c.utr ? `aur UTR <strong>${TT.esc(c.utr)}</strong>` : ''} match karo. Screenshot par bharosa mat karo — apne app me dekho.</p>
+          <div class="actions">
+            <button type="button" class="btn success small" data-claim-confirm="${c.billId}" data-utr="${TT.esc(c.utr || '')}">Payment mil gaya — confirm</button>
+            <button type="button" class="btn secondary small danger" data-claim-reject="${c.billId}">Payment nahi aaya</button>
+          </div>
+        </article>`,
+      )
+      .join('');
+    const evidenceCards = smsEvidence
+      .map(
+        (e) => `<article class="card claim-card evidence">
+          <div class="head"><span class="label">Bank SMS · ${TT.esc(e.bank || e.sender || 'UPI')}</span>
+            <span class="chip occupied">Auto-match nahi hua</span></div>
+          <div class="stats"><span>Credit amount</span><span class="num"><strong>${TT.money(e.amountPaise)}</strong></span></div>
+          <div class="stats"><span>UTR</span><span class="num">${e.utr ? TT.esc(e.utr) : 'SMS me nahi tha'}</span></div>
+          <div class="stats"><span>SMS time</span><span class="num">${istTime(e.receivedAt)}</span></div>
+          ${
+            e.possibleBills.length
+              ? `<p class="muted small" style="margin:8px 0 0">Same amount wale bill — sahi table confirm karo:</p>
+                 <div class="actions">${e.possibleBills
+                   .map(
+                     (b) => `<button type="button" class="btn success small" data-claim-confirm="${b.billId}" data-utr="${TT.esc(e.utr || '')}">Table ${TT.esc(b.tableLabel)} confirm</button>`,
+                   )
+                   .join('')}</div>`
+              : '<p class="muted small" style="margin:8px 0 0">Is amount ka koi unpaid bill nahi hai — shayad koi aur UPI payment tha.</p>'
+          }
+        </article>`,
+      )
+      .join('');
+    return `<h2 class="section-title">Payment verify (${paymentClaims.length + smsEvidence.length})</h2>
+      <div class="floor-grid" style="margin-bottom:18px">${claimCards}${evidenceCards}</div>`;
+  }
+
+  function bindClaimButtons(scope) {
+    scope.querySelectorAll('[data-claim-confirm]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          const out = await staffApi(`/staff/bills/${btn.dataset.claimConfirm}/pay`, {
+            method: 'POST',
+            body: JSON.stringify({ method: 'upi', utr: btn.dataset.utr || null }),
+          });
+          TT.toast(`UPI payment confirm ho gaya — ${TT.money(out.bill.totalPaise)}`);
+          closeModal();
+          await refresh();
+          showReceipt(out.bill, out.receipt);
+        } catch (err) {
+          TT.toast(err.message, true);
+          btn.disabled = false;
+        }
+      }),
+    );
+    scope.querySelectorAll('[data-claim-reject]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        const wrongAmount = confirm(
+          'Payment reject karein?\n\nOK = amount galat aaya hai\nCancel = payment aaya hi nahi (phir confirm puchega)',
+        );
+        const reason = wrongAmount ? 'wrong_amount' : 'not_received';
+        if (!wrongAmount && !confirm('Pakka? Guest ko message jayega ki payment nahi dikha.')) return;
+        btn.disabled = true;
+        try {
+          await staffApi(`/staff/bills/${btn.dataset.claimReject}/payment-claim/reject`, {
+            method: 'POST',
+            body: JSON.stringify({ reason }),
+          });
+          TT.toast('Claim reject kar diya — guest ko bata diya hai');
+          closeModal();
+          await refresh();
+        } catch (err) {
+          TT.toast(err.message, true);
+          btn.disabled = false;
+        }
+      }),
+    );
+  }
+
   function renderFloor() {
     $('view-slot').innerHTML = `
       ${dashHead('Floor & billing', 'Table tap karo — orders, bill aur payment sab andar.')}
+      ${claimsHtml()}
       <h2 class="section-title">Tables</h2>
       <div class="floor-grid">
         ${tables
@@ -358,6 +487,7 @@
                        <span class="num"><strong>${TT.money(table.bill ? table.bill.totalPaise : table.runningTotalPaise)}</strong></span></div>
                      ${ready ? `<div class="ready-flag">${ready} order${ready > 1 ? 's' : ''} ready to serve</div>` : ''}
                      ${table.session.pendingDeviceCount ? `<div class="join-flag">📱 ${table.session.pendingDeviceCount} naya phone join maang raha hai — tap karke Allow karo</div>` : ''}
+                     ${table.bill?.paymentClaimStatus === 'pending' ? '<div class="join-flag">💸 UPI payment claim aaya hai — verify karo</div>' : ''}
                      ${pinModeEnabled && table.session.pin ? `<div class="stats"><span>Table PIN</span><span class="num"><strong>${TT.esc(table.session.pin)}</strong></span></div>` : ''}`
                   : '<div class="stats"><span class="muted">No guests seated</span></div>'
               }
@@ -371,6 +501,7 @@
         renderTableModal(openTableId);
       }),
     );
+    bindClaimButtons($('view-slot'));
   }
 
   function closeModal() {
@@ -437,13 +568,33 @@
            ${inFlight.length ? `<span class="muted small" style="align-self:center">${inFlight.length} order(s) not served yet</span>` : ''}`
         : '<span class="muted small">Billing is done by the cashier.</span>';
     } else if (table.bill && table.bill.status === 'unpaid') {
+      const claim = table.bill.paymentClaimStatus === 'pending' ? table.bill : null;
       const methodBtns = [
         paymentMethods.upi ? '<button type="button" class="btn success" data-pay-method="upi">UPI mila — confirm</button>' : '',
         paymentMethods.cash ? '<button type="button" class="btn success" data-pay-method="cash">Cash mila — confirm</button>' : '',
         paymentMethods.card ? '<button type="button" class="btn success" data-pay-method="card">Card mila — confirm</button>' : '',
       ].join('');
+      const claimBox = claim
+        ? `<section class="security-box" style="margin:0 0 12px">
+             <h3>💸 Guest ne UPI payment bataya hai</h3>
+             <div class="stats"><span>Amount</span><span class="num"><strong>${TT.money(claim.totalPaise)}</strong></span></div>
+             <div class="stats"><span>UTR</span><span class="num">${claim.paymentUtr ? TT.esc(claim.paymentUtr) : 'guest ne nahi diya'}</span></div>
+             <div class="stats"><span>Bataya</span><span class="num">${istTime(claim.claimedAt)}</span></div>
+             <p class="muted small" style="margin:8px 0 0">Checklist: apne UPI app / bank me amount${claim.paymentUtr ? ' + UTR' : ''} match karo,
+               phir hi confirm dabao. Guest ke screenshot par bharosa mat karo.</p>
+             <div class="actions">
+               <button type="button" class="btn success small" data-claim-confirm="${claim.id}" data-utr="${TT.esc(claim.paymentUtr || '')}">Payment mil gaya — confirm</button>
+               <button type="button" class="btn secondary small danger" data-claim-reject="${claim.id}">Payment nahi aaya</button>
+             </div>
+           </section>`
+        : '';
+      const utrField = paymentMethods.upi
+        ? `<div class="field" style="margin:0 0 10px"><label for="m-utr">UTR (optional, 12 digit)</label>
+             <input id="m-utr" inputmode="numeric" maxlength="12" placeholder="Guest ke UPI app wala reference"
+               value="${TT.esc(table.bill.paymentUtr || '')}" /></div>`
+        : '';
       actions = canBill
-        ? `${methodBtns}
+        ? `${claimBox}${utrField}${methodBtns}
            <button type="button" class="btn secondary" id="m-pay-online">Collect online</button>
            <button type="button" class="btn secondary" id="m-receipt">Receipt / print</button>`
         : '<span class="muted small">Payment is collected by the cashier or the guest online.</span>';
@@ -601,9 +752,10 @@
         const method = btn.dataset.payMethod;
         btn.disabled = true;
         try {
+          const utr = method === 'upi' ? ($('m-utr')?.value || '').trim() || null : null;
           const out = await staffApi(`/staff/bills/${table.bill.id}/pay`, {
             method: 'POST',
-            body: JSON.stringify({ method }),
+            body: JSON.stringify({ method, utr }),
           });
           TT.toast(`${method.toUpperCase()} payment recorded — Table ${table.label}`);
           closeModal();
@@ -616,6 +768,7 @@
       }),
     );
 
+    bindClaimButtons($('modal-slot'));
     const receiptBtn = $('m-receipt');
     if (receiptBtn)
       receiptBtn.addEventListener('click', async () => {
@@ -748,15 +901,18 @@
     $('view-slot').innerHTML = '<div class="skeleton">Loading admin…</div>';
     let payment = { upiId: null, acceptUpi: false, acceptCash: true, acceptCard: true };
     let subscription = null;
+    let sms = null;
     try {
-      const [menuRes, payRes, subRes] = await Promise.all([
+      const [menuRes, payRes, subRes, smsRes] = await Promise.all([
         staffApi('/staff/menu'),
         staffApi('/staff/settings/payment'),
         staffApi('/staff/settings/subscription'),
+        staffApi('/staff/settings/payment-sms'),
       ]);
       menu = menuRes.menu;
       payment = payRes.payment;
       subscription = subRes.subscription;
+      sms = smsRes.sms;
     } catch (err) {
       $('view-slot').innerHTML = `<div class="empty">${TT.esc(err.message)}</div>`;
       return;
@@ -804,6 +960,40 @@
               <button class="btn block" type="submit" style="margin-top:12px">Payment settings save karo</button>
             </form>
           </div>
+          ${sms ? `<div class="card security-box" style="margin-bottom:18px">
+            <h3>Auto verification (bank SMS) · FREE</h3>
+            <p class="muted small">Restaurant ke Android phone par (jis par bank/UPI credit SMS aata hai)
+              ek SMS-forwarder app lagao. Bank ka credit SMS aate hi TableTurn amount/UTR match karke
+              payment <strong>khud confirm</strong> kar dega. Match pakka na ho to staff ko evidence dikhega —
+              manual confirm hamesha chalega.</p>
+            <div class="field">
+              <label>Webhook URL (forwarder app me daalo)</label>
+              <input readonly value="${TT.esc(location.origin + sms.webhookPath)}" onclick="this.select()" />
+            </div>
+            <div class="field">
+              <label>Secret token (header: x-tableturn-token)</label>
+              <input readonly value="${TT.esc(sms.token || '')}" onclick="this.select()" />
+              <div class="muted small">Ye token sirf admin ko dikhta hai. Kisi ko mat bhejo — leak ho jaye to regenerate karo.</div>
+            </div>
+            <ol class="muted small" style="margin:10px 0;padding-left:18px;line-height:1.7">
+              <li>Play Store se koi SMS-forwarder app lagao (jaise "SMS Forwarder" / "SMS to URL Forwarder").</li>
+              <li>Filter banao: sirf bank/UPI wale sender (jaise HDFCBK, SBIINB, PAYTM) ke SMS forward hon.</li>
+              <li>URL me upar wala webhook URL, method POST, header <strong>x-tableturn-token</strong> me secret token.</li>
+              <li>Body JSON rakho: <code>{"sender":"%sender%","body":"%message%"}</code> (app ke hisaab se naam badal sakte hain).</li>
+              <li>Phone hamesha ON + internet par rakho, forwarder app ke liye battery optimization OFF karo.</li>
+            </ol>
+            <p class="muted small">Last SMS: <strong>${sms.lastSmsAt ? istTime(sms.lastSmsAt) : 'abhi koi SMS nahi aaya'}</strong>
+              ${sms.lastSmsStatus ? `· ${TT.esc(sms.lastSmsStatus)}` : ''}</p>
+            <div class="field" style="margin-top:12px">
+              <label for="sms-test-body">Parser test — sample SMS chipkao (kuchh confirm nahi hoga)</label>
+              <textarea id="sms-test-body" rows="3" placeholder="Rs.261.46 credited to your A/c via UPI. UTR 512345678901 -HDFC Bank"></textarea>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" class="btn secondary small" id="sms-parse-test">Parser test karo</button>
+              <button type="button" class="btn secondary small danger" id="sms-regenerate">Token regenerate</button>
+            </div>
+            <div id="sms-test-result" class="muted small" style="margin-top:10px"></div>
+          </div>` : ''}
           ${subscription ? `<div class="card security-box" style="margin-bottom:18px">
             <h3>TableTurn subscription · ${TT.esc(subscription.status)}</h3>
             <p class="muted small">
@@ -947,6 +1137,43 @@
         } catch (err) {
           TT.toast(err.message, true);
           btn.disabled = false;
+        }
+      });
+
+    const smsTestBtn = $('sms-parse-test');
+    if (smsTestBtn)
+      smsTestBtn.addEventListener('click', async () => {
+        const body = $('sms-test-body').value.trim();
+        if (!body) return TT.toast('Pehle sample SMS chipkao', true);
+        smsTestBtn.disabled = true;
+        try {
+          const out = await staffApi('/staff/settings/payment-sms/parse-test', {
+            method: 'POST',
+            body: JSON.stringify({ sender: '', body }),
+          });
+          $('sms-test-result').innerHTML = out.isCredit
+            ? `✓ Credit SMS samajh aaya — Amount <strong>${TT.money(out.parsed.amountPaise)}</strong>` +
+              `${out.parsed.utr ? ` · UTR <strong>${TT.esc(out.parsed.utr)}</strong>` : ' · UTR nahi mila'}` +
+              `${out.parsed.bank ? ` · ${TT.esc(out.parsed.bank)}` : ''}. Kuchh confirm nahi hua, ye sirf test tha.`
+            : '✗ Ye credit SMS nahi laga (debit/OTP/promo ignore hota hai). Asli bank credit SMS chipka ke dekho.';
+        } catch (err) {
+          TT.toast(err.message, true);
+        } finally {
+          smsTestBtn.disabled = false;
+        }
+      });
+    const smsRegenBtn = $('sms-regenerate');
+    if (smsRegenBtn)
+      smsRegenBtn.addEventListener('click', async () => {
+        if (!confirm('Naya token banayein? Purana token turant band ho jayega — forwarder app me naya daalna padega.')) return;
+        smsRegenBtn.disabled = true;
+        try {
+          await staffApi('/staff/settings/payment-sms/regenerate', { method: 'POST', body: '{}' });
+          TT.toast('Naya token ban gaya — forwarder app me update karo');
+          renderAdmin();
+        } catch (err) {
+          TT.toast(err.message, true);
+          smsRegenBtn.disabled = false;
         }
       });
 

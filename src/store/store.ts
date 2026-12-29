@@ -1,7 +1,9 @@
 import type {
   Bill,
   DaySummary,
+  PaymentSmsEvidence,
   PaymentMethod,
+  PaymentRejectReason,
   SubscriptionStatus,
   DiningTable,
   MenuItem,
@@ -39,6 +41,9 @@ export interface RestaurantPatch {
   subscriptionRenewalDate?: string | null;
   subscriptionLastPaidDate?: string | null;
   subscriptionLastPaidMethod?: string | null;
+  smsWebhookToken?: string | null;
+  lastSmsAt?: Date | null;
+  lastSmsStatus?: string | null;
 }
 
 export interface NewOrderItem {
@@ -170,13 +175,35 @@ export interface Store {
   getBillByRazorpayOrderId(razorpayOrderId: string): Promise<Bill | null>;
 
   /**
+   * Guest claims a direct-UPI payment ("payment ho gaya", optional UTR).
+   * Amount is always the server bill total — never client-supplied.
+   * Throws coded errors: BILL_PAID, DUPLICATE_UTR (same UTR already on
+   * another bill of this restaurant, pending or paid).
+   */
+  claimBillPayment(billId: string, utr: string | null): Promise<Bill>;
+
+  /**
+   * Staff reject a pending claim (payment not seen / wrong amount).
+   * Bill stays unpaid, rejected count + reason recorded for audit.
+   */
+  rejectPaymentClaim(billId: string, reason: PaymentRejectReason): Promise<Bill>;
+
+  /** Pending UPI claims for the staff board, oldest first, with table label. */
+  listPendingPaymentClaims(
+    restaurantId: string,
+  ): Promise<Array<{ bill: Bill; tableLabel: string; sessionId: string }>>;
+
+  /**
    * Mark a bill paid and close its session. Idempotent: a second call for an
    * already-paid bill returns { alreadyPaid: true } and changes nothing.
+   * opts.utr / opts.verifiedByStaffId record the manual-verification audit;
+   * a UTR already used on another bill throws DUPLICATE_UTR.
    */
   markBillPaid(
     billId: string,
     method: PaymentMethod,
     razorpayPaymentId: string | null,
+    opts?: { utr?: string | null; verifiedByStaffId?: string | null },
   ): Promise<{ bill: Bill; alreadyPaid: boolean }>;
 
   /**
@@ -184,6 +211,34 @@ export interface Store {
    * processed, which is how duplicate deliveries are dropped.
    */
   recordWebhookEvent(eventId: string, eventType: string): Promise<boolean>;
+
+  /**
+   * Record a parsed bank credit SMS. Same bodyHash again for the
+   * restaurant returns { duplicate: true } and stores nothing new.
+   */
+  recordPaymentSms(input: {
+    restaurantId: string;
+    sender: string;
+    amountPaise: number;
+    utr: string | null;
+    bank: string | null;
+    bodyHash: string;
+    redactedBody: string;
+    receivedAt: Date;
+  }): Promise<{ evidence: PaymentSmsEvidence; duplicate: boolean }>;
+
+  updatePaymentSmsEvidence(
+    id: string,
+    patch: { status: PaymentSmsEvidence['status']; matchedBillId: string | null },
+  ): Promise<PaymentSmsEvidence | null>;
+
+  /** Recent SMS evidence (newest first) for the staff claims board. */
+  listPaymentSmsEvidence(restaurantId: string, limit: number): Promise<PaymentSmsEvidence[]>;
+
+  /** Unpaid bills with table label (SMS evidence one-tap confirm targets). */
+  listUnpaidBills(
+    restaurantId: string,
+  ): Promise<Array<{ bill: Bill; tableLabel: string; sessionId: string }>>;
 
   daySummary(restaurantId: string, date: string): Promise<DaySummary>;
 

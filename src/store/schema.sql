@@ -146,3 +146,40 @@ ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS subscription_start_date DATE;
 ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS subscription_renewal_date DATE;
 ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS subscription_last_paid_date DATE;
 ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS subscription_last_paid_method TEXT;
+
+-- Manual UPI payment verification (added 29 Dec 2026; idempotent).
+-- Guest claims payment (optional 12-digit UTR), staff verify in their own
+-- UPI app/bank and confirm or reject. Audit fields stay on the bill.
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS payment_claim_status TEXT NOT NULL DEFAULT 'none';
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS claimed_method TEXT;
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMPTZ;
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS payment_utr TEXT;
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS verified_by_staff_id TEXT;
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS payment_rejected_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS last_payment_reject_reason TEXT;
+CREATE INDEX IF NOT EXISTS bills_pending_claims
+  ON bills (restaurant_id, payment_claim_status) WHERE payment_claim_status = 'pending';
+
+-- SMS auto-verification (added 29 Dec 2026; idempotent). Restaurant phone
+-- forwards bank credit SMS to a secret per-restaurant webhook; unique
+-- amount/UTR match auto-confirms, ambiguous SMS stays as staff evidence.
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS sms_webhook_token TEXT;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS last_sms_at TIMESTAMPTZ;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS last_sms_status TEXT;
+CREATE TABLE IF NOT EXISTS payment_sms_evidence (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  restaurant_id UUID NOT NULL REFERENCES restaurants(id) ON DELETE CASCADE,
+  sender TEXT NOT NULL DEFAULT '',
+  amount_paise INTEGER NOT NULL,
+  utr TEXT,
+  bank TEXT,
+  body_hash TEXT NOT NULL,
+  redacted_body TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'evidence',
+  matched_bill_id UUID,
+  received_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS payment_sms_body_hash_per_restaurant
+  ON payment_sms_evidence (restaurant_id, body_hash);

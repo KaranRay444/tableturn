@@ -125,6 +125,7 @@ export function ownerRouter(store: Store, config: Config): Router {
           ]);
           return {
             ...restaurant,
+            smsWebhookToken: restaurant.smsWebhookToken ? 'set' : null,
             subscription: subscriptionView(restaurant, date),
             tableCount: tables.length,
             staffCount: staff.length,

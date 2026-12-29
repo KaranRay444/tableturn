@@ -11,6 +11,8 @@ import type {
   Order,
   OrderStatus,
   PaymentMethod,
+  PaymentRejectReason,
+  PaymentSmsEvidence,
   Restaurant,
   StaffRole,
   StaffUser,
@@ -37,6 +39,7 @@ export class MemoryStore implements Store {
   private orders = new Map<string, Order>();
   private bills = new Map<string, Bill>();
   private webhookEvents = new Set<string>();
+  private smsEvidence = new Map<string, PaymentSmsEvidence>();
   private tableLocks = new Map<string, Promise<unknown>>();
 
   async init(): Promise<void> {}
@@ -70,6 +73,9 @@ export class MemoryStore implements Store {
       subscriptionRenewalDate: null,
       subscriptionLastPaidDate: null,
       subscriptionLastPaidMethod: null,
+      smsWebhookToken: null,
+      lastSmsAt: null,
+      lastSmsStatus: null,
       createdAt: new Date(),
     };
     this.restaurants.set(restaurant.id, restaurant);
@@ -425,6 +431,14 @@ export class MemoryStore implements Store {
       razorpayOrderId: null,
       razorpayPaymentId: null,
       paymentMethod: null,
+      paymentClaimStatus: 'none',
+      claimedMethod: null,
+      claimedAt: null,
+      paymentUtr: null,
+      verifiedAt: null,
+      verifiedByStaffId: null,
+      paymentRejectedCount: 0,
+      lastPaymentRejectReason: null,
       createdAt: new Date(),
       paidAt: null,
     };
@@ -455,18 +469,89 @@ export class MemoryStore implements Store {
     return [...this.bills.values()].find((b) => b.razorpayOrderId === razorpayOrderId) ?? null;
   }
 
+  /** Another bill of this restaurant already carrying this UTR (pending or paid). */
+  private utrUsedElsewhere(bill: Bill, utr: string): boolean {
+    return [...this.bills.values()].some(
+      (b) =>
+        b.id !== bill.id &&
+        b.restaurantId === bill.restaurantId &&
+        b.paymentUtr === utr &&
+        (b.status === 'paid' || b.paymentClaimStatus === 'pending'),
+    );
+  }
+
+  async claimBillPayment(billId: string, utr: string | null): Promise<Bill> {
+    const bill = this.bills.get(billId);
+    if (!bill) throw new Error(`Bill ${billId} not found`);
+    if (bill.status === 'paid') throw codedError('BILL_PAID', 'Bill is already paid');
+    if (utr && this.utrUsedElsewhere(bill, utr)) {
+      throw codedError(
+        'DUPLICATE_UTR',
+        'Ye UTR number pehle hi kisi aur bill par use ho chuka hai. Sahi UTR daalo ya counter par staff ko dikhao.',
+      );
+    }
+    bill.paymentClaimStatus = 'pending';
+    bill.claimedMethod = 'upi';
+    bill.claimedAt = new Date();
+    bill.paymentUtr = utr;
+    return bill;
+  }
+
+  async rejectPaymentClaim(billId: string, reason: PaymentRejectReason): Promise<Bill> {
+    const bill = this.bills.get(billId);
+    if (!bill) throw new Error(`Bill ${billId} not found`);
+    if (bill.status === 'paid') throw codedError('BILL_PAID', 'Bill is already paid');
+    bill.paymentClaimStatus = 'rejected';
+    bill.paymentRejectedCount += 1;
+    bill.lastPaymentRejectReason = reason;
+    // Clear the claimed UTR so a corrected claim can reuse/replace it; the
+    // rejected attempt stays in the audit count + reason.
+    bill.paymentUtr = null;
+    bill.claimedAt = null;
+    bill.claimedMethod = null;
+    return bill;
+  }
+
+  async listPendingPaymentClaims(restaurantId: string) {
+    return [...this.bills.values()]
+      .filter(
+        (b) =>
+          b.restaurantId === restaurantId &&
+          b.status === 'unpaid' &&
+          b.paymentClaimStatus === 'pending',
+      )
+      .sort((a, b) => (a.claimedAt?.getTime() ?? 0) - (b.claimedAt?.getTime() ?? 0))
+      .map((bill) => {
+        const session = this.sessions.get(bill.sessionId);
+        const table = session ? this.tables.get(session.tableId) : undefined;
+        return { bill, tableLabel: table?.label ?? '', sessionId: bill.sessionId };
+      });
+  }
+
   async markBillPaid(
     billId: string,
     method: PaymentMethod,
     razorpayPaymentId: string | null,
+    opts?: { utr?: string | null; verifiedByStaffId?: string | null },
   ): Promise<{ bill: Bill; alreadyPaid: boolean }> {
     const bill = this.bills.get(billId);
     if (!bill) throw new Error(`Bill ${billId} not found`);
     if (bill.status === 'paid') return { bill, alreadyPaid: true };
+    const utr = opts?.utr ?? bill.paymentUtr;
+    if (method === 'upi' && utr && this.utrUsedElsewhere(bill, utr)) {
+      throw codedError(
+        'DUPLICATE_UTR',
+        'Ye UTR number pehle hi kisi aur bill par confirm ho chuka hai — ek payment se do bill clear nahi honge. Apne UPI app me dobara check karo.',
+      );
+    }
     bill.status = 'paid';
     bill.paymentMethod = method;
     bill.razorpayPaymentId = razorpayPaymentId;
     bill.paidAt = new Date();
+    if (method === 'upi') bill.paymentUtr = utr;
+    bill.paymentClaimStatus = 'none';
+    bill.verifiedAt = new Date();
+    bill.verifiedByStaffId = opts?.verifiedByStaffId ?? null;
     const orders = await this.listOrdersBySession(bill.sessionId);
     for (const order of orders) {
       if (order.status === 'billed') await this.updateOrderStatus(order.id, 'paid');
@@ -480,6 +565,58 @@ export class MemoryStore implements Store {
       // only (admin Rotate QR) for a leaked/misused code.
     }
     return { bill, alreadyPaid: false };
+  }
+
+  async recordPaymentSms(input: {
+    restaurantId: string;
+    sender: string;
+    amountPaise: number;
+    utr: string | null;
+    bank: string | null;
+    bodyHash: string;
+    redactedBody: string;
+    receivedAt: Date;
+  }): Promise<{ evidence: PaymentSmsEvidence; duplicate: boolean }> {
+    const existing = [...this.smsEvidence.values()].find(
+      (e) => e.restaurantId === input.restaurantId && e.bodyHash === input.bodyHash,
+    );
+    if (existing) return { evidence: existing, duplicate: true };
+    const evidence: PaymentSmsEvidence = {
+      id: randomUUID(),
+      ...input,
+      status: 'evidence',
+      matchedBillId: null,
+    };
+    this.smsEvidence.set(evidence.id, evidence);
+    return { evidence, duplicate: false };
+  }
+
+  async updatePaymentSmsEvidence(
+    id: string,
+    patch: { status: PaymentSmsEvidence['status']; matchedBillId: string | null },
+  ): Promise<PaymentSmsEvidence | null> {
+    const evidence = this.smsEvidence.get(id);
+    if (!evidence) return null;
+    Object.assign(evidence, patch);
+    return evidence;
+  }
+
+  async listPaymentSmsEvidence(restaurantId: string, limit: number) {
+    return [...this.smsEvidence.values()]
+      .filter((e) => e.restaurantId === restaurantId)
+      .sort((a, b) => b.receivedAt.getTime() - a.receivedAt.getTime())
+      .slice(0, limit);
+  }
+
+  async listUnpaidBills(restaurantId: string) {
+    return [...this.bills.values()]
+      .filter((b) => b.restaurantId === restaurantId && b.status === 'unpaid')
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .map((bill) => {
+        const session = this.sessions.get(bill.sessionId);
+        const table = session ? this.tables.get(session.tableId) : undefined;
+        return { bill, tableLabel: table?.label ?? '', sessionId: bill.sessionId };
+      });
   }
 
   async recordWebhookEvent(eventId: string): Promise<boolean> {

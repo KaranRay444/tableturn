@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto';
 import { Router, type Request } from 'express';
 import QRCode from 'qrcode';
 import { z } from 'zod';
@@ -10,8 +11,9 @@ import { ApiError, asyncHandler, conflict, forbidden, notFound, unauthorized } f
 import { createRazorpayOrder } from '../payments/razorpay';
 import type { Realtime } from '../realtime/socket';
 import { istDateString } from '../domain/daySummary';
-import { isValidUpiId, paymentSettingsOf } from '../domain/payments';
+import { isValidUpiId, isValidUtr, normalizeUtr, paymentSettingsOf } from '../domain/payments';
 import { subscriptionView } from '../domain/subscription';
+import { parseCreditSms } from '../domain/smsParser';
 import { badRequest } from '../errors';
 import { ipAndEmail, rateLimit } from '../middleware/rateLimit';
 import type { Store } from '../store/store';
@@ -73,7 +75,15 @@ const paymentSettingsSchema = z
   })
   .refine((body) => Object.keys(body).length > 0, { message: 'Nothing to update' });
 
-const payMethodSchema = z.object({ method: z.enum(['upi', 'cash', 'card']) });
+const payMethodSchema = z.object({
+  method: z.enum(['upi', 'cash', 'card']),
+  /** Staff may type/correct the UTR while verifying a UPI claim. */
+  utr: z.string().max(20).nullable().optional(),
+});
+
+const rejectClaimSchema = z.object({
+  reason: z.enum(['not_received', 'wrong_amount']),
+});
 
 export function staffRouter(store: Store, config: Config, realtime: Realtime): Router {
   const router = Router();
@@ -261,6 +271,61 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
       }
       realtime.emitToRestaurant(restaurant.id, 'payment:updated', { restaurantId: restaurant.id });
       res.json({ payment: paymentSettingsOf(updated) });
+    }),
+  );
+
+  // --- SMS auto-verification settings (restaurant admin only) -------------
+  // The webhook secret is shown ONLY here (admin login) — never to staff
+  // roles, never in owner lists. Generated on first view.
+  async function smsSettingsView(restaurantId: string) {
+    let restaurant = await store.getRestaurant(restaurantId);
+    if (!restaurant) throw notFound('Restaurant');
+    if (!restaurant.smsWebhookToken) {
+      restaurant =
+        (await store.updateRestaurant(restaurant.id, {
+          smsWebhookToken: randomBytes(24).toString('hex'),
+        })) ?? restaurant;
+    }
+    return {
+      webhookPath: `/webhooks/payment-sms/${restaurant.id}`,
+      token: restaurant.smsWebhookToken,
+      lastSmsAt: restaurant.lastSmsAt,
+      lastSmsStatus: restaurant.lastSmsStatus,
+    };
+  }
+
+  router.get(
+    '/settings/payment-sms',
+    requireRole('admin'),
+    asyncHandler(async (req, res) => {
+      res.json({ sms: await smsSettingsView(req.staff!.restaurantId) });
+    }),
+  );
+
+  router.post(
+    '/settings/payment-sms/regenerate',
+    requireRole('admin'),
+    asyncHandler(async (req, res) => {
+      const restaurant = await store.getRestaurant(req.staff!.restaurantId);
+      if (!restaurant) throw notFound('Restaurant');
+      await store.updateRestaurant(restaurant.id, {
+        smsWebhookToken: randomBytes(24).toString('hex'),
+      });
+      res.json({ sms: await smsSettingsView(restaurant.id) });
+    }),
+  );
+
+  // Parser test box: paste a sample SMS, see what would be extracted.
+  // Confirms nothing, stores nothing.
+  router.post(
+    '/settings/payment-sms/parse-test',
+    requireRole('admin'),
+    asyncHandler(async (req, res) => {
+      const body = z
+        .object({ sender: z.string().max(64).optional().default(''), body: z.string().min(1).max(1000) })
+        .parse(req.body ?? {});
+      const parsed = parseCreditSms(body.sender, body.body);
+      res.json({ parsed, isCredit: Boolean(parsed) });
     }),
   );
 
@@ -518,8 +583,79 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
     '/bills/:id/pay',
     requireRole('cashier', 'admin'),
     asyncHandler(async (req, res) => {
-      const { method } = payMethodSchema.parse(req.body ?? {});
-      return confirmPayment(req, res, method);
+      const { method, utr } = payMethodSchema.parse(req.body ?? {});
+      return confirmPayment(req, res, method, utr ?? null);
+    }),
+  );
+
+  // Pending UPI payment claims for the staff board (badge + list).
+  router.get(
+    '/payment-claims',
+    requireRole('cashier', 'admin'),
+    asyncHandler(async (req, res) => {
+      const claims = await store.listPendingPaymentClaims(req.staff!.restaurantId);
+      const [evidence, unpaid] = await Promise.all([
+        store.listPaymentSmsEvidence(req.staff!.restaurantId, 10),
+        store.listUnpaidBills(req.staff!.restaurantId),
+      ]);
+      res.json({
+        // Bank SMS that could not auto-match: one-tap confirm targets are
+        // the unpaid bills with the same amount.
+        smsEvidence: evidence
+          .filter((e) => e.status === 'evidence')
+          .map((e) => ({
+            id: e.id,
+            amountPaise: e.amountPaise,
+            utr: e.utr,
+            bank: e.bank,
+            sender: e.sender,
+            receivedAt: e.receivedAt,
+            possibleBills: unpaid
+              .filter((u) => u.bill.totalPaise === e.amountPaise)
+              .map((u) => ({
+                billId: u.bill.id,
+                tableLabel: u.tableLabel,
+                claimPending: u.bill.paymentClaimStatus === 'pending',
+              })),
+          })),
+        claims: claims.map((c) => ({
+          billId: c.bill.id,
+          sessionId: c.sessionId,
+          tableLabel: c.tableLabel,
+          amountPaise: c.bill.totalPaise,
+          method: c.bill.claimedMethod ?? 'upi',
+          utr: c.bill.paymentUtr,
+          claimedAt: c.bill.claimedAt,
+          rejectedCount: c.bill.paymentRejectedCount,
+        })),
+      });
+    }),
+  );
+
+  // Staff could not see the money: reject the claim, guest is told politely
+  // to re-check / pay at counter. Bill stays unpaid.
+  router.post(
+    '/bills/:id/payment-claim/reject',
+    requireRole('cashier', 'admin'),
+    asyncHandler(async (req, res) => {
+      const { reason } = rejectClaimSchema.parse(req.body ?? {});
+      const bill = await store.getBill(req.params.id);
+      if (!bill || bill.restaurantId !== req.staff!.restaurantId) throw notFound('Bill');
+      if (bill.status === 'paid') throw conflict('Bill is already paid');
+      if (bill.paymentClaimStatus !== 'pending') {
+        throw conflict('Is bill par koi pending payment claim nahi hai.');
+      }
+      const updated = await store.rejectPaymentClaim(bill.id, reason);
+      const session = await store.getSession(bill.sessionId);
+      const payload = {
+        billId: updated.id,
+        reason,
+        rejectedCount: updated.paymentRejectedCount,
+        amountPaise: updated.totalPaise,
+      };
+      realtime.emitToRestaurant(bill.restaurantId, 'payment:claim-rejected', payload);
+      if (session) realtime.emitToTable(session.tableId, 'payment:claim-rejected', payload);
+      res.json({ bill: updated });
     }),
   );
 
@@ -533,6 +669,7 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
     req: Request,
     res: import('express').Response,
     method: 'upi' | 'cash' | 'card',
+    utrInput: string | null = null,
   ) {
       const bill = await store.getBill(req.params.id);
       if (!bill || bill.restaurantId !== req.staff!.restaurantId) throw notFound('Bill');
@@ -547,7 +684,27 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
           );
         }
       }
-      const result = await store.markBillPaid(bill.id, method, null);
+      let utr: string | null = null;
+      if (method === 'upi') {
+        const raw = utrInput && utrInput.trim() ? utrInput : bill.paymentUtr;
+        if (raw) {
+          if (!isValidUtr(raw)) {
+            throw badRequest('UTR 12 digit ka hona chahiye — guest ke UPI app wala reference number daalo.');
+          }
+          utr = normalizeUtr(raw);
+        }
+      }
+      let result;
+      try {
+        result = await store.markBillPaid(bill.id, method, null, {
+          utr,
+          verifiedByStaffId: req.staff!.sub,
+        });
+      } catch (err) {
+        const code = (err as { code?: string }).code;
+        if (code === 'DUPLICATE_UTR') throw new ApiError(409, code, (err as Error).message);
+        throw err;
+      }
       const session = await store.getSession(bill.sessionId);
       if (!result.alreadyPaid) {
         realtime.emitToRestaurant(bill.restaurantId, 'bill:paid', result.bill);

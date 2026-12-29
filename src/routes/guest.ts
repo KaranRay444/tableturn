@@ -10,7 +10,7 @@ import {
 } from '../domain/sessionAccess';
 import { ApiError, asyncHandler, badRequest, conflict, notFound } from '../errors';
 import { createRazorpayOrder } from '../payments/razorpay';
-import { guestPaymentView } from '../domain/payments';
+import { guestPaymentView, isValidUtr, normalizeUtr, paymentSettingsOf, upiAvailable } from '../domain/payments';
 import type { Realtime } from '../realtime/socket';
 import { ipAndParam, rateLimit } from '../middleware/rateLimit';
 import type { Store } from '../store/store';
@@ -263,6 +263,95 @@ export function guestRouter(store: Store, config: Config, realtime: Realtime): R
           amount: razorpayOrder.amount,
           currency: razorpayOrder.currency,
           keyId: config.razorpay.keyId,
+        },
+      });
+    }),
+  );
+
+  /**
+   * Guest claims a direct-UPI payment ("Payment ho gaya"). Direct UPI has
+   * no automatic confirmation, so this only NOTIFIES staff — the bill is
+   * paid when staff verify the money in their own UPI app/bank (amount +
+   * optional 12-digit UTR) and confirm. Amount is always the server bill
+   * total; anything the client sends about money is ignored.
+   */
+  router.post(
+    '/:qrToken/bill/payment-claim',
+    rateLimit({
+      windowMs: 5 * 60_000,
+      max: 5,
+      keyFn: (req) => `${deviceTokenOf(req) || req.ip || 'unknown'}:${req.params.qrToken}`,
+      message: 'Bahut baar claim ho gaya — staff ko counter par dikha do, wo confirm kar dega.',
+    }),
+    asyncHandler(async (req, res) => {
+      const body = z
+        .object({
+          method: z.literal('upi').default('upi'),
+          utr: z.string().max(20).nullable().optional(),
+          deviceToken: z.string().min(8).max(128).optional(),
+        })
+        .parse(req.body ?? {});
+      const table = await resolveTable(req.params.qrToken);
+      const restaurant = await store.getRestaurant(table.restaurantId);
+      if (restaurant && !restaurant.isActive) {
+        throw new ApiError(403, 'RESTAURANT_DISABLED', 'Ye restaurant abhi active nahi hai.');
+      }
+      if (!restaurant || !upiAvailable(paymentSettingsOf(restaurant))) {
+        throw conflict('UPI payment is restaurant me on nahi hai — counter par pay karo.');
+      }
+      const session = await store.getOpenSession(table.id);
+      const deviceToken = deviceTokenOf(req);
+      const deviceTokenHash = deviceToken ? hashDeviceToken(deviceToken) : null;
+      // Only the phone bound to this table session may claim its bill.
+      if (!session || !deviceCanView(session, deviceTokenHash)) {
+        throw new ApiError(
+          403,
+          'TABLE_OCCUPIED',
+          'Ye bill is phone ka nahi hai. Staff se confirm karo.',
+        );
+      }
+      const bill = await store.getBillBySession(session.id);
+      if (!bill) throw notFound('Bill');
+      if (bill.status === 'paid') throw conflict('Bill is already paid');
+
+      let utr: string | null = null;
+      if (body.utr && body.utr.trim()) {
+        if (!isValidUtr(body.utr)) {
+          throw badRequest(
+            'UTR 12 digit ka hota hai — apne UPI app me payment kholo, wahan "UTR / Reference number" milega. Nahi mil raha to khali chhod do.',
+          );
+        }
+        utr = normalizeUtr(body.utr);
+      }
+
+      let claimed;
+      try {
+        claimed = await store.claimBillPayment(bill.id, utr);
+      } catch (err) {
+        const code = (err as { code?: string }).code;
+        if (code === 'DUPLICATE_UTR') {
+          throw new ApiError(409, code, (err as Error).message);
+        }
+        throw err;
+      }
+      realtime.emitToRestaurant(table.restaurantId, 'payment:claimed', {
+        billId: claimed.id,
+        sessionId: session.id,
+        tableId: table.id,
+        tableLabel: table.label,
+        amountPaise: claimed.totalPaise,
+        method: 'upi',
+        utr: claimed.paymentUtr,
+        claimedAt: claimed.claimedAt,
+      });
+      res.json({
+        bill: claimed,
+        claim: {
+          status: 'pending',
+          amountPaise: claimed.totalPaise,
+          utr: claimed.paymentUtr,
+          claimedAt: claimed.claimedAt,
+          tableLabel: table.label,
         },
       });
     }),
