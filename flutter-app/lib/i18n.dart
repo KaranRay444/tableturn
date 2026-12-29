@@ -874,6 +874,17 @@ const Map<String, (String, String, String)> _strings = {
     '{n} add hui, {f} fail (pehle se hain?)'
   ),
 
+  'joinRequestTitle': (
+    'New device wants to join',
+    'नया डिवाइस जुड़ना चाहता है',
+    'Naya device join karna chahta hai'
+  ),
+  'joinRequestSub': (
+    'Table {label} — {n} device(s) waiting. Allow only if the guest is really at the table.',
+    'टेबल {label} — {n} डिवाइस इंतज़ार में। गेस्ट सच में टेबल पर हो तभी Allow करें।',
+    'Table {label} — {n} device waiting. Guest sach me table par ho tabhi Allow karo.'
+  ),
+  'allowWord': ('Allow', 'Allow करें', 'Allow'),
   // API errors
   'errSlow': (
     'Server is slow — it may be waking up, try again in 30 seconds.',

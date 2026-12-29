@@ -172,6 +172,77 @@ class _TablesScreenState extends State<TablesScreen> {
     }
   }
 
+  /// Floor card: a second device wants to join this table's session.
+  /// Allow uses the existing API; there is no reject-device endpoint yet,
+  /// so no fake Reject button (gap noted in the v1.3.0 report).
+  Widget _joinRequestCard(DiningTable t) {
+    final pending = ((t.session?['pendingDeviceCount'] as num?) ?? 0).toInt();
+    return Card(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+        side: const BorderSide(color: kOrange, width: 1.6),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            Container(
+              width: 46,
+              height: 46,
+              decoration: BoxDecoration(
+                color: kOrange.withValues(alpha: 0.13),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.phone_android_rounded,
+                color: Color(0xFFC2410C),
+                size: 23,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    L.t('joinRequestTitle'),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w900,
+                      fontSize: 15,
+                    ),
+                  ),
+                  Text(
+                    L.f('joinRequestSub', {'label': t.label, 'n': pending}),
+                    style: TextStyle(color: kGreyText, fontSize: 12.5),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            FilledButton(
+              onPressed: t.sessionId == null
+                  ? null
+                  : () async {
+                      try {
+                        await Api.instance.allowDevice(t.sessionId!);
+                        await _load(silent: true);
+                        if (mounted) {
+                          showSnack(context, L.t('allowDeviceDone'));
+                        }
+                      } catch (e) {
+                        if (mounted) {
+                          showSnack(context, e.toString(), error: true);
+                        }
+                      }
+                    },
+              child: Text(L.t('allowWord')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) return const LoadingCards();
@@ -232,6 +303,21 @@ class _TablesScreenState extends State<TablesScreen> {
                       onChanged: () => _load(silent: true),
                     ),
                   ),
+                  for (final t in _tables.where(
+                    (t) =>
+                        ((t.session?['pendingDeviceCount'] as num?) ?? 0) > 0 &&
+                        [
+                          'waiter',
+                          'cashier',
+                          'admin',
+                        ].contains(Api.instance.staff?.role),
+                  )) ...[
+                    const SizedBox(height: 14),
+                    FadeSlideIn(
+                      index: 3,
+                      child: _joinRequestCard(t),
+                    ),
+                  ],
                   if (_claims.isNotEmpty) ...[
                     const SizedBox(height: 14),
                     FadeSlideIn(
