@@ -205,7 +205,7 @@ class CircleIconButton extends StatelessWidget {
                     '$badge',
                     style: TextStyle(
                       color: kOnAccent,
-                      fontSize: 10,
+                      fontSize: 12,
                       fontWeight: FontWeight.w800,
                     ),
                   ),

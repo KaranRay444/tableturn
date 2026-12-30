@@ -351,7 +351,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                             }),
                                             style: TextStyle(
                                               color: kGreyText,
-                                              fontSize: 11,
+                                              fontSize: 12,
                                             ),
                                           ),
                                         ],

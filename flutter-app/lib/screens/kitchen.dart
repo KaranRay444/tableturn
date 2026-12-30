@@ -293,7 +293,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
                           '$count',
                           style: TextStyle(
                             color: selected ? kAccent : kCard,
-                            fontSize: 10,
+                            fontSize: 12,
                             fontWeight: FontWeight.w900,
                           ),
                         ),
@@ -436,7 +436,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
                   children: [
                     Text(
                       L.t('total'),
-                      style: TextStyle(color: kGreyText, fontSize: 11.5),
+                      style: TextStyle(color: kGreyText, fontSize: 12),
                     ),
                     AnimatedMoney(
                       paise: o.totalPaise,

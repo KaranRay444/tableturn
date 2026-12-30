@@ -6,7 +6,9 @@ import 'prefs.dart';
 // Design system matched to the reference reel (28 Dec 2026):
 // cream background, pure white big-radius cards, black primary,
 // two-tone headlines, pill shapes everywhere.
-// v1.3.0: dark theme + accent colours. Palette names below are getters
+// v1.4.0: spacing/size system matching web spacing.css (29 Dec 2026):
+// button heights 52 primary / 48 secondary / 44 small, min 12px text,
+// 12px gaps between buttons. v1.3.0: dark theme + accent colours. Palette names below are getters
 // reading AppPrefs, so every screen flips instantly when settings change.
 // Receipt paper stays white/black always (it is paper, not UI).
 bool get _dark => AppPrefs.instance.dark;
@@ -68,7 +70,9 @@ ThemeData appTheme() {
     colorScheme: scheme,
     scaffoldBackgroundColor: kCream,
     textTheme: TextTheme(
-      bodyMedium: TextStyle(color: kInk, fontSize: 14),
+      bodyMedium: TextStyle(color: kInk, fontSize: 15),
+      bodySmall: TextStyle(color: kGreyText, fontSize: 13),
+      labelSmall: TextStyle(color: kGreyText, fontSize: 12),
       bodyLarge: TextStyle(color: kInk, fontSize: 16),
       titleMedium: TextStyle(color: kInk, fontWeight: FontWeight.w700),
     ),
@@ -100,7 +104,8 @@ ThemeData appTheme() {
         backgroundColor: kAccent,
         foregroundColor: kOnAccent,
         elevation: 0,
-        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
+        minimumSize: const Size(0, 52),
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
         textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
       ),
@@ -108,7 +113,8 @@ ThemeData appTheme() {
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         foregroundColor: kInk,
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+        minimumSize: const Size(0, 48),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
         side: BorderSide(color: kCardBorder),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
         textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
@@ -117,7 +123,9 @@ ThemeData appTheme() {
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         foregroundColor: kInk,
-        textStyle: const TextStyle(fontWeight: FontWeight.w700),
+        minimumSize: const Size(44, 44),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
       ),
     ),
     inputDecorationTheme: InputDecorationTheme(

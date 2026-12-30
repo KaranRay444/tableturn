@@ -454,7 +454,7 @@ class _TablesScreenState extends State<TablesScreen> {
                                           style: TextStyle(
                                             color: statusColorT,
                                             fontWeight: FontWeight.w800,
-                                            fontSize: 11.5,
+                                            fontSize: 12,
                                           ),
                                         ),
                                       ],
@@ -556,7 +556,7 @@ class _TablesScreenState extends State<TablesScreen> {
                                       color: t.bill!.isPaid
                                           ? const Color(0xFF16A34A)
                                           : const Color(0xFFC2410C),
-                                      fontSize: 11.5,
+                                      fontSize: 12,
                                       fontWeight: FontWeight.w800,
                                     ),
                                   ),

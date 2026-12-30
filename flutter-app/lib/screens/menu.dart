@@ -654,7 +654,7 @@ class _MenuScreenState extends State<MenuScreen> {
                       '${item.category}${item.prepMinutes != null ? '  •  ${item.prepMinutes} min' : ''}${(item.spiceLevel ?? 0) > 0 ? '  •  ${'🌶' * item.spiceLevel!}' : ''}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: kGreyText, fontSize: 11.5),
+                      style: TextStyle(color: kGreyText, fontSize: 12),
                     ),
                   ),
                 ],
@@ -708,7 +708,7 @@ class _MenuScreenState extends State<MenuScreen> {
                         color: item.isAvailable
                             ? const Color(0xFF16A34A)
                             : kGreyText,
-                        fontSize: 11.5,
+                        fontSize: 12,
                         fontWeight: FontWeight.w800,
                       ),
                     ),
@@ -741,7 +741,7 @@ class _MenuScreenState extends State<MenuScreen> {
                       color: item.isAvailable
                           ? const Color(0xFF16A34A)
                           : Colors.grey,
-                      fontSize: 11.5,
+                      fontSize: 12,
                       fontWeight: FontWeight.w800,
                     ),
                   ),

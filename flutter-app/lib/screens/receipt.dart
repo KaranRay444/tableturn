@@ -470,7 +470,7 @@ class _ReceiptScreenState extends State<ReceiptScreen>
                   Text(
                     L.t('receiptPrintNote'),
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: kGreyText, fontSize: 11.5),
+                    style: TextStyle(color: kGreyText, fontSize: 12),
                   ),
                 ],
               ),
@@ -568,7 +568,7 @@ class _ReceiptScreenState extends State<ReceiptScreen>
                             style: TextStyle(
                               color:
                                   bill.isPaid ? const Color(0xFF16A34A) : grey,
-                              fontSize: 11,
+                              fontSize: 12,
                               fontWeight: FontWeight.w800,
                               letterSpacing: 0.6,
                             ),
@@ -580,7 +580,7 @@ class _ReceiptScreenState extends State<ReceiptScreen>
                                 header,
                                 style: const TextStyle(
                                   color: grey,
-                                  fontSize: 11.5,
+                                  fontSize: 12,
                                 ),
                               ),
                             ),
@@ -604,7 +604,7 @@ class _ReceiptScreenState extends State<ReceiptScreen>
                 if (when != null)
                   Text(
                     istDateTime(when),
-                    style: const TextStyle(color: grey, fontSize: 11.5),
+                    style: const TextStyle(color: grey, fontSize: 12),
                   ),
                 const _DashedLine(),
                 if (items.isEmpty)
@@ -700,7 +700,7 @@ class _ReceiptScreenState extends State<ReceiptScreen>
                   Text(
                     'GSTIN: ${branding.gstin}',
                     textAlign: TextAlign.center,
-                    style: const TextStyle(color: grey, fontSize: 11),
+                    style: const TextStyle(color: grey, fontSize: 12),
                   ),
                 ],
                 const SizedBox(height: 12),
@@ -711,7 +711,7 @@ class _ReceiptScreenState extends State<ReceiptScreen>
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     color: grey,
-                    fontSize: 11,
+                    fontSize: 12,
                     letterSpacing: 2,
                   ),
                 ),

@@ -645,7 +645,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: kGreyText, fontSize: 11),
+                        style: TextStyle(color: kGreyText, fontSize: 12),
                       ),
                     ],
                   ),
@@ -719,7 +719,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             dayNames[
                                 (DateTime.tryParse(d.date)?.weekday ?? 1) - 1],
                             style: TextStyle(
-                              fontSize: 10.5,
+                              fontSize: 12,
                               fontWeight: FontWeight.w700,
                               color: kGreyText,
                             ),
