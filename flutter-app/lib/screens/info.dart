@@ -67,7 +67,7 @@ class InfoScreen extends StatelessWidget {
                                     ),
                                     Text(
                                       '${L.f('versionWord', {
-                                            'v': '1.4.0'
+                                            'v': '1.5.0'
                                           })}  •  in.karanrajbhar.tableturn',
                                       style: TextStyle(
                                         color: kGreyText,

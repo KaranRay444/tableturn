@@ -192,8 +192,16 @@ class Api {
         .toList();
   }
 
-  Future<DiningTable> createTable(String label) async {
-    final data = await _req('POST', '/staff/tables', body: {'label': label});
+  Future<DiningTable> createTable(
+    String label, {
+    int? capacity,
+    String? section,
+  }) async {
+    final data = await _req('POST', '/staff/tables', body: {
+      'label': label,
+      if (capacity != null) 'capacity': capacity,
+      if (section != null && section.isNotEmpty) 'section': section,
+    });
     return DiningTable.fromJson(data['table'] as Map<String, dynamic>);
   }
 
@@ -336,6 +344,11 @@ class Api {
 
   Future<void> allowDevice(String sessionId) async {
     await _req('POST', '/staff/sessions/$sessionId/allow-device', body: {});
+    liveTick.value++;
+  }
+
+  Future<void> rejectDevice(String sessionId) async {
+    await _req('POST', '/staff/sessions/$sessionId/reject-device', body: {});
     liveTick.value++;
   }
 

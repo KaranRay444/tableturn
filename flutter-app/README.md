@@ -1,34 +1,33 @@
-# TableTurn Restaurant — Flutter App
+# TableTurn — Restaurant App
 
-Proper Flutter (Material 3) staff app for TableTurn QR ordering.
-Backend: https://tableturn.karanrajbhar.in (configurable in Settings).
-
-## Install
-1. `tableturn-restaurant.apk` phone me bhejo (WhatsApp/USB).
-2. File tap karo -> "Allow install from this source" -> Allow -> Install.
-3. Home screen par orange TableTurn icon milega.
-- Android 7+ (API 24), arm64 phones (sab modern phones). Size ~46 MB.
-
-## Demo login
-- `admin@tableturn.demo` / `demo1234` (sab kuch)
-- `kitchen@tableturn.demo`, `waiter@tableturn.demo`, `cashier@tableturn.demo`
-  — same password, role ke hisaab se buttons dikhte hain.
+Flutter (Material 3) staff app for TableTurn QR ordering, kitchen display
+and billing. Backend: https://tableturn.karanrajbhar.in (configurable in
+Settings).
 
 ## Features
-- Splash + staff login (token save, auto-login)
-- Dashboard: aaj ki kamai, cash/online, avg bill, occupied tables,
-  new/cooking/ready counts, live orders, top items
-- Kitchen board: live KOT (socket.io + 5s polling), Accept -> Preparing
-  -> Ready -> Served, cancel, item notes
-- Tables: free/occupied grid, running total, table detail, GST bill
-  (CGST/SGST), cash payment
-- Table QR: permanent per-table QR, share image, A4 print sheet,
-  manual QR change (admin)
-- Menu: search, categories, veg dots, availability toggle, add/edit (admin)
-- Settings: server URL, logout. Offline banner, pull-to-refresh.
+- Staff login by role: admin (owner), waiter, kitchen, cashier
+- Dashboard: today's revenue, cash/online split, average bill, occupied
+  tables, live order counts, top items
+- Kitchen board: live orders with sound alerts, Accept → Preparing →
+  Ready → Served, cancel with reason, item notes
+- Tables: free/occupied grid with capacity and section, running totals,
+  GST bill (CGST/SGST), split bill, cash/UPI/card collection, UPI payment
+  claim verification, device join Allow/Reject
+- Table QR: permanent per-table QR codes, share and print sheets
+- Menu: search, categories, veg/non-veg marks, availability, add/edit
+- Reports, printing settings, receipt share, themes, and English / Hindi /
+  Hinglish language options (English by default)
 
-## Rebuild
-Normal machine: `flutter build apk --release`
-Is sandbox me Gradle daemon nahi chalta, manual script:
-`./build-apk-manual.sh` -> `~/workspace/your_files/tableturn-restaurant.apk`
-Native plugins ki jagah own platform channels (lib/platform.dart).
+## Build
+Release builds are signed with the upload keystore supplied through
+environment variables (`KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`,
+`KEY_PASSWORD`) — see the CI workflow. Never commit a keystore or its
+passwords to git.
+
+```
+flutter pub get
+flutter test
+flutter build apk --release
+```
+
+Privacy policy: https://tableturn.karanrajbhar.in/privacy

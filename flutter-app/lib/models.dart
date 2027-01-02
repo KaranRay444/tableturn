@@ -142,6 +142,8 @@ String istDateTime(DateTime? t) {
 
 class DiningTable {
   final String id, label, qrToken;
+  final int? capacity;
+  final String? section;
   final Map<String, dynamic>? session;
   final List<Order> orders;
   final Bill? bill;
@@ -150,6 +152,8 @@ class DiningTable {
     required this.id,
     required this.label,
     required this.qrToken,
+    this.capacity,
+    this.section,
     this.session,
     this.orders = const [],
     this.bill,
@@ -159,6 +163,8 @@ class DiningTable {
         id: j['id'] as String,
         label: j['label'] as String,
         qrToken: j['qrToken'] as String,
+        capacity: (j['capacity'] as num?)?.toInt(),
+        section: j['section'] as String?,
         session: j['session'] as Map<String, dynamic>?,
         orders: ((j['orders'] as List?) ?? [])
             .map((e) => Order.fromJson(e as Map<String, dynamic>))

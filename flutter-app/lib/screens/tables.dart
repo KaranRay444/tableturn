@@ -76,6 +76,8 @@ class _TablesScreenState extends State<TablesScreen> {
     final ctrl = TextEditingController();
     final bulkPrefix = TextEditingController(text: 'T');
     final bulkCount = TextEditingController();
+    final capacityCtrl = TextEditingController();
+    final sectionCtrl = TextEditingController();
     final label = await showDialog<String>(
       context: context,
       builder: (_) => AlertDialog(
@@ -88,6 +90,27 @@ class _TablesScreenState extends State<TablesScreen> {
               controller: ctrl,
               autofocus: true,
               decoration: InputDecoration(hintText: L.t('tableLabelHint')),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: capacityCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration:
+                        InputDecoration(hintText: L.t('capacityHint')),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: sectionCtrl,
+                    decoration:
+                        InputDecoration(hintText: L.t('sectionHint')),
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 18),
             Text(
@@ -135,15 +158,18 @@ class _TablesScreenState extends State<TablesScreen> {
     final count = int.tryParse(bulkCount.text.trim()) ?? 0;
     try {
       if (label.isEmpty && count > 0) {
-        // Bulk: prefix1..prefixN via the existing create-table API
-        // (server has no capacity/section/bulk fields yet).
+        // Bulk: prefix1..prefixN via the create-table API.
         final prefix =
             bulkPrefix.text.trim().isEmpty ? 'T' : bulkPrefix.text.trim();
         var added = 0;
         var failed = 0;
         for (var i = 1; i <= count.clamp(1, 50); i++) {
           try {
-            await Api.instance.createTable('$prefix$i');
+            await Api.instance.createTable(
+              '$prefix$i',
+              capacity: int.tryParse(capacityCtrl.text.trim()),
+              section: sectionCtrl.text.trim(),
+            );
             added++;
           } catch (_) {
             failed++;
@@ -162,7 +188,11 @@ class _TablesScreenState extends State<TablesScreen> {
         return;
       }
       if (label.isEmpty) return;
-      await Api.instance.createTable(label);
+      await Api.instance.createTable(
+        label,
+        capacity: int.tryParse(capacityCtrl.text.trim()),
+        section: sectionCtrl.text.trim(),
+      );
       await _load();
       if (mounted) {
         showSnack(context, L.f('tableAdded', {'label': label}));
@@ -173,8 +203,7 @@ class _TablesScreenState extends State<TablesScreen> {
   }
 
   /// Floor card: a second device wants to join this table's session.
-  /// Allow uses the existing API; there is no reject-device endpoint yet,
-  /// so no fake Reject button (gap noted in the v1.3.0 report).
+  /// Staff can Allow or Reject the waiting device(s).
   Widget _joinRequestCard(DiningTable t) {
     final pending = ((t.session?['pendingDeviceCount'] as num?) ?? 0).toInt();
     return Card(
@@ -219,6 +248,25 @@ class _TablesScreenState extends State<TablesScreen> {
               ),
             ),
             const SizedBox(width: 10),
+            OutlinedButton(
+              onPressed: t.sessionId == null
+                  ? null
+                  : () async {
+                      try {
+                        await Api.instance.rejectDevice(t.sessionId!);
+                        await _load(silent: true);
+                        if (mounted) {
+                          showSnack(context, L.t('rejectDeviceDone'));
+                        }
+                      } catch (e) {
+                        if (mounted) {
+                          showSnack(context, e.toString(), error: true);
+                        }
+                      }
+                    },
+              child: Text(L.t('rejectWord')),
+            ),
+            const SizedBox(width: 8),
             FilledButton(
               onPressed: t.sessionId == null
                   ? null

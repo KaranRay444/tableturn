@@ -885,6 +885,22 @@ const Map<String, (String, String, String)> _strings = {
     'Table {label} — {n} device waiting. Guest sach me table par ho tabhi Allow karo.'
   ),
   'allowWord': ('Allow', 'Allow करें', 'Allow'),
+  'rejectWord': ('Reject', 'Reject करें', 'Reject'),
+  'rejectDeviceDone': (
+    'Device rejected',
+    'डिवाइस Reject हो गया',
+    'Device reject ho gaya'
+  ),
+  'capacityHint': (
+    'Seats / capacity (optional)',
+    'सीट / क्षमता (वैकल्पिक)',
+    'Seats / capacity (optional)'
+  ),
+  'sectionHint': (
+    'Section, e.g. AC (optional)',
+    'सेक्शन, जैसे AC (वैकल्पिक)',
+    'Section, jaise AC (optional)'
+  ),
   // API errors
   'errSlow': (
     'Server is slow — it may be waking up, try again in 30 seconds.',

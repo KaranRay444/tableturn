@@ -648,7 +648,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   _row(
                     Icons.info_outline_rounded,
                     L.t('aboutWord'),
-                    L.f('versionWord', {'v': '1.4.0'}),
+                    L.f('versionWord', {'v': '1.5.0'}),
                     () => _openInfo('about'),
                   ),
                   Divider(height: 1, indent: 74, color: kCardBorder),

@@ -1,0 +1,59 @@
+name: Build TableTurn APK
+on:
+  push:
+    branches: [flutter-ci]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.32.8'
+          channel: stable
+          cache: true
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14'
+      - name: Generate gradle wrapper
+        working-directory: flutter-app/android
+        run: gradle wrapper --gradle-version 8.14
+      - name: Decode release keystore (store signing)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/tableturn-upload.jks"
+            echo "KEYSTORE_PATH=$RUNNER_TEMP/tableturn-upload.jks" >> "$GITHUB_ENV"
+            echo "STORE_SIGNED=true" >> "$GITHUB_ENV"
+            echo "Release keystore found: this build will be store-signed."
+          else
+            echo "STORE_SIGNED=false" >> "$GITHUB_ENV"
+            echo "::warning::KEYSTORE_BASE64 secret missing — building a DEBUG-signed test APK. Do NOT upload this to any store."
+          fi
+      - name: Test and build APK
+        working-directory: flutter-app
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          flutter pub get
+          flutter test
+          flutter build apk --release
+      - name: Name artifact by signing state
+        run: |
+          if [ "$STORE_SIGNED" = "true" ]; then
+            cp flutter-app/build/app/outputs/flutter-apk/app-release.apk tableturn-store-signed.apk
+          else
+            cp flutter-app/build/app/outputs/flutter-apk/app-release.apk tableturn-DEBUG-signed-test-only.apk
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tableturn-apk
+          path: tableturn-*.apk
