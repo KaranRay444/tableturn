@@ -10,9 +10,8 @@ summary reports orders, revenue, and top-selling items.
 
 Built with Node.js, Express, TypeScript, PostgreSQL, and Socket.io.
 
-**Live demo:** https://tableturn.karanrajbhar.in (also
-https://tableturn-9ytc.onrender.com). Demo staff logins:
-`admin|waiter|kitchen|cashier@tableturn.demo` / `demo1234`.
+**Live:** https://tableturn.karanrajbhar.in — restaurant staff log in at
+`/staff`. Privacy policy: https://tableturn.karanrajbhar.in/privacy
 
 ## Why this exists
 
@@ -159,12 +158,10 @@ npm install
 npm run dev        # or: npm run build && npm start
 ```
 
-With no environment set, the server runs on an in-memory demo store and
-seeds a demo restaurant: six tables (guest links printed in the log), a
-menu, and staff logins `admin|waiter|kitchen|cashier@tableturn.demo` /
-`demo1234`. Open `http://localhost:4000` for the landing page,
-`http://localhost:4000/staff` for the staff app (one-tap demo logins), and
-any printed `/t/<token>` link for a guest table.
+With no environment set, the server runs on an in-memory store. Open
+`http://localhost:4000` for the landing page and
+`http://localhost:4000/staff` for the staff app. Staff accounts are created
+by the owner dashboard; no credentials are published in this repository.
 
 For real persistence, set `DATABASE_URL` to a PostgreSQL database (Neon
 works). The schema in `src/store/schema.sql` is applied idempotently on
@@ -317,13 +314,9 @@ branch in the Neon console as a snapshot; to roll back, restore/branch
 from the timestamp before the change and point `DATABASE_URL` at it.
 Never test against the production database.
 
-**Demo vs real restaurants:** the demo restaurant is a separate tenant
-(`planStatus: demo`); demo logins can only touch demo data. Real
-restaurants get their own admin credentials from the owner dashboard —
-never the demo password. Staff page demo buttons show only with
-`?demo=1`; the staff APK ships with no prefilled credentials. Set
-`SEED_DEMO=false` once demo seeding is no longer wanted (existing demo
-data stays until removed manually).
+**Tenants:** each restaurant is a separate tenant. Restaurants get their
+own admin credentials from the owner dashboard. The staff app and website
+ship with no prefilled or published credentials.
 
 **Keep-alive:** UptimeRobot pings `/health` (verified running 29 Dec
 2026, weekly report 20–26 Dec: 100% uptime). Render free tier still

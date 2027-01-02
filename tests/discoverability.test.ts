@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import request from 'supertest';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
-import type { Config } from '../src/config';
+import { loadConfig, type Config } from '../src/config';
 import { seedDemo } from '../src/seed';
 import { MemoryStore } from '../src/store/memory';
 
@@ -11,12 +11,15 @@ const pub = join(__dirname, '..', 'public');
 const read = (f: string) => readFileSync(join(pub, f), 'utf8');
 
 describe('discoverability: login, UPI setting, customer receipt (Karan 29 Dec)', () => {
-  it('landing has 3 clear entry cards and no public demo password', () => {
+  it('landing has clear entry cards and no public demo instructions', () => {
     const html = read('index.html');
-    expect(html).toContain('Customer Demo (QR scan)');
+    expect(html).toContain('Guests scan the table QR');
+    expect(html).not.toContain('Customer Demo');
     expect(html).toContain('Restaurant Login (Malik / Staff)');
     expect(html).toContain('Owner Dashboard');
-    expect(html).toContain('href="/demo"');
+    expect(html).not.toContain('href="/demo"');
+    expect(html).toContain('href="/privacy"');
+    expect(html).toContain('href="/terms"');
     expect(html).toContain('href="/staff"');
     expect(html).toContain('href="/owner"');
     expect(html).not.toContain('demo1234');
@@ -27,8 +30,10 @@ describe('discoverability: login, UPI setting, customer receipt (Karan 29 Dec)',
     expect(html).toContain('<h1>Restaurant Login</h1>');
     expect(html).toContain('malik (admin), waiter, kitchen aur cashier');
     expect(html).toContain('UPI QR setting Admin tab me sabse upar');
-    // demo hint stays hidden unless ?demo=1 (staff.js unhides it)
-    expect(html).toContain('demo-logins hidden');
+    // no public demo instructions or credentials (Karan 2 Jan 2027)
+    expect(html).not.toContain('demo-logins');
+    expect(html).not.toContain('demo1234');
+    expect(read('js/staff.js')).not.toContain('demo1234');
   });
 
   it('admin: Payment/UPI first, setup checklist, section chips', () => {
@@ -65,22 +70,27 @@ describe('discoverability: login, UPI setting, customer receipt (Karan 29 Dec)',
     expect(read('js/guest.js')).not.toMatch(/print/i);
   });
 
-  describe('/demo redirect', () => {
+  describe('public pages after demo-instruction removal', () => {
     let app: ReturnType<typeof createApp>['app'];
     beforeAll(async () => {
       const store = new MemoryStore();
       await seedDemo(store);
-      const config = {
-        port: 0, jwtSecret: 'test', databaseUrl: null,
-        razorpayKeyId: null, razorpayKeySecret: null, razorpayWebhookSecret: null,
-        ownerEmail: null, ownerPassword: null,
-      } as unknown as Config;
+      const config: Config = { ...loadConfig({}), jwtSecret: 'test-secret' };
       ({ app } = createApp(store, config));
     });
-    it('redirects to a demo table guest page', async () => {
+    it('no public /demo entry; demo account itself still logs in', async () => {
       const res = await request(app).get('/demo');
-      expect(res.status).toBe(302);
-      expect(res.headers.location).toMatch(/^\/t\//);
+      expect(res.status).toBe(404);
+      const login = await request(app).post('/staff/auth/login')
+        .send({ email: 'admin@tableturn.demo', password: 'demo1234' });
+      expect(login.status).toBe(200);
+    });
+    it('privacy and terms pages serve', async () => {
+      for (const path of ['/privacy', '/terms']) {
+        const res = await request(app).get(path);
+        expect(res.status, path).toBe(200);
+        expect(res.text).toContain('TableTurn');
+      }
     });
   });
 });

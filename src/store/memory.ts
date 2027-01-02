@@ -365,6 +365,14 @@ export class MemoryStore implements Store {
     return session;
   }
 
+  async rejectDeviceJoin(sessionId: string): Promise<TableSession | null> {
+    const session = this.sessions.get(sessionId);
+    if (!session || session.status === 'closed') return null;
+    session.pendingDeviceTokenHashes = [];
+    session.joinWindowUntil = null;
+    return session;
+  }
+
   async regenerateSessionPin(sessionId: string): Promise<TableSession | null> {
     const session = this.sessions.get(sessionId);
     if (!session || session.status === 'closed') return null;

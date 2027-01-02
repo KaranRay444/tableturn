@@ -255,24 +255,6 @@
     }
   });
 
-  // Demo logins sirf ?demo=1 par — real restaurant ke staff page par
-  // demo password public nahi dikhna chahiye.
-  if (new URLSearchParams(location.search).get('demo') === '1') {
-    $('demo-logins').classList.remove('hidden');
-  }
-  $('demo-buttons').innerHTML = ['kitchen', 'waiter', 'cashier', 'admin']
-    .map(
-      (r) =>
-        `<button type="button" class="btn secondary small" data-demo="${r}">${r[0].toUpperCase() + r.slice(1)}</button>`,
-    )
-    .join('');
-  $('demo-buttons').querySelectorAll('[data-demo]').forEach((btn) =>
-    btn.addEventListener('click', async () => {
-      $('login-email').value = `${btn.dataset.demo}@tableturn.demo`;
-      $('login-password').value = 'demo1234';
-      $('login-form').requestSubmit();
-    }),
-  );
 
   $('logout').addEventListener('click', () => {
     sessionStorage.removeItem(TOKEN_KEY);
@@ -1559,6 +1541,7 @@
            ${table.session.joinWindowUntil && new Date(table.session.joinWindowUntil) > new Date() ? '<div class="muted small">Join window khula hai — naya phone 5 min ke andar jud sakta hai.</div>' : ''}
            <div class="actions">
              <button type="button" class="btn secondary small" id="m-allow-device">Allow new device</button>
+            ${table.session.pendingDeviceCount ? '<button type="button" class="btn secondary small danger" id="m-reject-device">Reject new device</button>' : ''}
              <button type="button" class="btn secondary small" id="m-regen-pin">New PIN</button>
              <button type="button" class="btn secondary small danger" id="m-close-session">Close / kick session</button>
              ${['waiter', 'cashier', 'admin'].includes(role())
@@ -1651,6 +1634,16 @@
           TT.toast('Naya phone allow ho gaya — guest refresh karke order kare');
           await refresh();
         } catch (err) { TT.toast(err.message, true); allowBtn.disabled = false; }
+      });
+    const rejectBtn = $('m-reject-device');
+    if (rejectBtn)
+      rejectBtn.addEventListener('click', async () => {
+        rejectBtn.disabled = true;
+        try {
+          await staffApi(`/staff/sessions/${table.session.id}/reject-device`, { method: 'POST', body: '{}' });
+          TT.toast('Naya phone reject ho gaya');
+          await refresh();
+        } catch (err) { TT.toast(err.message, true); rejectBtn.disabled = false; }
       });
     const regenBtn = $('m-regen-pin');
     if (regenBtn)

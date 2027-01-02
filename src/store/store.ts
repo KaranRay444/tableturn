@@ -208,6 +208,9 @@ export interface Store {
    */
   approveDeviceJoin(sessionId: string): Promise<TableSession | null>;
 
+  /** Staff reject waiting device(s): pending list cleared, join window closed. */
+  rejectDeviceJoin(sessionId: string): Promise<TableSession | null>;
+
   /** Fresh PIN for the session (old PIN stops working). Null if unknown. */
   regenerateSessionPin(sessionId: string): Promise<TableSession | null>;
 

@@ -982,6 +982,22 @@ export function staffRouter(store: Store, config: Config, realtime: Realtime): R
     }),
   );
 
+  // Reject waiting phone(s): pending list cleared, join window closed.
+  router.post(
+    '/sessions/:id/reject-device',
+    requireRole('waiter', 'cashier', 'admin'),
+    asyncHandler(async (req, res) => {
+      const session = await resolveSession(req);
+      const updated = await store.rejectDeviceJoin(session.id);
+      if (!updated) throw conflict('Session is already closed');
+      realtime.emitToRestaurant(session.restaurantId, 'device:rejected', {
+        tableId: session.tableId,
+        sessionId: session.id,
+      });
+      res.json({ session: publicSessionForStaff(updated) });
+    }),
+  );
+
   // Dubara-order request par staff ka faisla: Allow = order session me
   // judta hai (bill pending ho to bill clear tak hold), Reject = order
   // banta hi nahi. Kitchen decide nahi karta.

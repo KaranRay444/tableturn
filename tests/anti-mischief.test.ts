@@ -129,6 +129,25 @@ describe('session device lock', () => {
     expect(joined.body.session.id).toBe(first.body.session.id);
   });
 
+  it('reject-device clears waiting phones and closes the join window', async () => {
+    const table = await ctx.freshTable();
+    const first = await ctx.order(table.qrToken, 'device-owner-55');
+    await request(ctx.app)
+      .post(`/staff/sessions/${first.body.session.id}/allow-device`)
+      .set('Authorization', `Bearer ${ctx.tokens.waiter}`).send({});
+    const rejected = await request(ctx.app)
+      .post(`/staff/sessions/${first.body.session.id}/reject-device`)
+      .set('Authorization', `Bearer ${ctx.tokens.waiter}`).send({});
+    expect(rejected.status).toBe(200);
+    expect(rejected.body.session.pendingDeviceCount).toBe(0);
+    expect(rejected.body.session.joinWindowUntil).toBeFalsy();
+    // Kitchen cannot reject devices.
+    const kitchen = await request(ctx.app)
+      .post(`/staff/sessions/${first.body.session.id}/reject-device`)
+      .set('Authorization', `Bearer ${ctx.tokens.kitchen}`).send({});
+    expect(kitchen.status).toBe(403);
+  });
+
   it('first order is flagged for kitchen verify; later orders are not', async () => {
     const table = await ctx.freshTable();
     await ctx.order(table.qrToken, 'device-verify-44');

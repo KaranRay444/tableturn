@@ -749,6 +749,16 @@ export class PgStore implements Store {
     }
   }
 
+  async rejectDeviceJoin(sessionId: string): Promise<TableSession | null> {
+    return this.one(
+      `UPDATE table_sessions
+       SET pending_device_token_hashes = '{}', join_window_until = NULL
+       WHERE id = $1 AND status <> 'closed' RETURNING *`,
+      [sessionId],
+      toSession,
+    );
+  }
+
   async regenerateSessionPin(sessionId: string): Promise<TableSession | null> {
     return this.one(
       "UPDATE table_sessions SET pin = $2 WHERE id = $1 AND status <> 'closed' RETURNING *",
